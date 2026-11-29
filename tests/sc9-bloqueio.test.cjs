@@ -34,8 +34,8 @@ test('parser: linha bloqueada continua descartada e o código vai para o lado (p
   assert.equal(comBloq.length, 3);
   assert.ok(!livre.bloq, 'sem bloqueio não cria nada');
   assert.deepEqual([...comBloq.bloq.keys()].sort(), ['100001', '200001', '200002']);
-  assert.deepEqual(comBloq.bloq.get('200001'), { c: ['01'], e: ['02'], n: 2 });
-  assert.deepEqual(comBloq.bloq.get('200002'), { c: [], e: ['02'], n: 1 });
+  assert.deepEqual(comBloq.bloq.get('200001'), { c: ['01'], e: ['02'], n: 2, qt: 6, nome: 'CLI', arm: 'Cambuci', dt: '' });
+  assert.deepEqual(comBloq.bloq.get('200002'), { c: [], e: ['02'], n: 1, qt: 3, nome: 'CLI', arm: 'Cambuci', dt: '' });
   assert.deepEqual(comBloq.bloq.get('100001').c, ['04'], 'pedido com uma linha livre e outra bloqueada aparece nos dois');
 });
 
