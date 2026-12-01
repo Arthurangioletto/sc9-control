@@ -396,7 +396,7 @@ function retornoVendedora(l) {
     setor: g.setor ? G.SETOR_NOME[g.setor] : '', situacao: G.situacaoSimples(l.status), situacaoCod: pub, atualizadoEm: l.atualizadoEm,
     justificativa: l.status === 'nao_aprovada' ? l.resposta : '', pergunta: l.status === 'aguardando_retorno' ? g.retornoPedido : '', aguardaVoce: l.status === 'aguardando_retorno',
     conclusao: l.status === 'concluida' ? { em: fim || l.atualizadoEm, texto: g.motivoConclusao || (feito && feito.texto) || l.resposta } : null,
-    visivel: l.status !== 'recebida'
+    visivel: !['recebida', 'em_analise'].includes(l.status) // há novidade para ela (aprovada em diante)
   };
 }
 

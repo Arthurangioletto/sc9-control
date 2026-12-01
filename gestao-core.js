@@ -153,7 +153,8 @@
     { id: 'recusadas', rotulo: 'Recusadas', dica: 'Prioridade não aprovada' },
     { id: 'atrasadas', rotulo: 'Solicitações atrasadas', dica: 'Passaram do prazo configurado' }
   ];
-  const EXTRA = [{ id: 'pendencia', rotulo: 'Com pendência', dica: 'O setor registrou uma pendência: pode precisar de você' }];
+  const EXTRA = [{ id: 'pendencia', rotulo: 'Com pendência', dica: 'O setor registrou uma pendência: pode precisar de você' },
+    { id: 'intervencao', rotulo: 'Precisam de você', dica: 'Aguardando análise, aguardando encaminhamento, com pendência ou atrasadas' }];
   const GRUPOS = INDICADORES.concat(EXTRA);
   // calc = calculo(l, cfg, agora), calculado uma vez pelo servidor.
   function pertence(grupo, l, calc) {
@@ -169,6 +170,7 @@
       case 'recusadas': return s === 'nao_aprovada';
       case 'pendencia': return s === 'com_pendencia';
       case 'atrasadas': return Boolean(calc && calc.atrasada);
+      case 'intervencao': return s === 'recebida' || s === 'em_analise' || s === 'aprovada' || s === 'aguardando_encaminhamento' || s === 'com_pendencia' || Boolean(calc && calc.atrasada);
       default: return true;
     }
   }
