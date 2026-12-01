@@ -1,0 +1,80 @@
+{
+  "poster": "capa-v1.jpg",
+  "capitulos": [
+    {
+      "id": "acompanhar",
+      "titulo": "Acompanhar um pedido",
+      "arquivo": "01-acompanhar-v1.mp4",
+      "duracao": 12.3,
+      "data": "2026-12-01",
+      "texto": [
+        "Para ver um pedido, toque em Acompanhar e digite o número.",
+        "Aparecem a situação e as etapas do pedido.",
+        "A mensagem para a cliente já vem pronta: copie e cole no WhatsApp."
+      ]
+    },
+    {
+      "id": "o-que-voce-precisa",
+      "titulo": "O que você precisa?",
+      "arquivo": "02-o-que-voce-precisa-v1.mp4",
+      "duracao": 18.5,
+      "data": "2026-12-01",
+      "texto": [
+        "No Início, digite um pedido ou cole vários.",
+        "Depois, escolha o assunto em um dos cartões.",
+        "Só libera o que cabe na etapa. O resto fica apagado, com o motivo.",
+        "Com vários, quem não cabe fica de fora.",
+        "Envie e guarde o número do protocolo."
+      ]
+    },
+    {
+      "id": "transferencia",
+      "titulo": "Transferência de peça",
+      "arquivo": "03-transferencia-v1.mp4",
+      "duracao": 17.8,
+      "data": "2026-12-01",
+      "texto": [
+        "Em Transferência e estoque, escolha filial e armazém de origem e de destino.",
+        "Busque o produto por código ou nome e veja o saldo.",
+        "Informe a quantidade. Dá para escolher o lote e adicionar outros produtos.",
+        "Revise, confira tudo e confirme o envio."
+      ]
+    },
+    {
+      "id": "minhas",
+      "titulo": "Minhas solicitações",
+      "arquivo": "04-minhas-v1.mp4",
+      "duracao": 11.7,
+      "data": "2026-12-01",
+      "texto": [
+        "As respostas chegam em Minhas, com o selo Resposta nova.",
+        "Toque na solicitação para ler a resposta.",
+        "Pedir de novo copia a solicitação, e você ajusta antes de enviar."
+      ]
+    },
+    {
+      "id": "conversa-e-anexos",
+      "titulo": "Conversa e anexos",
+      "arquivo": "05-conversa-e-anexos-v1.mp4",
+      "duracao": 15.2,
+      "data": "2026-12-01",
+      "texto": [
+        "Aguardando você: a logística fez uma pergunta. Responda na conversa.",
+        "Pode anexar PDF ou foto. Não envie documentos pessoais.",
+        "Não resolveu? Reabra em até sete dias, no máximo duas vezes."
+      ]
+    },
+    {
+      "id": "pedidos-bloqueados",
+      "titulo": "Pedido bloqueado",
+      "arquivo": "06-pedidos-bloqueados-v1.mp4",
+      "duracao": 14.7,
+      "data": "2026-12-01",
+      "texto": [
+        "Em Pedidos bloqueados está o que parou por crédito ou estoque.",
+        "Você pode buscar e filtrar por motivo e filial.",
+        "Só separa quando o bloqueio sair. Crédito: fale com o financeiro. Estoque: com o estoque."
+      ]
+    }
+  ]
+}

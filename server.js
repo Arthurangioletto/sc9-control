@@ -521,6 +521,7 @@ SERVABLE.add("bloqueados.js");
 SERVABLE.add("bloqueados-ui.js");
 SERVABLE.add("vendedoras-inicio.js");
 SERVABLE.add("solicitacoes.css");
+SERVABLE.add("vendedoras-video.js");
 
 function serveStatic(req, res, urlPath) {
   // qualquer coisa fora da lista (inclusive rotas de navegação tipo /alguma-coisa)
@@ -535,6 +536,8 @@ function serveStatic(req, res, urlPath) {
       cabecalhos["Content-Security-Policy"] = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
       cabecalhos["Referrer-Policy"] = "no-referrer"; cabecalhos["X-Content-Type-Options"] = "nosniff"; cabecalhos["X-Robots-Tag"] = "noindex, nofollow";
     }
+    // o vídeo "como usar" (pasta videos/, ver videos-servidor.js) só toca na página das vendedoras
+    if (name === "vendedoras.html") cabecalhos["Content-Security-Policy"] += "; media-src 'self'";
     if (name === "expedicao.html") {
       // o Painel da Expedição abre DENTRO do SC9 (aba Recebimento Expedição), numa moldura da mesma origem
       if (!FRAMING_OK) cabecalhos["X-Frame-Options"] = "SAMEORIGIN";
@@ -5113,6 +5116,7 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
+  if (url.pathname.startsWith("/videos/")) { require("./videos-servidor.js").servirVideo(req, res, url.pathname, PUBLIC_DIR); return; }
   serveStatic(req, res, url.pathname);
 });
 

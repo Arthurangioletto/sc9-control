@@ -1,0 +1,102 @@
+// Vídeo "Veja como usar o aplicativo" das vendedoras: lista de capítulos válida, servidor (tipo, Range, só o que está na lista), cartão no Início e sem HTML cru.
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const crypto = require('node:crypto');
+const vm = require('node:vm');
+const { intervalo } = require('../videos-servidor.js');
+
+const RAIZ = path.join(__dirname, '..');
+const ler = (f) => fs.readFileSync(path.join(RAIZ, f), 'utf8');
+const manifesto = JSON.parse(ler('videos/capitulos.json'));
+
+test('capitulos.json: campos, nomes seguros, ids únicos, arquivos existem, MP4 com índice no começo e total até 6 MB', () => {
+  assert.ok(manifesto.capitulos.length >= 5);
+  assert.match(manifesto.poster, /^[a-z0-9-]+\.jpg$/);
+  assert.equal(fs.readFileSync(path.join(RAIZ, 'videos', manifesto.poster)).subarray(0, 2).toString('hex'), 'ffd8');
+  let bytes = fs.statSync(path.join(RAIZ, 'videos', manifesto.poster)).size;
+  assert.equal(new Set(manifesto.capitulos.map((c) => c.id)).size, manifesto.capitulos.length);
+  for (const c of manifesto.capitulos) {
+    assert.ok(c.id && c.titulo, JSON.stringify(c));
+    assert.match(c.arquivo, /^[a-z0-9-]+\.mp4$/);
+    assert.ok(c.duracao > 0); assert.match(c.data, /^\d{4}-\d{2}-\d{2}$/);
+    assert.ok(Array.isArray(c.texto) && c.texto.length && c.texto.every((t) => typeof t === 'string' && t.trim()), 'transcrição de ' + c.id);
+    const b = fs.readFileSync(path.join(RAIZ, 'videos', c.arquivo));
+    bytes += b.length;
+    assert.equal(b.subarray(4, 8).toString(), 'ftyp');
+    assert.ok(b.indexOf('moov') > 0 && b.indexOf('moov') < b.indexOf('mdat'), 'faststart: ' + c.arquivo);
+  }
+  assert.ok(bytes <= 6 * 1024 * 1024, 'total ' + bytes);
+});
+
+test('Range: intervalos válidos, sufixo, fora do arquivo e cabeçalho estranho', () => {
+  assert.deepEqual(intervalo('bytes=0-1', 100), { de: 0, ate: 1 });
+  assert.deepEqual(intervalo('bytes=10-', 100), { de: 10, ate: 99 });
+  assert.deepEqual(intervalo('bytes=-5', 100), { de: 95, ate: 99 });
+  assert.deepEqual(intervalo('bytes=-500', 100), { de: 0, ate: 99 });
+  assert.deepEqual(intervalo('bytes=90-999', 100), { de: 90, ate: 99 });
+  assert.equal(intervalo('bytes=100-', 100), false);
+  assert.equal(intervalo('bytes=-0', 100), false);
+  for (const x of ['', undefined, 'bytes=-', 'bytes=5-1', 'bytes=0-1,5-9', 'items=0-1', 'bytes=a-b']) assert.equal(intervalo(x, 100), null, String(x));
+});
+
+test('cartão: no topo do Início, vídeo sem pré-carregar, escolha guardada com try/catch, transcrição e nada de HTML cru', () => {
+  const js = ler('vendedoras-video.js');
+  assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function/.test(js));
+  assert.match(js, /controls: true, preload: 'none', playsinline: true, poster:/);
+  assert.match(js, /try \{ return root\.localStorage\.getItem/); assert.match(js, /try \{ root\.localStorage\.setItem/);
+  assert.match(js, /Ler o vídeo em texto/);
+  assert.match(ler('vendedoras-inicio.js'), /return \[root\.VendVideo \? root\.VendVideo\.cartao\(\) : null, C\.cabecalho\('enviar', 'O que você precisa\?'/);
+  const html = ler('vendedoras.html');
+  assert.ok(html.indexOf('/vendedoras-video.js') > html.indexOf('/central-ui.js') && html.indexOf('/vendedoras-video.js') < html.indexOf('/vendedoras.js"'));
+  const win = { Central: { h: () => ({}), icone: () => ({}) } }; win.window = win;
+  vm.runInNewContext(js, win);
+  const { validos, duracaoTxt } = win.VendVideo._teste;
+  const lista = validos({ capitulos: [{ titulo: 'a', arquivo: 'a-v1.mp4' }, { titulo: 'b', arquivo: 'https://fora/x.mp4' }, { titulo: 'c', arquivo: '../server.mp4' }, null] });
+  assert.deepEqual(Array.from(lista, (c) => c.titulo), ['a']);
+  assert.equal(duracaoTxt(90.2).replace(/ /g, ' '), '1 min 30 s'); assert.equal(duracaoTxt(0), '');
+});
+
+test('servidor: tipo certo, Range 206/416, HEAD e 304; só o que está na lista; CSP libera mídia só do próprio servidor', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sc9-video-'));
+  for (const f of fs.readdirSync(RAIZ)) if (/\.(js|html|css|json)$/.test(f)) fs.copyFileSync(path.join(RAIZ, f), path.join(dir, f));
+  fs.cpSync(path.join(RAIZ, 'videos'), path.join(dir, 'videos'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'videos', 'fora-da-lista.mp4'), 'x');
+  delete process.env.SUPABASE_URL; delete process.env.SUPABASE_SERVICE_KEY; delete process.env.RENDER;
+  process.env.PORT = '0'; process.env.APP_PASSWORD = crypto.randomUUID(); process.env.SESSION_SECRET = crypto.randomUUID(); process.env.NODE_ENV = 'test';
+  const server = require(path.join(dir, 'server.js'));
+  if (!server.listening) await new Promise((r) => server.once('listening', r));
+  const base = 'http://127.0.0.1:' + server.address().port;
+  try {
+    const nome = manifesto.capitulos[0].arquivo, url = base + '/videos/' + nome, bytes = fs.readFileSync(path.join(RAIZ, 'videos', nome));
+    const tudo = await fetch(url);
+    assert.equal(tudo.status, 200); assert.equal(tudo.headers.get('content-type'), 'video/mp4'); assert.equal(tudo.headers.get('accept-ranges'), 'bytes');
+    assert.equal(tudo.headers.get('x-content-type-options'), 'nosniff'); assert.equal(tudo.headers.get('content-encoding'), null);
+    assert.ok(Buffer.from(await tudo.arrayBuffer()).equals(bytes));
+    const parte = await fetch(url, { headers: { Range: 'bytes=100-299' } });
+    assert.equal(parte.status, 206); assert.equal(parte.headers.get('content-range'), 'bytes 100-299/' + bytes.length); assert.equal(parte.headers.get('content-length'), '200');
+    assert.ok(Buffer.from(await parte.arrayBuffer()).equals(bytes.subarray(100, 300)));
+    const fora = await fetch(url, { headers: { Range: 'bytes=' + bytes.length + '-' } });
+    assert.equal(fora.status, 416); assert.equal(fora.headers.get('content-range'), 'bytes */' + bytes.length);
+    const velho = await fetch(url, { headers: { Range: 'bytes=0-1', 'If-Range': '"outro"' } });
+    assert.equal(velho.status, 200); await velho.arrayBuffer();
+    const cabeca = await fetch(url, { method: 'HEAD' });
+    assert.equal(cabeca.status, 200); assert.equal(cabeca.headers.get('content-length'), String(bytes.length));
+    assert.equal((await fetch(url, { headers: { 'If-None-Match': tudo.headers.get('etag') } })).status, 304);
+    assert.equal((await fetch(url, { method: 'POST' })).status, 405);
+    assert.equal((await fetch(base + '/videos/' + manifesto.poster)).headers.get('content-type'), 'image/jpeg');
+    const lista = await fetch(base + '/videos/capitulos.json');
+    assert.match(lista.headers.get('content-type'), /application\/json/); assert.equal(lista.headers.get('cache-control'), 'no-cache');
+    for (const x of ['', 'fora-da-lista.mp4', 'fonte/gravar.cjs', 'fonte/roteiro.json', '..%2Fserver.js', '%2e%2e/server.js', 'nao-existe.mp4']) {
+      const r = await fetch(base + '/videos/' + x);
+      const corpo = await r.text();
+      assert.ok(!corpo.includes('createServer'), x);
+      if (r.url.includes('/videos/')) assert.equal(r.status, 404, x);
+    }
+    assert.match((await fetch(base + '/vendedoras.html')).headers.get('content-security-policy'), /media-src 'self'(;|$)/);
+    assert.ok(!/media-src/.test((await fetch(base + '/prioridades.html')).headers.get('content-security-policy')));
+    assert.match((await fetch(base + '/vendedoras-video.js')).headers.get('content-type'), /javascript/);
+  } finally { await new Promise((r) => server.close(r)); }
+});
