@@ -53,7 +53,7 @@
     const r = e.dados.resumo;
     const num = (id, rotulo, n) => (id === null
       ? h('div', { class: 'blq-num' }, h('b', { class: 'num', text: String(n) }), h('span', { text: rotulo }))
-      : h('button', { class: 'blq-num' + (e.motivo === id ? ' ativo' : ''), type: 'button', 'aria-pressed': String(e.motivo === id), onclick: () => mudarFiltro(e, 'motivo', e.motivo === id ? '' : id) }, h('b', { class: 'num', text: String(n) }), h('span', { text: rotulo })));
+      : h('button', { id: 'blq-num-' + (id || 'todos') + '-' + e.ctx.chave, class: 'blq-num' + (e.motivo === id ? ' ativo' : ''), type: 'button', 'aria-pressed': String(e.motivo === id), onclick: () => mudarFiltro(e, 'motivo', e.motivo === id ? '' : id) }, h('b', { class: 'num', text: String(n) }), h('span', { text: rotulo })));
     return h('div', { class: 'blq-resumo', role: 'group', 'aria-label': 'Resumo dos pedidos bloqueados. Toque num motivo para filtrar.' },
       num('', 'Pedidos bloqueados', r.total), num('credito', 'Com crédito', r.credito), num('estoque', 'Com estoque', r.estoque), num('ambos', 'Os dois motivos', r.ambos), num(null, 'Parciais', r.parciais));
   }
@@ -85,7 +85,7 @@
         d.total > d.mostrando ? h('p', { class: 'dica', text: 'A lista mostra os ' + d.mostrando + ' parados há mais tempo. Use os filtros para ver o resto.' }) : null,
         visiveis.length ? h('ul', { class: 'blq-lista' }, visiveis.map((x) => item(e, x)))
           : C.vazio('okCirculo', temFiltro(e) ? 'Nenhum pedido com este filtro' : 'Nenhum pedido bloqueado', temFiltro(e) ? 'Limpe a busca ou troque o motivo e a filial.' : 'Na última carga do SC9 não havia linha com bloqueio de crédito ou de estoque.'),
-        d.pedidos.length > visiveis.length ? h('div', { class: 'acoes' }, h('button', { class: 'btn peq', type: 'button', onclick: () => { e.mostrar += PAGINA; pintar(e); } }, ic('lista'), 'Mostrar mais (' + (d.pedidos.length - visiveis.length) + ')')) : null,
+        d.pedidos.length > visiveis.length ? h('div', { class: 'acoes' }, h('button', { id: 'blq-mais-' + e.ctx.chave, class: 'btn peq', type: 'button', onclick: () => { e.mostrar += PAGINA; pintar(e); } }, ic('lista'), 'Mostrar mais (' + (d.pedidos.length - visiveis.length) + ')')) : null,
         h('p', { class: 'dica', style: 'margin-top:12px', text: 'Os códigos são os do Protheus, do jeito que vêm no SC9. ' + AJUDA_DIAS + ' Pedido bloqueado continua fora das contas e dos relatórios do SC9.' }))
     ];
   }
@@ -108,6 +108,5 @@
     }
     return c.n;
   }
-  function reiniciar(chave) { const e = estados[chave]; if (e) { e.motivo = ''; e.filial = ''; e.busca = ''; e.mostrar = PAGINA; e.em = 0; } }
-  root.BloqueadosUI = { tela, total, reiniciar, _teste: { consultaDe, linhaCsv, CAB_CSV, diasTxt, codigosTxt } };
+  root.BloqueadosUI = { tela, total, _teste: { consultaDe, linhaCsv, CAB_CSV, diasTxt, codigosTxt } };
 })(window);

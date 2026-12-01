@@ -39,6 +39,13 @@ test('parser: linha bloqueada continua descartada e o código vai para o lado (p
   assert.deepEqual(comBloq.bloq.get('100001').c, ['04'], 'pedido com uma linha livre e outra bloqueada aparece nos dois');
 });
 
+test('parser: data em branco ou zero não vira 1899; vale a data mais antiga das linhas bloqueadas', () => {
+  const tn = parserDoBundle();
+  const r = tn(planilha([linha('200001', { bc: '01', dt: '' }), linha('200001', { bc: '01', dt: 0 }), linha('200002', { bc: '01', dt: 46354 }), linha('200002', { bc: '01', dt: 46327 }), linha('200003', { bc: '01', dt: '  ' })]), null);
+  assert.equal(r.bloq.get('200001').dt, ''); assert.equal(r.bloq.get('200003').dt, '');
+  assert.equal(r.bloq.get('200002').dt.slice(0, 10), '2026-11-01');
+});
+
 // ---- rastreio ----
 const R = require('../rastreio.js');
 const ordem = (pedido) => ({ pedido, armazem: 'Cambuci', nf: '', nome: 'CLIENTE ' + pedido, cliente: '001', dt: '2026-11-18', dtLiberacaoHora: '2026-11-18T12:10:00.000Z', qt: 5, itens: 2, status: 'Liberado' });

@@ -2295,7 +2295,7 @@ async function handleApi(req, res, pathname) {
 
   // Pedidos com linha bloqueada (crédito/estoque) no SC9: só leitura do snapshot; as linhas bloqueadas continuam fora de todas as contas.
   const listaBloqueados = async (consulta) => {
-    const snap = await loadSnapshot().catch(() => null);
+    const snap = await loadSnapshot(); // erro de leitura vira 500: nunca "carregue o SC9 de novo" por falha passageira
     const B = require("./bloqueados.js"), m = String(consulta.get("motivo") || "");
     return B.listar(snap, { agora: new Date(), motivo: ["credito", "estoque", "ambos"].includes(m) ? m : "", filial: String(consulta.get("filial") || "").slice(0, 20), busca: consulta.get("busca") || "" });
   };
