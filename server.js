@@ -2935,7 +2935,7 @@ async function handleApi(req, res, pathname) {
         let resultado, linhas;
         await comFila("prioridades-vendedoras", async () => {
           const atual = await objLoadParaGravar("prioridades-vendedoras.json");
-          const feito = P.aplicar(P.normalizarLista(atual), { acao: "criar", pedido, nivel: corpo.nivel, observacao: corpo.observacao, pedidoPor: contaPedido ? contaPedido.nome : corpo.pedidoPor, conta: contaPedido ? contaPedido.login : "", motivo: corpo.motivo, paraQuando: corpo.paraQuando, filial: r.achado && r.detalhes ? r.detalhes.armazem : "", naoAchado: !r.achado && !r.bloqueio, etapaInicial: r.achado ? r.resumo.texto : r.bloqueio ? "Pedido bloqueado no SC9 (crédito ou estoque)." : "Pedido ainda não está na carga do SC9." }, corpo && corpo.pedidoPor, Date.now());
+          const feito = P.aplicar(P.normalizarLista(atual), { acao: "criar", pedido, nivel: corpo.nivel, observacao: corpo.observacao, pedidoPor: contaPedido ? contaPedido.nome : corpo.pedidoPor, conta: contaPedido ? contaPedido.login : "", motivo: corpo.motivo, paraQuando: corpo.paraQuando, filial: r.achado && r.detalhes ? r.detalhes.armazem : "", naoAchado: !r.achado && !r.bloqueio, etapaInicial: r.achado ? (((r.etapas || []).find((e) => e.estado === "atual") || {}).titulo || r.resumo.texto) : r.bloqueio ? "Pedido bloqueado no SC9 (crédito ou estoque)." : "Pedido ainda não está na carga do SC9." }, corpo && corpo.pedidoPor, Date.now());
           if (feito.erro) { resultado = { erro: feito.erro }; return; }
           resultado = feito.resultado; linhas = feito.linhas;
           await objSave("prioridades-vendedoras.json", { linhas });

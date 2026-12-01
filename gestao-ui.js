@@ -79,11 +79,11 @@
       return h('button', { class: 'kpi gx-ind ' + (n === 0 ? 'zero ' : '') + (extra || '') + (ativo ? ' ativo' : ''), type: 'button', title: g.dica, 'aria-pressed': String(ativo), 'data-grupo': g.id, onclick: () => aoClicar(ativo ? '' : g.id) }, ic(ICONE_IND[g.id] || 'lista'), h('b', { text: String(n) }), h('span', { text: g.rotulo }));
     };
     const prazos = S.resumo ? S.resumo.prazosConfigurados : null;
+    const interv = botao(GC.EXTRA[1], c.intervencao ? 'gx-atencao' : '');
     return h('section', { class: 'card gx-faixa', 'aria-label': 'Indicadores da gestão de prioridades' },
-      h('div', { class: 'card-titulo' }, h('div', null, h('h2', { text: 'Gestão de prioridades' }), h('p', { class: 'mudo peq', text: 'Toque em um indicador para ver a lista. Os números vêm do servidor e se atualizam sozinhos a cada minuto (com a aba aberta).' })),
-        botao(GC.EXTRA[1], c.intervencao ? 'gx-atencao' : '')),
-      h('div', { class: 'kpis gx-kpis' }, GC.INDICADORES.map((g) => botao(g, (g.id === 'novas' && c.novas) ? 'gx-nova' : (g.id === 'atrasadas' && c.atrasadas) ? 'urg' : ''))),
-      c.pendencia ? h('div', { style: 'margin-top:10px' }, botao(GC.EXTRA[0], 'gx-atencao gx-linha')) : null,
+      h('div', { class: 'card-titulo' }, h('div', null, h('h2', { text: 'Gestão de prioridades' }), h('p', { class: 'mudo peq', text: 'Toque em um indicador para ver a lista. Os números vêm do servidor e se atualizam sozinhos a cada minuto (com a aba aberta).' }))),
+      h('div', { class: 'gx-linha-topo' }, interv),
+      h('div', { class: 'kpis gx-kpis' }, GC.INDICADORES.map((g) => botao(g, (g.id === 'novas' && c.novas) ? 'gx-nova' : (g.id === 'atrasadas' && c.atrasadas) ? 'urg' : '')).concat([botao(GC.EXTRA[0], c.pendencia ? 'gx-atencao' : '')])),
       prazos === false ? h('div', { style: 'margin-top:12px' }, semPrazoAviso(Boolean(ctx.sessao() && ctx.sessao().admin))) : null);
   }
 

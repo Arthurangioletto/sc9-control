@@ -762,6 +762,40 @@ Evolução da tela das vendedoras (`vendedoras.html`). Nada foi removido: linha 
 ### O que depende de dado (não implementado)
 - **Vendedora responsável / "só os seus pedidos":** não foi feito. Na planilha SC9 (aba SC9, cabeçalho na linha 3) as colunas **Vendedor (col. E)** e **Nome Vend. (col. F)** existem mas estão **vazias nas 42.649 linhas**; a aba SF2 tem "Vendedor 1" só com código numérico, e só para notas emitidas. Sem a vendedora preenchida no SC9 não há como ligar pedido a vendedora. Quando o SC9 passar a trazer esses campos, dá para filtrar.
 
+## Central de gestão de prioridades
+
+`prioridades.html` virou uma central de controle entre Comercial e Logística: a vendedora pede prioridade, o líder aprova e **encaminha a um setor**, o setor atende e registra, o líder acompanha e a vendedora recebe o retorno. Tudo dentro do sistema atual (mesma lista `prioridades-vendedoras.json`, mesmas rotas, mesmo painel). Análise completa: tabela "pedido do Arthur × existia × faltava" feita antes de codar (resumo abaixo).
+
+### O que já existia (e foi mantido)
+Pedido de prioridade da vendedora com protocolo, reforço, histórico que só cresce, painel com filtros/gaveta, resposta e comentário interno, retorno público sem nomes da equipe, conclusão automática ao despachar. Nenhum dado, status ou função foi removido ou renomeado.
+
+### O que foi acrescentado
+- **Faixa de 9 indicadores clicáveis** (+ "Com pendência" e "Precisam de você"): novas, aguardando minha análise, aguardando encaminhamento, encaminhadas, em atendimento, aguardando retorno, concluídas, recusadas, atrasadas. O número vem de `GET /api/gestao/resumo` e a lista que abre usa a mesma regra (`gestao-core.js`, igual no servidor e no navegador).
+- **Encaminhar solicitação** (na gaveta): 6 setores (Separação, Conferência, Faturamento, Expedição, Estoque / Almoxarifado, Coordenação / Gerência). O sistema **sugere** o setor pela etapa do pedido (separação/em separação → Separação; separado → Conferência; conferido → Faturamento; faturado → Expedição; despachado ou bloqueado → Coordenação; pedido fora do SC9 → sem sugestão), mas a decisão é humana, pede confirmação e grava o sugerido x o escolhido. Redistribuir exige motivo. Não encaminha sem aprovar (há "Aprovar e encaminhar" num passo só, registrando os dois).
+- **Fila do setor** ("Minha fila do setor"): pedido, motivo, justificativa, quem solicitou, etapa ao vivo; ações aceitar, informar andamento, observação, pendência, devolver ao líder e finalizar. Cada ação grava login e horário.
+- **11 status** (os 6 antigos continuam): `recebida`=Nova solicitação, `em_analise`=Aguardando análise do Estoque, `aprovada`, `nao_aprovada`=Recusada, **novos** `aguardando_encaminhamento` (setor devolveu), `encaminhada`, `aguardando_aceite` (encaminhada a um responsável nomeado), `com_pendencia`, `aguardando_retorno`; `em_atendimento` e `concluida` já existiam. Concluir exige confirmação e texto de conclusão (a vendedora lê).
+- **Acompanhamento dos setores**: cartões por setor (fila, atendimento, pendência, mais antiga parada há X, atrasadas) e tabela com filtros por setor, responsável, vendedora, número do pedido, prioridade, data e status; "parada há" vem da última movimentação real.
+- **Mensagens por solicitação** com autor, horário e canal: "a vendedora e o setor" ou "só líder e setor". Nada fictício. O comentário interno antigo continua só do líder.
+- **Notificações internas** (sino): nova solicitação, aceite, pendência, concluída, devolvida, resposta da vendedora, atrasada (líder); encaminhada a mim/ao meu setor (setor). Derivadas do histórico, sem fila gravada; "lida" é guardada no navegador. A vendedora continua com o selo "Resposta nova" (agora também para aprovada/encaminhada/em atendimento/concluída).
+- **Retorno da vendedora** (Minhas solicitações): recebida, aprovada/recusada (com horário), setor responsável, situação em linguagem simples, última atualização, justificativa, conclusão, pergunta da logística e campo para ela responder (`POST /api/vendedoras/prioridade/resposta`, só a dona). Nunca leva nome de quem atendeu, observação do setor, pendência, prazo ou comentário interno.
+- **Indicadores de tempo** (cinco): solicitação→análise, aprovação→encaminhamento, aguardando aceite, atendimento, total. Calculados dos marcos gravados em `gestao{}`; em solicitações antigas, do histórico real; onde falta marco não há número.
+- **Prazos configuráveis** (aba "Prazos e setores", só o administrador grava): em **horas corridas** (não há calendário de expediente cadastrado; horas úteis seriam inventar regra), por prioridade e por etapa/setor. **Sem prazo configurado = sem alerta de atraso**, e a tela diz isso. O relógio para em "aguardando retorno do solicitante".
+
+### Perfis e como o administrador configura
+- **Líder / administrador**: administrador ou quem tem o acesso "Ocorr." (como já era). Vê tudo, aprova, encaminha, redistribui.
+- **Responsável do setor**: não existe perfil novo (a lista de perfis fica dentro do `bundle.js`, que não pode mudar). O administrador **cria o acesso** em Acessos (qualquer tela serve) e, em `prioridades.html` → "Prazos e setores" → "Responsáveis de cada setor", escolhe a pessoa. Ela entra por `prioridades.html` com o mesmo usuário e senha e só vê a fila do próprio setor (rotas `/api/gestao/setor` e `/api/gestao/acao`; setor A recebe "não encontrada" em solicitação do setor B).
+- **Vendedora**: como sempre, pelo link dela.
+- Quem é líder e também responsável de setor ganha a aba "Minha fila do setor".
+
+### Regras garantidas (testadas)
+Prioridade não altera a fila de separação (nenhuma rota escreve no SC9 nem no Protheus); toda prioridade passa por aprovação antes do encaminhamento; encaminhamento registrado; setor não vê nem altera outro setor; conclusão só com confirmação + texto; histórico imutável (não existe rota de apagar; teto de 400 eventos por solicitação; solicitações já encaminhadas não são limpadas pela regra dos 60 dias); linhas com setor não são concluídas sozinhas ao despachar (o sistema só avisa no histórico, porque conclusão exige o responsável); linhas bloqueadas e as contas do SC9 não foram tocadas.
+
+### Dados e rede (banda baixa)
+Novo objeto `prioridades-gestao.json` (prazos, responsáveis, últimas 100 alterações). Campos novos na solicitação são aditivos (`gestao{}`, `etapaInicial`, `setor`/`canal` no histórico). `GET /api/prioridades` agora responde ETag/304; `/api/gestao/resumo|setor|tempos|config` também. Relógio do resumo: 60 s, só com a aba visível. Limites de taxa: 180 leituras e 60 gravações por minuto por usuário; vendedora, 20 respostas em 10 min.
+
+### O que ficou para depois
+E-mail, WhatsApp e rastreio de transportadora: **não ligados** (nada externo). Para plugar depois: `notificacoes()` em `gestao-servidor.js` já devolve cada evento (tipo, pedido, texto, destinatário lógico); basta um envio por canal autorizado ao gravar o evento em `aplicarGestao`. Próximos passos: arquivo permanente fora do limite de 5.000 solicitações, perfis de setor nativos quando o `bundle.js` puder ser alterado, relatório CSV dos cinco tempos por setor, horas úteis (depende de o Arthur definir o expediente).
+
 ## Próximos passos
 
 Revisão de 01/12/2026 (telas das vendedoras e do painel em 390×844 e 1440×900, mais o que as revisões de segurança deixaram para depois). Nada aqui está feito, exceto as linhas marcadas com **Feito** (detalhes na subseção "Feito em 01/12/2026", no fim desta seção). Esforço: **P** (horas), **M** (1 a 2 dias), **G** (mais que isso). Risco é o de mexer.
