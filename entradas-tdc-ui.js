@@ -981,6 +981,7 @@
     useEffect(()=>{
       let vivo=true,t;
       const checar=async()=>{
+        if(document.hidden){if(vivo)t=setTimeout(checar,20000);return;} // aba oculta não consulta
         try{const s=await fetch('/api/session',{credentials:'same-origin'}).then(r=>r.json());
           if(!vivo)return;
           const ok=Boolean(s&&s.authed&&(s.role==='admin'||(s.perfis||[]).includes('alteracoes')));
