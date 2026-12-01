@@ -29,7 +29,6 @@ const BASE = {
   bloqueioPorPedido: [
     ['900201', { c: ['01'], e: [], n: 2, qt: 6, nome: 'CLINICA FICTICIA', arm: 'Cambuci', dt: dias(6) }],
     ['900202', { c: [], e: ['02'], n: 1, qt: 3, nome: 'ODONTO EXEMPLO', arm: 'BH', dt: dias(3) }],
-    ['900203', { c: ['01'], e: ['02'], n: 3, qt: 9, nome: 'CLINICA VARIAS FILIAIS', arm: 'Cambuci', fil: ['Cambuci', 'BH'], dt: dias(2) }],
     ['900107', { c: ['01'], e: [], n: 1, qt: 2, nome: 'CLINICA PARCIAL EXEMPLO', arm: 'Cambuci', dt: horas(3) }]
   ]
 };
@@ -166,14 +165,43 @@ const BASE = {
   await foto('v1', '.gaveta .sol-bloco-conversa', '.gaveta .gaveta-corpo > .aviso');
   await foto('v2', '.gaveta section[aria-label="Anexos"]');
 
-  /* 7. Pedidos bloqueados: lista, consulta de pedido totalmente bloqueado, parcial */
+  /* 6b. Prioridade: o retorno da central de gestão (decisão, setor responsável, situação, justificativa e conclusão) */
+  await page.getByRole('button', { name: 'Fechar' }).first().click(); await espera();
+  const listaPrio = async () => { const j = await admin('/api/prioridades'); return j.ativos.concat(j.demais || [], j.finalizadas || []); };
+  const prioA = (await listaPrio()).find((l) => l.pedido === '900101');
+  await consultar('900102'); // segunda solicitação, feita pela tela (fica no aparelho, como a primeira): esta a logística não aprova
+  await botao('Solicitar prioridade').click(); await page.waitForSelector('.gaveta select'); await espera(700);
+  await page.locator('.gaveta select').selectOption({ index: 1 });
+  await page.locator('.gaveta .niveis label', { hasText: 'Alta' }).click().catch(() => {});
+  await page.fill('.gaveta input[placeholder*="Ana"]', 'Vendedora Exemplo').catch(() => {});
+  await page.locator('.gaveta').getByRole('button', { name: 'Enviar solicitação' }).click(); await page.waitForSelector('text=Número para acompanhar', { timeout: 8000 }).catch(async (e) => { console.log('DEBUG', (await page.locator('.gaveta').innerText()).replace(/\n+/g, ' | ').slice(0, 800)); throw e; }); await espera(700);
+  const prioB = (await listaPrio()).find((l) => l.pedido === '900102');
+  await admin('/api/prioridades', { acao: 'encaminhar', id: prioA.id, setor: 'separacao', aprovar: true, texto: 'Aprovada, é para hoje (exemplo).' });
+  await admin('/api/prioridades', { acao: 'aceitar', id: prioA.id });
+  await admin('/api/prioridades', { acao: 'status', id: prioB.id, status: 'nao_aprovada', resposta: 'O pedido já está na conferência: não há como passar na frente (resposta de exemplo).' });
+  const abrirPrio = async (aba, pedido) => {
+    await abrir(); await nav('Minhas'); await espera(900);
+    await page.locator('.abas-pequenas button', { hasText: aba }).click(); await espera(500);
+    await page.locator('.cartao-lista', { hasText: 'Pedido ' + pedido }).first().click({ timeout: 6000 }).catch(async (e) => { console.log('DEBUG', aba, pedido, (await page.locator('main, .pagina').first().innerText()).replace(/\n+/g, ' | ').slice(0, 900)); throw e; }); await page.waitForSelector('.gx-ret'); await espera(800);
+  };
+  await abrirPrio('Abertas', '900101');
+  await foto('pr5', '.gx-ret .resumo-lista', '.gx-ret');
+  await page.getByRole('button', { name: 'Fechar' }).first().click(); await espera();
+  await abrirPrio('Concluídas', '900102');
+  await foto('pr6', '.gx-ret .aviso', '.gx-ret .resumo-lista');
+  await page.getByRole('button', { name: 'Fechar' }).first().click(); await espera();
+  await admin('/api/prioridades', { acao: 'finalizar', id: prioA.id, motivo: 'A separação foi feita na frente dos outros pedidos (exemplo).', confirmar: true });
+  await abrirPrio('Concluídas', '900101');
+  await foto('pr7', '.gx-ret .ok', '.gx-ret .resumo-lista');
+  await page.getByRole('button', { name: 'Fechar' }).first().click(); await espera();
+
+  /* 7. Pedido bloqueado: só aparece quando a vendedora digita o número (a lista de bloqueados não existe mais para ela) */
   await abrir();
-  await foto('q1', '.lista-atalho:has-text("Pedidos bloqueados")', '.lista-atalhos');
-  await page.locator('.lista-atalho', { hasText: 'Pedidos bloqueados' }).click(); await page.waitForSelector('.blq-lista'); await espera(700);
-  await foto('q2', '.blq-filtros');
-  await foto('q2b', '.blq-item:has-text("900203")', '.blq-lista');
-  await page.locator('.blq-item', { hasText: '900201' }).click(); await page.waitForSelector('.res-card, .ped-card'); await espera(900);
-  await foto('q3', '.res-card .status-destaque, .ped-card .ped-situacao', '.res-card, .ped-card');
+  await page.fill('#q-pedido', '900201');
+  await foto('q1', '.landing form', '.landing');
+  await consultar('900201');
+  await foto('q3', '.ped-topo', '.ped-card', false, '.ped-situacao');
+  await foto('q3m', '.ped-situacao', '.ped-card');
   await foto('q3b', '.res-card .fatos, .ped-card .fatos');
   await consultar('900107');
   await foto('q5', '.ocorrencia');

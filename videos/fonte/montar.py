@@ -17,7 +17,7 @@ L, A, FPS = 720, 1280, 30
 TELA_W, TELA_H = 390, 844          # tela do celular capturada (CSS px)
 CORTE_H = 680                      # pedaço da tela que aparece no vídeo
 ESCALA = 1000 / CORTE_H
-CAPA = 'capa-v2.jpg'   # a capa lista os capítulos: se a lista mudar, troque o nome (capa-v3.jpg...)
+CAPA = 'capa-v3.jpg'   # a capa lista os capítulos: se a lista mudar, troque o nome (capa-v3.jpg...)
 # Voz: piper pt_BR-faber-medium, ritmo calmo (length-scale 1.05) e pouco ruído (articula melhor, palavras menos coladas)
 PIPER = ['--length-scale', '1.05', '--noise-scale', '0.45', '--noise-w-scale', '0.5', '--sentence-silence', '0.3']
 PAUSA_INICIO, PAUSA_FIM, MIN_CENA = 0.30, 0.70, 3.2
@@ -64,7 +64,7 @@ def duracao_de(mp4):
 
 
 def salvar(manifesto, atual, ordem):
-    # ordem do roteiro; entrada que não está mais no roteiro NÃO é apagada (fica no fim). Troca atômica: nunca fica pela metade.
+    # ordem do roteiro. Troca atômica: nunca fica pela metade.
     atual['capitulos'].sort(key=lambda c: ordem.get(c['id'], len(ordem)))
     novo = manifesto.with_suffix('.json.tmp')
     novo.write_text(json.dumps(atual, ensure_ascii=False, indent=2) + '\n', 'utf-8')
@@ -87,8 +87,10 @@ def main():
     manifesto = VIDEOS / 'capitulos.json'
     atual = json.loads(manifesto.read_text('utf-8')) if manifesto.exists() else {'poster': CAPA, 'capitulos': []}
     atual['poster'] = CAPA
-    por_id = {c['id']: c for c in atual['capitulos']}
     ordem = {c['id']: i for i, c in enumerate(roteiro)}
+    # capítulo tirado do roteiro sai da LISTA (e da capa); o MP4 antigo continua na pasta, sem uso
+    atual['capitulos'] = [c for c in atual['capitulos'] if c['id'] in ordem]
+    por_id = {c['id']: c for c in atual['capitulos']}
 
     def registrar(cap, nome, dur):
         entrada = {'id': cap['id'], 'titulo': cap['titulo'], 'arquivo': nome, 'duracao': round(dur, 1), 'data': arg.data, 'texto': [c['texto'] for c in cap['cenas']]}
