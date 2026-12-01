@@ -93,12 +93,14 @@
   const ORDEM_TIPOS = Object.keys(TIPOS);
   const tipoDe = (l) => TIPOS[l && l.tipo] || { rotulo: (l && l.tipo) || 'Solicitação', completo: (l && l.tipo) || 'Solicitação', frase: '', icone: 'comentario', tom: 'neutro', grupo: 'outros', pedido: false, area: 'expedicao', sla: 240, campos: [] };
 
-  const STATUS = { recebida: 'Recebida', em_analise: 'Em análise', em_andamento: 'Em andamento', concluida: 'Concluída', negada: 'Negada', aguardando_aprovacao: 'Aguardando aprovação' };
-  const ATIVOS = ['recebida', 'em_analise', 'em_andamento', 'aguardando_aprovacao'];
+  const STATUS = { recebida: 'Recebida', em_analise: 'Em análise', em_andamento: 'Em andamento', concluida: 'Concluída', negada: 'Negada', aguardando_aprovacao: 'Aguardando aprovação', aguardando_vendedora: 'Aguardando a vendedora' };
+  // para a própria vendedora, quem está sendo esperada é ela
+  const statusVend = (s) => (s === 'aguardando_vendedora' ? 'Aguardando você' : STATUS[s] || s);
+  const ATIVOS = ['recebida', 'em_analise', 'em_andamento', 'aguardando_aprovacao', 'aguardando_vendedora'];
   const PRIORIDADE = { normal: 'Normal', alta: 'Alta', urgente: 'Urgente' };
   const PESO = { urgente: 2, alta: 1, normal: 0 };
   const ETAPA = { nao_separado: 'Ainda não separado', em_separacao: 'Em separação', separado: 'Já separado', conferido: 'Já conferido', faturado: 'Já faturado', despachado: 'Já despachado', nao_achado: 'Não encontrado no SC9', bloqueado: 'Bloqueado (crédito/estoque)' };
-  const ACAO = { criar: 'Solicitação enviada', status: 'Status', assumir: 'Assumiu', interno: 'Comentário interno', prioridade: 'Prioridade', area: 'Área' };
+  const ACAO = { criar: 'Solicitação enviada', status: 'Status', assumir: 'Assumiu', interno: 'Comentário interno', prioridade: 'Prioridade', area: 'Área', reaberta: 'Reaberta pela vendedora', pedido_concluido: 'Pedido do lote' };
 
   /* ---------- "Para quando?" (opcional; Prioridade e Solicitar usam o mesmo campo) ---------- */
   const PARA_QUANDO = [['hoje_coleta', 'Hoje, antes da coleta'], ['hoje_16h', 'Hoje, até as 16h'], ['amanha', 'Amanhã'], ['data', 'Escolher data']];
@@ -259,9 +261,29 @@
         op.saldo ? cel('Saldo na origem', i.saldoOrigem == null ? h('span', { class: 'mudo', text: 'Não informado' }) : [h('span', { class: 'num', text: String(i.saldoOrigem) }), i.acimaDoSaldo ? h('span', { class: 'sol-alerta-saldo' }, ic('alerta'), 'Pediu mais que o saldo') : null], 'dir') : null)))));
   }
 
+  /* ---------- conversa e anexos (os dois lados) ---------- */
+  const MAX_TEXTO_MENSAGEM = 500, MAX_ANEXOS = 3, DIAS_ANEXO = 90;
+  const tamanhoTxt = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1).replace('.', ',') + ' MB' : Math.max(1, Math.round((n || 0) / 1024)) + ' KB');
+  const ultimaDe = (l) => { const m = (l && l.mensagens) || []; return m.length ? m[m.length - 1].de : ''; };
+  function listaMensagens(mensagens, meuLado) {
+    const h = C.h;
+    if (!mensagens || !mensagens.length) return h('p', { class: 'mudo peq', text: 'Nenhuma mensagem ainda.' });
+    return h('ol', { class: 'sol-conversa', 'aria-label': 'Mensagens' }, mensagens.map((m) => h('li', { class: 'sol-msg' + (m.de === meuLado ? ' minha' : '') },
+      h('p', { class: 'sol-msg-quem' }, h('b', { text: m.de === meuLado && meuLado === 'vendedora' ? 'Você' : m.autor || (m.de === 'equipe' ? 'Logística' : 'Vendedora') }), ' · ' + C.dataHora(m.em)),
+      h('p', { class: 'sol-msg-texto', text: m.texto }))));
+  }
+  // acao(anexo) devolve o botão ou link de baixar
+  function listaAnexos(anexos, acao) {
+    const h = C.h;
+    if (!anexos || !anexos.length) return h('p', { class: 'mudo peq', text: 'Nenhum anexo.' });
+    return h('ul', { class: 'sol-anexos', 'aria-label': 'Anexos' }, anexos.map((a) => h('li', null, ic('nota'),
+      h('span', { class: 'sol-anexo-nome' }, h('b', { text: a.nome }), h('small', { text: a.tipo.toUpperCase() + ' · ' + tamanhoTxt(a.tamanho) + ' · ' + C.dataHora(a.em) })),
+      a.removidoEm ? h('span', { class: 'mudo peq', text: 'Arquivo apagado' }) : acao(a))));
+  }
+
   // Pedidos de uma solicitação em lote: [{ pedido, etapa, naoAchado, concluido }]. Texto de progresso: "2 de 5 atendidos".
   const progressoLote = (l) => { const p = (l && l.pedidos) || []; return p.length > 1 ? p.filter((x) => x.concluido).length + ' de ' + p.length + ' atendidos' : ''; };
   const etapaTom = (l) => (l && l.aTempo ? 'ok' : l && l.etapa === 'nao_achado' ? 'info' : 'tarde');
 
-  root.SolComum = { ENUMS, rotuloEnum, progressoLote, PARA_QUANDO, paraQuandoTxt, erroParaQuando, corpoParaQuando, campoParaQuando, ic, norm, chaveFilial, nomeDe, armNorm, mesmaFilial, FILIAIS, FILIAIS_ROTULO, FILIAIS_COD, ARMAZENS, ROTULO_TRANSF, plural, nomeFilial, localCurto, localLongo, mesmoLocal, tipoDaTransf, totaisTransf, saldoNoLocal, lotesNoLocal, saldoDoItem, acimaDoSaldo, validadeCurta, validarTransf, corpoTransf, textoRevisao, rotaTransf, tabelaItens, AREAS, GRUPOS, TIPOS, ORDEM_TIPOS, tipoDe, STATUS, ATIVOS, PRIORIDADE, PESO, ETAPA, ACAO, minTxt, dataCurtaISO, soDigitos, pedidoValido, dadosLegiveis, resumo, etapaTom };
+  root.SolComum = { statusVend, MAX_TEXTO_MENSAGEM, MAX_ANEXOS, DIAS_ANEXO, tamanhoTxt, ultimaDe, listaMensagens, listaAnexos, ENUMS, rotuloEnum, progressoLote, PARA_QUANDO, paraQuandoTxt, erroParaQuando, corpoParaQuando, campoParaQuando, ic, norm, chaveFilial, nomeDe, armNorm, mesmaFilial, FILIAIS, FILIAIS_ROTULO, FILIAIS_COD, ARMAZENS, ROTULO_TRANSF, plural, nomeFilial, localCurto, localLongo, mesmoLocal, tipoDaTransf, totaisTransf, saldoNoLocal, lotesNoLocal, saldoDoItem, acimaDoSaldo, validadeCurta, validarTransf, corpoTransf, textoRevisao, rotaTransf, tabelaItens, AREAS, GRUPOS, TIPOS, ORDEM_TIPOS, tipoDe, STATUS, ATIVOS, PRIORIDADE, PESO, ETAPA, ACAO, minTxt, dataCurtaISO, soDigitos, pedidoValido, dadosLegiveis, resumo, etapaTom };
 })(window);

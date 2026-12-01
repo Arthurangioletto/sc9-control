@@ -77,7 +77,9 @@ test('revisão: enviar trava no primeiro toque e o selo da equipe conta a aprova
   assert.match(ini, /let travaEnvio = false;[\s\S]*async function enviar\(\) \{\s*if \(travaEnvio/);
   assert.match(ini, /st\.f\.pq = \{ tipo: '', data: '' \}; redesenhar\(\); foco\('ini-form'\)/);
   const ui = fs.readFileSync(path.join(__dirname, '..', 'solicitacoes-ui.js'), 'utf8');
-  assert.ok((ui.match(/l\.status === 'aguardando_aprovacao'/g) || []).length >= 4);
+  // a regra do selo agora fica num lugar só (ehNova) e vale para o filtro, o número "Novas", o resumo e o selo da aba
+  assert.match(ui, /const ehNova = \(l\) => l\.status === 'recebida' \|\| \(l\.status === 'aguardando_aprovacao' && !l\.primeiraRespostaEm\);/);
+  assert.ok((ui.match(/ehNova\(l\)/g) || []).length >= 4);
   const v = fs.readFileSync(path.join(__dirname, '..', 'vendedoras.js'), 'utf8');
   assert.match(v, /tiquesOculta/);
 });

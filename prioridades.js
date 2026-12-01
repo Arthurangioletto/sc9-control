@@ -367,6 +367,8 @@
   function desenhar() {
     const foco = root.document.activeElement && root.document.activeElement.id ? root.document.activeElement.id : '';
     const y = root.scrollY;
+    const gav = root.document.querySelector('.gaveta-corpo'), gavY = gav ? gav.scrollTop : 0, gavNome = gav ? gav.parentNode.getAttribute('aria-label') : '';
+    const ativo = root.document.activeElement, cursor = ativo && ativo.tagName === 'TEXTAREA' ? [ativo.selectionStart, ativo.selectionEnd] : null;
     const logado = estado.sessao && estado.sessao.pode;
     const topo = h('header', { class: 'topo' }, h('div', { class: 'topo-in' }, C.marca('Painel da logística'),
       estado.sessao && estado.sessao.authed ? h('div', { class: 'topo-lado' }, h('a', { class: 'btn peq', href: '/fechamento-dia.html' }, ic('caminhao'), 'Fechamento do dia'), h('a', { class: 'btn peq', href: '/expedicao.html' }, ic('pacote'), 'Painel da Expedição'), estado.sessao.admin ? h('button', { class: 'btn peq', type: 'button', onclick: () => { estado.mostraLink = !estado.mostraLink; desenhar(); } }, ic('link'), 'Link das vendedoras') : null, h('span', { class: 'mudo peq', text: estado.sessao.nome || 'Conta' }), h('button', { class: 'btn peq', type: 'button', onclick: sair }, ic('sair'), 'Sair')) : null));
@@ -395,7 +397,9 @@
     const av = logado && estado.avisos && estado.avisoAberto ? todosAvisos().find((x) => x.id === estado.avisoAberto) : null;
     $raiz.replaceChildren(topo, corpo, ...(ab ? gaveta(ab) : av ? gavetaAviso(av) : root.SolicitacoesUI && logado ? root.SolicitacoesUI.gaveta() : []));
     root.scrollTo(0, y);
-    if (foco) { const e = root.document.getElementById(foco); if (e && e.focus) e.focus({ preventScroll: true }); }
+    const gavN = gavY ? root.document.querySelector('.gaveta-corpo') : null; // painel aberto continua onde a pessoa estava
+    if (gavN && gavN.parentNode.getAttribute('aria-label') === gavNome) gavN.scrollTop = gavY;
+    if (foco) { const e = root.document.getElementById(foco); if (e && e.focus) { e.focus({ preventScroll: true }); if (cursor && e.setSelectionRange) e.setSelectionRange(cursor[0], cursor[1]); } }
   }
 
   root.setInterval(() => { if (!root.document.hidden) carregar(true); }, 20000);

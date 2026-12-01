@@ -339,6 +339,7 @@ const LIMITES_CORPO = {
   "/api/gaveta/carga": MAX_BODY_BYTES, // cargas SB8/ZZ2/SB1 da Gaveta (milhares de linhas; já passava de 1 MB com ~15 mil)
   "/api/transferencia-documentos": 10 * 1024 * 1024, "/api/retem-documentos": 10 * 1024 * 1024,
   "/api/entradas-tdc/fotos": 2 * 1024 * 1024, // foto já reduzida (a rota barra > 900 KB; em base64 ≈ 1,2 MB)
+  "/api/vendedoras/solicitacao/anexo": 7 * 1024 * 1024, // anexo da Central: PDF até 5 MB (≈ 6,7 MB em base64); só com o link válido
 };
 const limiteDaRota = (pathname) => LIMITES_CORPO[pathname] || LIMITE_CORPO_PADRAO;
 function readJsonBody(req) {
@@ -346,6 +347,12 @@ function readJsonBody(req) {
   return new Promise((resolve, reject) => {
     let size = 0, estourou = false;
     const chunks = [];
+    // quem desiste (antes ou durante o envio) tem de encerrar a leitura: sem isto a promessa ficava pendurada para sempre
+    // vale também quando o corpo chegou inteiro mas ninguém o leu (readableEnded falso)
+    const desistiu = () => { if (!req.readableEnded) { estourou = true; chunks.length = 0; reject(new Error("envio interrompido")); } };
+    if (req.aborted || (req.destroyed && !req.readableEnded)) return desistiu();
+    req.on("aborted", desistiu);
+    req.on("close", desistiu);
     req.on("data", (chunk) => {
       if (estourou) return;
       size += chunk.length;
@@ -1613,6 +1620,30 @@ async function indiceProdutos() {
 const ARMAZENS_OBJ = "armazens-vendedoras.json";
 const armazensCache = { efetiva: null, em: 0, carregando: null };
 const ARMAZENS_TTL_MS = 60 * 1000;
+// Anexos das solicitações (solicitacoes-anexos.js). No Render sem Supabase o disco some a cada publicação: aí o envio fica desligado.
+const anexosAtivos = () => usingSupabase || !process.env.RENDER;
+const MAX_ENVIOS_DE_ANEXO_JUNTOS = 3; // cada envio ocupa vários MB de memória; no máximo 1 por solicitação
+const PRAZO_DO_ENVIO_MS = 90 * 1000; // corpo lento não segura a vaga
+const MAX_DOWNLOADS_DE_ANEXO_JUNTOS = 4;
+const enviosDeAnexo = new Map(); // solicitação -> ficha do envio que ocupa a vaga
+let downloadsDeAnexo = 0, anexosLimposEm = 0;
+async function limparAnexosVencidos(forcar) {
+  if (!forcar && Date.now() - anexosLimposEm < 60 * 60 * 1000) return 0;
+  anexosLimposEm = Date.now();
+  const A = require("./solicitacoes-anexos.js"), SS = require("./solicitacoes-store.js");
+  return comFila("solicitacoes-vendedoras", async () => {
+    const linhas = SS.normalizarLista(await objLoadParaGravar("solicitacoes-vendedoras.json"));
+    const apagados = [];
+    for (const id of A.vencidos(linhas).slice(0, 200)) {
+      try { await objDelete(A.nomeDoObjeto(id)); apagados.push(id); } catch (e) { console.error("Limpeza de anexo:", e.message); } // fica para a próxima vez
+    }
+    if (apagados.length) await objSave("solicitacoes-vendedoras.json", { linhas: A.marcarRemovidos(linhas, apagados) });
+    return apagados.length;
+  });
+}
+const limparAnexosEmSilencio = () => limparAnexosVencidos().catch((e) => console.error("Limpeza de anexos:", e.message));
+setInterval(limparAnexosEmSilencio, 6 * 60 * 60 * 1000).unref();
+setTimeout(limparAnexosEmSilencio, 2 * 60 * 1000).unref();
 async function armazensVendedoras() {
   const A = require("./armazens-vendedoras.js");
   if (armazensCache.efetiva && Date.now() - armazensCache.em < ARMAZENS_TTL_MS) return armazensCache.efetiva;
@@ -2248,6 +2279,22 @@ async function handleApi(req, res, pathname) {
   };
 
   // Etapa do pedido (nao_separado ... despachado, nao_achado) e o aviso de "ainda dá tempo / já andou" para o cancelar/segurar: só acrescentados ao rastreio, que não muda.
+  const entregarAnexo = async (resposta, linha, anexo, daEquipe) => {
+    const A = require("./solicitacoes-anexos.js");
+    if (resposta.destroyed || resposta.req.socket.destroyed) return; // quem desistiu não ocupa vaga (o "close" já passou)
+    // a equipe tem 2 vagas a mais: leitores lentos pelo link não deixam a logística sem baixar
+    if (downloadsDeAnexo >= MAX_DOWNLOADS_DE_ANEXO_JUNTOS + (daEquipe ? 2 : 0)) return sendJson(resposta, 429, { error: "Há muitos arquivos sendo baixados agora. Tente de novo em instantes." });
+    downloadsDeAnexo++;
+    let solta = false, prazo = null;
+    const soltar = () => { if (!solta) { solta = true; downloadsDeAnexo--; clearTimeout(prazo); } };
+    prazo = setTimeout(() => { soltar(); resposta.destroy(); }, PRAZO_DO_ENVIO_MS);
+    resposta.once("close", soltar);
+    const guardado = anexo.removidoEm ? null : await objLoad(A.nomeDoObjeto(anexo.id));
+    if (!guardado || !guardado.b64) return sendJson(resposta, 410, { error: "Este anexo não está mais guardado (os arquivos ficam " + A.DIAS_RETENCAO + " dias)." });
+    const bytes = Buffer.from(guardado.b64, "base64");
+    resposta.writeHead(200, A.cabecalhos(linha, anexo, bytes.length));
+    return resposta.end(bytes);
+  };
   const comEtapa = (r) => { const SS = require("./solicitacoes-store.js"), etapa = SS.etapaDoRastreio(r); return Object.assign({}, r, { etapa, avisoEtapa: SS.avisoDaEtapa(etapa) }); };
   // Acesso opcional das vendedoras (login + código, vendedoras-contas.js): a sessão vem no cabeçalho X-Vend-Token.
   const contasLinhas = async () => require("./vendedoras-contas.js").normalizarLista(await objLoad("vendedoras-contas.json", { fresh: true }));
@@ -2491,6 +2538,81 @@ async function handleApi(req, res, pathname) {
         const criada = SS.visaoMeu(linhas.find((l) => l.id === resultado.id));
         return sendJson(res, 200, { ok: true, naoAchado, etapa: criada.etapa, aviso: criada.aviso, linha: Object.assign(criada, { foraDoSc9: naoAchado }) });
       }
+      // Conversa, reabertura e anexos de UMA solicitação. Só a dona: o login da solicitação ou, sem login, o id guardado no aparelho dela.
+      // Qualquer outro caso responde "não encontrada" (não confirma que a solicitação existe). Os ids vão no corpo, não na URL.
+      const rotaDaDona = method === "POST" && ["/api/vendedoras/solicitacao/conversa", "/api/vendedoras/solicitacao/anexo", "/api/vendedoras/solicitacao/anexo-baixar"].includes(pathname) ? pathname.split("/").pop() : "";
+      if (rotaDaDona) {
+        const SS = require("./solicitacoes-store.js"), A = require("./solicitacoes-anexos.js");
+        const enviando = rotaDaDona === "anexo";
+        if (limiteVendedoras((enviando ? "vanx|" : rotaDaDona === "conversa" ? "vconv|" : "vbaixa|") + ip, enviando ? 12 : rotaDaDona === "conversa" ? 30 : 40, 10 * 60 * 1000)) return sendJson(res, 429, { error: "Muitas tentativas em pouco tempo. Aguarde alguns minutos." });
+        const naoAchada = () => sendJson(res, 404, { error: "Solicitação não encontrada neste aparelho. Se ela é do seu login, entre com o seu acesso." });
+        let vaga = "", prazo = null;
+        const ficha = {};
+        const soltarVaga = () => { if (vaga && enviosDeAnexo.get(vaga) === ficha) enviosDeAnexo.delete(vaga); };
+        if (enviando) {
+          if (!anexosAtivos()) return sendJson(res, 503, { error: "O envio de anexos está desligado neste servidor. Mande o arquivo direto para a logística." });
+          if (req.headers["content-encoding"]) return sendJson(res, 415, { error: "Envie o arquivo sem compressão." });
+          // a dona é conferida ANTES de ler o arquivo (o código vem no cabeçalho): quem não tem uma solicitação não ocupa vaga
+          const doCabecalho = String(req.headers["x-sc9-solic"] || "").slice(0, 40), contaAntes = await contaDoToken(req);
+          if (!(await solicLinhas()).some((l) => l.id === doCabecalho && SS.podeAcessar(l, new Set([doCabecalho]), contaAntes && contaAntes.login))) return naoAchada();
+          if (enviosDeAnexo.has(doCabecalho) || enviosDeAnexo.size >= MAX_ENVIOS_DE_ANEXO_JUNTOS) return sendJson(res, 429, { error: "Há outros arquivos sendo enviados agora. Tente de novo em instantes." });
+          vaga = doCabecalho; enviosDeAnexo.set(vaga, ficha);
+        }
+        try {
+          let corpo;
+          if (enviando) prazo = setTimeout(() => { soltarVaga(); req.destroy(); }, PRAZO_DO_ENVIO_MS); // a vaga não depende só de um evento
+          try { corpo = await readJsonBody(req); } catch (e) { return sendJson(res, 400, { error: e.message }); } finally { if (prazo) clearTimeout(prazo); }
+          const id = String((corpo && corpo.id) || "").slice(0, 40);
+          const ids = new Set((Array.isArray(corpo && corpo.ids) ? corpo.ids : []).slice(0, 100).map((x) => String(x).slice(0, 40)));
+          const conta = await contaDoToken(req);
+          const dela = (linhas) => linhas.find((l) => l.id === id && SS.podeAcessar(l, ids, conta && conta.login));
+          if (enviando && id !== vaga) return naoAchada();
+          const antes = await solicLinhas(), linha = dela(antes);
+          if (!linha) return naoAchada();
+          const gravar = async (acao) => {
+            let feito;
+            await comFila("solicitacoes-vendedoras", async () => {
+              const atuais = SS.normalizarLista(await objLoadParaGravar(SOLIC_OBJ));
+              if (!dela(atuais)) { feito = { erro: "Solicitação não encontrada." }; return; }
+              feito = SS.aplicar(atuais, Object.assign({ id }, acao), "", Date.now());
+              if (!feito.erro) await objSave(SOLIC_OBJ, { linhas: feito.linhas });
+            });
+            return feito;
+          };
+          const responder = (linhas) => sendJson(res, 200, { ok: true, linha: SS.visaoMeu(linhas.find((l) => l.id === id)) });
+          if (rotaDaDona === "conversa") {
+            const acao = corpo.acao === "reabrir" ? "reabrir" : corpo.acao === "mensagem" ? "mensagem_vendedora" : "";
+            if (!acao) return sendJson(res, 400, { error: "ação inválida" });
+            const feito = await gravar({ acao, texto: corpo.texto });
+            return feito.erro ? sendJson(res, 400, { error: feito.erro }) : responder(feito.linhas);
+          }
+          if (rotaDaDona === "anexo-baixar") {
+            const anexo = linha.anexos.find((a) => a.id === String(corpo.anexo || ""));
+            if (!anexo) return sendJson(res, 404, { error: "Anexo não encontrado." });
+            return entregarAnexo(res, linha, anexo);
+          }
+          const arquivo = A.validar(corpo.base64);
+          if (arquivo.erro) return sendJson(res, 400, { error: arquivo.erro });
+          const impedimento = SS.erroParaAnexar(antes, linha, Date.now());
+          if (impedimento) return sendJson(res, 400, { error: impedimento });
+          if (A.totalGuardado(antes) + arquivo.bytes.length > A.MAX_TOTAL_GUARDADO) return sendJson(res, 507, { error: "O espaço de anexos está cheio. Mande o arquivo direto para a logística." });
+          const cotaGeral = A.erroDeCotaGeral(antes, linha, arquivo.bytes.length, Date.now());
+          if (cotaGeral) return sendJson(res, 429, { error: cotaGeral });
+          if (limiteVendedoras("vanx-total", 60, 60 * 60 * 1000)) return sendJson(res, 429, { error: "Muitos anexos em pouco tempo. Tente de novo mais tarde." });
+          const anexoId = A.novoId(), objeto = A.nomeDoObjeto(anexoId);
+          await objSave(objeto, { v: 1, tipo: arquivo.tipo, b64: corpo.base64, em: new Date().toISOString() });
+          let feito;
+          try { feito = await gravar({ acao: "anexar", anexo: { id: anexoId, nome: A.nomeLimpo(corpo.nome), tipo: arquivo.tipo, tamanho: arquivo.bytes.length } }); }
+          catch (e) {
+            // a gravação pode ter dado certo com a resposta perdida: só apaga o arquivo se o JSON, relido, não apontar para ele
+            const relido = await solicLinhas().catch(() => null);
+            if (relido && !relido.some((l) => l.anexos.some((a) => a.id === anexoId))) await objDelete(objeto).catch((x) => console.error("Anexo sem referência não apagado:", objeto, x.message));
+            throw e;
+          }
+          if (feito.erro) { await objDelete(objeto).catch(() => {}); return sendJson(res, 400, { error: feito.erro }); }
+          return responder(feito.linhas);
+        } finally { soltarVaga(); }
+      }
       if (pathname === "/api/vendedoras/produtos" && method === "GET") {
         // busca a cada digitação (o aparelho espera ~250 ms): limite generoso por IP; a resposta sai do índice em memória, sem ler disco
         if (limiteVendedoras("vp|" + ip, 60, 60 * 1000)) return sendJson(res, 429, { error: "Muitas buscas seguidas. Aguarde um instante." });
@@ -2516,11 +2638,11 @@ async function handleApi(req, res, pathname) {
         const meus = new Set(String(consulta.get("ids") || "").split(",").map((x) => x.trim()).filter(Boolean).slice(0, 100));
         // cada vendedora só recebe o que ela mesma enviou
         const minhas = (await solicLinhas()).filter((l) => meus.has(l.id) || SS.ehDela(l, conta && conta.login))
-          .map((l) => Object.assign(SS.visaoMeu(l), { foraDoSc9: SS.ATIVOS.includes(l.status) && Boolean(l.pedido) && (l.pedidos.length ? l.pedidos.some((x) => x.naoAchado && !x.concluido && !Rastreio.montarRastreio(snap, x.pedido, { agora: new Date() }).achado) : !Rastreio.montarRastreio(snap, l.pedido, { agora: new Date() }).achado) }));
+          .map((l) => Object.assign(SS.podeAcessar(l, meus, conta && conta.login) ? SS.visaoMeu(l) : SS.visaoSemLogin(l), { foraDoSc9: SS.ATIVOS.includes(l.status) && Boolean(l.pedido) && (l.pedidos.length ? l.pedidos.some((x) => x.naoAchado && !x.concluido && !Rastreio.montarRastreio(snap, x.pedido, { agora: new Date() }).achado) : !Rastreio.montarRastreio(snap, l.pedido, { agora: new Date() }).achado) }));
         const recentes = (a, b) => String(b.atualizadoEm).localeCompare(String(a.atualizadoEm));
         return sendJson(res, 200, {
           ativas: minhas.filter((l) => SS.ATIVOS.includes(l.status)).sort(recentes), recentes: minhas.filter((l) => !SS.ATIVOS.includes(l.status)).sort(recentes).slice(0, 30),
-          conta: conta ? V.visaoPublica(conta) : null, sessaoRecusada: Boolean(req.headers["x-vend-token"] && !conta), agora: new Date().toISOString()
+          conta: conta ? V.visaoPublica(conta) : null, sessaoRecusada: Boolean(req.headers["x-vend-token"] && !conta), anexosAtivos: anexosAtivos(), agora: new Date().toISOString()
         });
       }
       if (pathname === "/api/vendedoras/modelos" && (method === "GET" || method === "POST")) {
@@ -2731,7 +2853,7 @@ async function handleApi(req, res, pathname) {
 
   // Equipe (logada, perfil "ocorrencias" ou administrador): central de solicitações das vendedoras (solicitacoes-store.js).
   // GET lista (com filtros), POST age (status | assumir | interno | prioridade | area), /dashboard e /exportar só leem.
-  if ((pathname === "/api/solicitacoes" && (method === "GET" || method === "POST")) || (method === "GET" && (pathname === "/api/solicitacoes/dashboard" || pathname === "/api/solicitacoes/exportar"))) {
+  if ((pathname === "/api/solicitacoes" && (method === "GET" || method === "POST")) || (method === "GET" && (pathname === "/api/solicitacoes/dashboard" || pathname === "/api/solicitacoes/anexo" || pathname === "/api/solicitacoes/exportar"))) {
     const sess = await exigir(req, res, ["admin", "operador"], "ocorrencias"); if (!sess) return;
     res.setHeader("Cache-Control", "no-store");
     if (limiteVendedoras("sol|" + (method === "POST" ? "w|" : "r|") + sess.usuario, method === "POST" ? 60 : 240, 60 * 1000)) return sendJson(res, 429, { error: "Muitas requisições em pouco tempo. Aguarde um instante." });
@@ -2741,6 +2863,12 @@ async function handleApi(req, res, pathname) {
         const D = require("./solicitacoes-dashboard.js"), AV = require("./avisos-store.js");
         const dias = Math.min(D.DIAS_MAX, Math.max(1, Math.floor(Number(consultaEq.get("dias"))) || D.DIAS_PADRAO));
         return sendJson(res, 200, D.montarDashboard({ solicitacoes: await solicLinhas(), prioridades: await prioridadesLinhas(), avisos: AV.normalizarLista(await objLoad("avisos-vendedoras.json", { fresh: true })), agora: Date.now(), dias }));
+      }
+      if (pathname === "/api/solicitacoes/anexo") {
+        const linha = (await solicLinhas()).find((l) => l.id === String(consultaEq.get("id") || ""));
+        const anexo = linha && linha.anexos.find((a) => a.id === String(consultaEq.get("anexo") || ""));
+        if (!anexo) return sendJson(res, 404, { error: "Anexo não encontrado." });
+        return await entregarAnexo(res, linha, anexo, true);
       }
       if (pathname === "/api/solicitacoes/exportar") {
         const csv = SS.paraCsv(SS.ordenarFila(await solicLinhas()).sort((a, b) => String(b.criadoEm).localeCompare(String(a.criadoEm))));
@@ -2757,15 +2885,17 @@ async function handleApi(req, res, pathname) {
         const tipos = {}; for (const k of SS.TIPOS_IDS) tipos[k] = { rotulo: SS.TIPOS[k].rotulo, pedido: SS.TIPOS[k].pedido, lote: Boolean(SS.TIPOS[k].lote), area: SS.TIPOS[k].area, sla: SS.TIPOS[k].sla };
         return sendJson(res, 200, { ativos, demais, tipos, areas: SS.AREAS_ROTULO, filiais: SS.FILIAIS_ROTULO, baseEm: snap && snap.savedAt ? new Date(snap.savedAt).toISOString() : null, agora: new Date(agora).toISOString() });
       };
-      if (method === "GET") return responder(await solicLinhas());
+      if (method === "GET") { await limparAnexosEmSilencio(); return responder(await solicLinhas()); }
       let corpo;
       try { corpo = await readJsonBody(req); } catch (e) { return sendJson(res, 400, { error: e.message }); }
-      if (!["status", "assumir", "interno", "prioridade", "area", "concluir_pedido"].includes(corpo && corpo.acao)) return sendJson(res, 400, { error: "ação inválida" });
+      if (!["status", "assumir", "interno", "prioridade", "area", "concluir_pedido", "mensagem", "apagar_anexo"].includes(corpo && corpo.acao)) return sendJson(res, 400, { error: "ação inválida" });
       let resultado, linhas;
       await comFila("solicitacoes-vendedoras", async () => {
         const atual = await objLoadParaGravar(SOLIC_OBJ);
         const feito = SS.aplicar(SS.normalizarLista(atual), corpo, sess.usuario, Date.now());
         if (feito.erro) { resultado = { erro: feito.erro }; return; }
+        // o conteúdo é apagado antes de marcar: se falhar, nada muda e dá para tentar de novo
+        if (feito.resultado.apagar) await objDelete(require("./solicitacoes-anexos.js").nomeDoObjeto(feito.resultado.apagar));
         linhas = feito.linhas; resultado = feito.resultado;
         await objSave(SOLIC_OBJ, { linhas });
       });
