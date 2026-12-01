@@ -240,6 +240,6 @@ test('cota geral de anexos: teto diário em bytes e teto somando todos os nomes 
 test('telas: conversa e anexos nos dois lados, aviso de documento sensível e nada de HTML cru', () => {
   const v = ler('solicitacoes-vend.js'), u = ler('solicitacoes-ui.js');
   assert.match(v, /Não envie documento pessoal sensível/); assert.match(v, /Reabrir/); assert.match(v, /Aguardando você/);
-  assert.match(u, /acao: 'mensagem'/); assert.match(u, /\/api\/solicitacoes\/anexo\?/);
+  assert.match(u, /acao: 'mensagem'/); assert.match(u, /\/api\/solicitacoes\/anexo\?/); assert.match(ler('prioridades.js'), /async function baixarDoServidor[\s\S]{0,300}if \(!r\.ok\)/);
   for (const f of ['solicitacoes-comum.js', 'solicitacoes-vend.js', 'solicitacoes-ui.js']) assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write/.test(ler(f)), f);
 });

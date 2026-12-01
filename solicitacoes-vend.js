@@ -351,7 +351,7 @@
       const pronto = await prepararArquivo(arquivo);
       await cfg.api('/api/vendedoras/solicitacao/anexo', { method: 'POST', cabecalhos: { 'X-SC9-Solic': l.id }, body: comIds(l, { nome: arquivo.name, base64: await emBase64(pronto) }) });
       C.toast('Arquivo anexado.'); await depoisDeAgir(l);
-    } catch (x) { r.erroAnexo = x.message; }
+    } catch (x) { r.erroAnexo = x.name === 'TypeError' ? 'O envio foi interrompido. Confira a internet e tente de novo.' : x.message; }
     r.anexando = false; redesenhar();
   }
   async function baixarAnexo(l, a) {

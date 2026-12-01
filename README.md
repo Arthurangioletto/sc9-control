@@ -604,3 +604,47 @@ Na tela **Separadores** (Produtividade), o painel "Produção por dia de separa�
 
 ### Taxa de atraso no geral (Histórico de Atraso)
 Bloco "Atraso no geral: taxa sobre o volume" no painel do Histórico de Atraso: pedidos que entraram em atraso ÷ pedidos despachados, por dia, semana (segunda a domingo) ou mês, somando os dias (não média de porcentagens). Dia sem despacho ou sem posição anterior fica fora da conta. Com filtro de transportadora não há volume, então a taxa não é mostrada. Hora-homem e número de separadores ainda não ficam no histórico. Cálculo em `taxaAtraso` (atraso-painel.js).
+
+## Próximos passos
+
+Revisão de 01/12/2026 (telas das vendedoras e do painel em 390×844 e 1440×900, mais o que as revisões de segurança deixaram para depois). Nada aqui está feito. Esforço: **P** (horas), **M** (1 a 2 dias), **G** (mais que isso). Risco é o de mexer.
+
+**Dependem de uma decisão ou informação do Arthur**
+
+| Item | Esforço | Risco |
+|---|---|---|
+| "Coloca valor": falta saber de qual planilha sai a tabela Valor Mercadoria × Valor Faturado e o que são as 6 linhas. | M | Médio: são valores |
+| Confirmar o significado dos códigos de bloqueio de crédito e estoque do Protheus (hoje a tela mostra o código). | P | Baixo |
+| Confirmar o significado dos armazéns 30, 20, 25 e dos terminados em T. | P | Baixo |
+| O link das vendedoras (sem senha) lista todos os pedidos bloqueados, com cliente e bloqueio de crédito. Manter, ou exigir login nessa lista? | P | Baixo |
+| Endereço ZZ2 do TDC: segue revertido; só volta com aprovação. | M | Alto |
+
+**Pedidos bloqueados**
+
+| Item | Esforço | Risco |
+|---|---|---|
+| A lista inclui linhas que a análise descartaria de qualquer forma (produtos IP*, armazéns fora do filtro); no arquivo de Tamboré, o rótulo é "Tambore" mesmo para outro armazém. | M | Médio: é no leitor do SC9 |
+| Pedido bloqueado em mais de uma filial mostra só a primeira. | P | Baixo |
+| O número no cartão "Pedidos bloqueados (N)" baixa a lista inteira só para contar. | P | Baixo |
+| Foco do teclado ao filtrar e consulta repetida em toques rápidos. | P | Baixo |
+
+**Solicitações, conversa e anexos**
+
+| Item | Esforço | Risco |
+|---|---|---|
+| Os tetos gerais do dia (anexos e mensagens) podem ser gastos por quem tem o link; reservar uma parte para quem tem login. | M | Baixo |
+| Quem tem o link e várias solicitações pode ocupar as vagas de envio; leitores lentos ocupam as de download. | M | Médio |
+| Envio em internet muito lenta é cortado aos 90 s (estimativa para PDF de 5 MB: abaixo de uns 0,6 Mbps). | P | Baixo |
+| A lista da equipe traz todas as conversas inteiras; com o tempo, carregar a conversa só ao abrir e arquivar as antigas. | M | Médio |
+| Uma queda no meio da gravação pode deixar arquivo de anexo sem registro; falta uma varredura de órfãos. | M | Médio: apaga arquivo |
+| Reabertura: a resposta antiga continua aparecendo; o prazo de 1ª resposta, as marcas do lote e o dashboard não consideram a reabertura. | M | Médio: muda indicador |
+| Os dados internos da foto (EXIF) são removidos só no aparelho; o PDF vai como está; não há antivírus. | G | Médio |
+| Testar os anexos em produção com o Supabase real (os testes usam o disco local, com demora simulada). | P | Baixo |
+
+**Telas**
+
+| Item | Esforço | Risco |
+|---|---|---|
+| No celular, as 8 abas do painel e o topo ocupam quase a primeira tela inteira; trocar por uma barra que rola de lado ou um menu. | M | Baixo |
+| No celular, os avisos de confirmação ainda passam por cima de botões por alguns segundos (agora no máximo 2). | P | Baixo |
+| "Minhas solicitações" ainda oferece o "formato antigo (abas separadas)"; decidir quando tirar. | P | Baixo |
