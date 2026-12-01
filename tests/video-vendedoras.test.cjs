@@ -125,3 +125,19 @@ test('roteiro × capitulos.json: mesma ordem e mesma legenda da fala; cadastro p
   assert.match(manifesto.poster, /-v\d+\.jpg$/);
   for (const c of manifesto.capitulos) assert.match(c.arquivo, /-v\d+\.mp4$/);
 });
+
+test('vídeo × bloqueados: nenhum capítulo cita a lista, o atalho "Pedidos bloqueados" nem "Ver todos os bloqueados" (a vendedora só vê o bloqueio ao digitar o pedido)', () => {
+  const roteiro = JSON.parse(ler('videos/fonte/roteiro.json'));
+  assert.ok(!manifesto.capitulos.some((c) => /bloqueados/.test(c.id)), 'sem capítulo da lista de bloqueados');
+  const falas = roteiro.flatMap((c) => [c.titulo].concat(c.cenas.map((x) => x.texto + ' ' + (x.fala || ''))))
+    .concat(manifesto.capitulos.flatMap((c) => [c.titulo].concat(c.texto)));
+  for (const t of falas) assert.ok(!/pedidos bloqueados|ver todos|lista de (pedidos )?bloquead/i.test(t), 'cita a lista de bloqueados: ' + t);
+  const consulta = manifesto.capitulos.find((c) => c.id === 'consultar-bloqueado');
+  assert.ok(consulta, 'o capítulo de consultar um pedido bloqueado continua');
+  const txt = consulta.texto.join(' ');
+  for (const p of ['digita o número do pedido', 'selo Bloqueado', 'Linhas bloqueadas', 'Código do bloqueio']) assert.ok(txt.includes(p), 'falta: ' + p);
+  const ult = manifesto.capitulos.map((c) => c.arquivo);
+  assert.ok(!ult.some((a) => /pedidos-bloqueados/.test(a)), 'o MP4 da lista não está mais em uso');
+  const n = manifesto.capitulos.length;
+  assert.equal(n, roteiro.length);
+});

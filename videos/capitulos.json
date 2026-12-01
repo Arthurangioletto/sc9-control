@@ -1,11 +1,11 @@
 {
-  "poster": "capa-v2.jpg",
+  "poster": "capa-v3.jpg",
   "capitulos": [
     {
       "id": "cadastro",
       "titulo": "Como fazer o seu cadastro",
-      "arquivo": "01-cadastro-v1.mp4",
-      "duracao": 28.8,
+      "arquivo": "01-cadastro-v3.mp4",
+      "duracao": 29.1,
       "data": "2026-12-01",
       "texto": [
         "O cadastro é opcional. Para fazer, toque em Entrar, no alto da tela.",
@@ -18,8 +18,8 @@
     {
       "id": "acompanhar",
       "titulo": "Acompanhar um pedido",
-      "arquivo": "02-acompanhar-v2.mp4",
-      "duracao": 33.1,
+      "arquivo": "02-acompanhar-v3.mp4",
+      "duracao": 33.0,
       "data": "2026-12-01",
       "texto": [
         "Para acompanhar um pedido, digite o número e toque em Consultar pedido.",
@@ -32,35 +32,36 @@
     {
       "id": "prioridade",
       "titulo": "Solicitar prioridade",
-      "arquivo": "03-prioridade-v1.mp4",
-      "duracao": 24.7,
+      "arquivo": "03-prioridade-v3.mp4",
+      "duracao": 33.4,
       "data": "2026-12-01",
       "texto": [
         "Quando o pedido precisa de pressa, toque em Solicitar prioridade.",
         "Escolha o motivo e o nível: Normal, Alta ou Urgente. A observação é opcional.",
         "Toque no botão Enviar solicitação. Depois, guarde o Número para acompanhar.",
-        "Depois, toque no botão Ver em Minhas solicitações. A resposta da equipe aparece lá."
+        "Depois, toque no botão Ver em Minhas solicitações. Ela aparece na lista, com a situação Recebida.",
+        "Toque na solicitação. Veja o Andamento: a decisão da logística, o Setor responsável e a Situação."
       ]
     },
     {
       "id": "o-que-voce-precisa",
       "titulo": "Pedir ajuda",
-      "arquivo": "04-o-que-voce-precisa-v2.mp4",
-      "duracao": 29.9,
+      "arquivo": "04-o-que-voce-precisa-v3.mp4",
+      "duracao": 30.3,
       "data": "2026-12-01",
       "texto": [
-        "Na aba Pedir ajuda, digite o número do pedido. Se forem vários, pode colar todos de uma vez.",
+        "Na aba Pedir ajuda, digite o número do pedido. Se forem vários, cole todos os números de uma vez.",
         "Depois, escolha o assunto em um dos cartões.",
         "O aplicativo só libera as opções que servem para a etapa do pedido. As outras mostram o motivo.",
         "Com vários pedidos, os que não servem ficam de fora, e o aviso explica o motivo.",
-        "Toque em Enviar para a logística. Depois, guarde o número do protocolo."
+        "Toque no botão Enviar para a logística. Depois, guarde o número do protocolo."
       ]
     },
     {
       "id": "transferencia",
       "titulo": "Transferência de peças",
-      "arquivo": "05-transferencia-v2.mp4",
-      "duracao": 27.3,
+      "arquivo": "05-transferencia-v3.mp4",
+      "duracao": 27.5,
       "data": "2026-12-01",
       "texto": [
         "Em Transferência e estoque, escolha a filial e o armazém de origem e de destino.",
@@ -73,20 +74,22 @@
     {
       "id": "minhas",
       "titulo": "Minhas solicitações",
-      "arquivo": "06-minhas-v2.mp4",
-      "duracao": 16.3,
+      "arquivo": "06-minhas-v3.mp4",
+      "duracao": 28.0,
       "data": "2026-12-01",
       "texto": [
-        "As respostas chegam na tela Minhas. Aparece o selo Resposta nova.",
+        "As respostas aparecem na tela Minhas. Aparece o selo Resposta nova.",
         "Toque na solicitação para ler a resposta.",
-        "Para repetir a solicitação, toque em Pedir de novo. Você ajusta tudo antes de enviar."
+        "Para repetir a solicitação, toque no botão Pedir de novo. Você ajusta tudo antes de enviar.",
+        "Nas prioridades, se a logística não aprovar, o motivo aparece em Por quê.",
+        "Quando a prioridade é concluída, aparece Solicitação concluída, com o que foi feito."
       ]
     },
     {
       "id": "conversa-e-anexos",
       "titulo": "Conversa e anexos",
-      "arquivo": "07-conversa-e-anexos-v2.mp4",
-      "duracao": 20.8,
+      "arquivo": "07-conversa-e-anexos-v3.mp4",
+      "duracao": 20.5,
       "data": "2026-12-01",
       "texto": [
         "Se aparece Aguardando você, a logística fez uma pergunta. Responda dentro da conversa.",
@@ -95,34 +98,24 @@
       ]
     },
     {
-      "id": "pedidos-bloqueados",
-      "titulo": "Lista de pedidos bloqueados",
-      "arquivo": "08-pedidos-bloqueados-v2.mp4",
-      "duracao": 19.3,
-      "data": "2026-12-01",
-      "texto": [
-        "Em Pedidos bloqueados, você vê o que parou por crédito ou por estoque.",
-        "Pesquise um pedido ou um cliente e filtre pelo motivo e pela filial.",
-        "Os pedidos mostram o motivo, a filial e há quantos dias estão parados. Se há várias filiais, todas aparecem."
-      ]
-    },
-    {
       "id": "consultar-bloqueado",
       "titulo": "Consultar um pedido bloqueado",
-      "arquivo": "09-consultar-bloqueado-v1.mp4",
-      "duracao": 21.2,
+      "arquivo": "08-consultar-bloqueado-v3.mp4",
+      "duracao": 29.9,
       "data": "2026-12-01",
       "texto": [
-        "Aparece o selo Bloqueado. Quando for crédito, fale com o financeiro. Quando for estoque, fale com o estoque.",
-        "Em Linhas bloqueadas e Código do bloqueio, você vê o tamanho do bloqueio e o motivo.",
+        "O bloqueio só aparece quando você digita o número do pedido e toca em Consultar pedido.",
+        "Se o pedido estiver bloqueado, aparece o selo Bloqueado.",
+        "Quando o motivo for crédito, fale com o financeiro. Quando for estoque, fale com o estoque.",
+        "Veja quantas linhas estão paradas em Linhas bloqueadas e o motivo em Código do bloqueio.",
         "Se apenas parte do pedido está bloqueada, aparece o aviso Parte do pedido está bloqueada."
       ]
     },
     {
       "id": "retirada-e-prazo",
       "titulo": "Retirada e prazo de hoje",
-      "arquivo": "10-retirada-e-prazo-v1.mp4",
-      "duracao": 23.0,
+      "arquivo": "09-retirada-e-prazo-v3.mp4",
+      "duracao": 22.9,
       "data": "2026-12-01",
       "texto": [
         "Quando o pedido é de retirada e já está pronto, aparece o aviso Pronto para retirar.",
