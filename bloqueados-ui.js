@@ -63,7 +63,7 @@
 
   const diasTxt = (n) => (n == null ? 'sem data' : n === 0 ? 'desde hoje' : n === 1 ? 'há 1 dia' : 'há ' + n + ' dias');
   const codigosTxt = (x) => [x.credito.length ? 'crédito ' + x.credito.join(', ') : '', x.estoque.length ? 'estoque ' + x.estoque.join(', ') : ''].filter(Boolean).join(' · ');
-  const AJUDA_DIAS = 'Os dias contam desde a data de liberação da linha no SC9.';
+  const AJUDA_DIAS = 'Os dias contam desde a data de liberação da linha no pedido.';
   function resumo(e) {
     const r = e.dados.resumo;
     const num = (id, rotulo, n) => (id === null
@@ -89,7 +89,7 @@
     if (e.erro && !e.dados) return [h('div', { class: 'erro', role: 'alert' }, ic('alerta'), e.erro), h('div', { class: 'acoes' }, h('button', { class: 'btn peq', type: 'button', onclick: () => { carregar(e); } }, ic('atualizar'), 'Tentar de novo'))];
     if (!e.dados) return [C.esqueleto(3)];
     const d = e.dados;
-    if (d.semBase) return [h('div', { class: 'aviso', role: 'status' }, ic('info'), h('div', null, h('b', { text: 'A lista ainda não está disponível. ' }), e.ctx.chave === 'equipe' ? 'A base salva do SC9 foi carregada antes desta função. Carregue o SC9 de novo no painel ("Nova base") para os bloqueios aparecerem.' : 'A logística precisa carregar o SC9 de novo para os bloqueios aparecerem. Isso não quer dizer que não existam pedidos bloqueados.'))];
+    if (d.semBase) return [h('div', { class: 'aviso', role: 'status' }, ic('info'), h('div', null, h('b', { text: 'A lista ainda não está disponível. ' }), e.ctx.chave === 'equipe' ? 'A base salva do SC9 foi carregada antes desta função. Carregue o SC9 de novo no painel ("Nova base") para os bloqueios aparecerem.' : 'A logística precisa atualizar os dados para os bloqueios aparecerem. Isso não quer dizer que não existam pedidos bloqueados.'))];
     const visiveis = d.pedidos.slice(0, e.mostrar);
     return [
       e.erro ? h('div', { class: 'erro', role: 'alert' }, ic('alerta'), e.erro + ' Mostrando a última lista carregada.') : null,
@@ -99,9 +99,9 @@
         e.ctx.exportar && d.pedidos.length ? h('div', { class: 'acoes', style: 'margin:0 0 12px' }, h('button', { class: 'btn peq', type: 'button', onclick: () => C.baixarCsv(C.nomeArquivo('pedidos-bloqueados'), CAB_CSV, d.pedidos.map(linhaCsv)) }, ic('baixar'), 'Exportar CSV (' + d.pedidos.length + ')')) : null,
         d.total > d.mostrando ? h('p', { class: 'dica', text: 'A lista mostra os ' + d.mostrando + ' parados há mais tempo. Use os filtros para ver o resto.' }) : null,
         visiveis.length ? h('ul', { class: 'blq-lista' }, visiveis.map((x) => item(e, x)))
-          : C.vazio('okCirculo', temFiltro(e) ? 'Nenhum pedido com este filtro' : 'Nenhum pedido bloqueado', temFiltro(e) ? 'Limpe a busca ou troque o motivo e a filial.' : 'Na última carga do SC9 não havia linha com bloqueio de crédito ou de estoque.'),
+          : C.vazio('okCirculo', temFiltro(e) ? 'Nenhum pedido com este filtro' : 'Nenhum pedido bloqueado', temFiltro(e) ? 'Limpe a busca ou troque o motivo e a filial.' : 'Na última atualização não havia linha com bloqueio de crédito ou de estoque.'),
         d.pedidos.length > visiveis.length ? h('div', { class: 'acoes' }, h('button', { id: 'blq-mais-' + e.ctx.chave, class: 'btn peq', type: 'button', onclick: () => { const antes = e.mostrar; e.mostrar += PAGINA; pintar(e); const li = root.document.querySelector('#blq-miolo-' + e.ctx.chave + ' .blq-lista li:nth-child(' + (antes + 1) + ')'), novo = li && (li.querySelector('button') || li.firstElementChild); if (novo) { if (!novo.matches('button, a[href], [tabindex]')) novo.setAttribute('tabindex', '-1'); novo.focus({ preventScroll: true }); } } }, ic('lista'), 'Mostrar mais (' + (d.pedidos.length - visiveis.length) + ')')) : null,
-        h('p', { class: 'dica', style: 'margin-top:12px', text: 'Os códigos são os do Protheus, do jeito que vêm no SC9. ' + AJUDA_DIAS + ' Pedido bloqueado continua fora das contas e dos relatórios do SC9.' }))
+        h('p', { class: 'dica', style: 'margin-top:12px', text: (e.ctx.chave === 'equipe' ? 'Os códigos são os do Protheus, do jeito que vêm no SC9. ' + AJUDA_DIAS + ' Pedido bloqueado continua fora das contas e dos relatórios do SC9.' : 'Os códigos são os do sistema de pedidos: use-os ao falar com o financeiro ou com o estoque. ' + AJUDA_DIAS) }))
     ];
   }
   function tela(ctx) {

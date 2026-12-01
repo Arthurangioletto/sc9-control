@@ -15,7 +15,7 @@
   const foco = (id) => root.setTimeout(() => { const x = root.document.getElementById(id); if (x && x.focus) x.focus(); }, 30);
 
   /* ---------- o que cada cartão oferece, e o que cabe em cada etapa do pedido ---------- */
-  const NAO_ACHADO = 'Ainda não está no SC9 (ou o número está errado). Se é um pedido novo com PV, use "Subir um pedido".';
+  const NAO_ACHADO = 'Ainda não está no sistema (ou o número está errado). Se é um pedido novo com PV, use "Enviar pedido novo".';
   const JA_DESP = 'Este pedido já foi despachado.';
   // etapa -> [cabe?, aviso (se cabe) ou motivo (se não cabe)]
   const REGRAS = {
@@ -38,11 +38,11 @@
     { id: 'saida', icone: 'caminhao', tom: 'alta', titulo: 'Como vai sair', frase: 'Retirada, Sedex, motoboy, outra transportadora, saída pela filial', opcoes: ['saida_especial'], pedidos: true },
     { id: 'corrigir', icone: 'lapis', tom: 'azul', titulo: 'Corrigir ou cancelar', frase: 'Erro, falta de item, alterar, segurar, cancelar', opcoes: ['erro_pedido', 'falta_item', 'alterar_pedido', 'segurar_pedido', 'cancelar_pedido'], pedidos: true },
     { id: 'nf', icone: 'nota', tom: 'azul', titulo: 'Nota fiscal', frase: 'Cancelada, corrigir, 2ª via, enviar ao cliente', opcoes: ['nota_fiscal'], pedidos: true },
-    { id: 'subir', icone: 'enviar', tom: 'azul', titulo: 'Subir um pedido', frase: 'Pedir para lançar um PV no sistema', opcoes: ['subir_pedido'], pedidos: false },
+    { id: 'subir', icone: 'enviar', tom: 'azul', titulo: 'Enviar pedido novo', frase: 'Pedir para lançar um pedido novo (PV) no sistema', opcoes: ['subir_pedido'], pedidos: false },
     { id: 'estoque', icone: 'troca', tom: 'azul', titulo: 'Transferência e estoque', frase: 'Mover peças entre armazéns ou filiais; consultar estoque', ir: 'transf' }
   ];
   const CARTAO_DO_TIPO = { sair_hoje: 'sair', saida_especial: 'saida', erro_pedido: 'corrigir', falta_item: 'corrigir', alterar_pedido: 'corrigir', segurar_pedido: 'corrigir', cancelar_pedido: 'corrigir', nota_fiscal: 'nf', subir_pedido: 'subir' };
-  const OPCAO_ROTULO = { erro_pedido: ['Erro ou revisão', 'Algo está errado no pedido'], falta_item: ['Falta de item', 'Faltou peça: esperar, cortar ou substituir'], alterar_pedido: ['Alterar o pedido', 'Itens, quantidade ou endereço'], segurar_pedido: ['Segurar o pedido', 'Parar até o cliente confirmar'], cancelar_pedido: ['Cancelar o pedido', 'O cliente desistiu'], sair_hoje: ['Sair hoje', ''], saida_especial: ['Como vai sair', ''], nota_fiscal: ['Nota fiscal', ''], subir_pedido: ['Subir um pedido', ''] };
+  const OPCAO_ROTULO = { erro_pedido: ['Erro ou revisão', 'Algo está errado no pedido'], falta_item: ['Falta de item', 'Faltou peça: esperar, cortar ou substituir'], alterar_pedido: ['Alterar o pedido', 'Itens, quantidade ou endereço'], segurar_pedido: ['Segurar o pedido', 'Parar até o cliente confirmar'], cancelar_pedido: ['Cancelar o pedido', 'O cliente desistiu'], sair_hoje: ['Sair hoje', ''], saida_especial: ['Como vai sair', ''], nota_fiscal: ['Nota fiscal', ''], subir_pedido: ['Enviar pedido novo', ''] };
   const ehRetirada = (d) => d.modo === 'retirada';
   // Campos de cada formulário. q(dados): só aparece (e só vale) se verdadeiro. obrig pode ser função.
   const CAMPOS = {
@@ -108,10 +108,10 @@
       h('p', { class: 'dica', id: 'ini-contagem', role: 'status', text: nota() }),
       l.lista.length ? h('ul', { class: 'ini-fichas', 'aria-label': 'Pedidos digitados' }, l.lista.map((p) => { const i = st.info[p], e = etapaDe(p);
         return h('li', { class: 'ini-ficha ' + (!i ? '' : i.estado === 'carregando' ? 'carregando' : i.estado === 'erro' ? 'erro' : e === 'nao_achado' || e === 'bloqueado' ? 'fora' : 'ok') },
-          h('b', { class: 'num', text: p }), h('span', { text: !i ? 'Toque em "Conferir" para ver a situação' : i.estado === 'carregando' ? 'Consultando…' : i.estado === 'erro' ? 'Não consegui consultar' : e === 'bloqueado' ? i.r.bloqueio.texto : e === 'nao_achado' ? 'Não está no SC9' : (S.ETAPA[e] || (i.r.resumo && i.r.resumo.texto) || '') + (i.r.detalhes && i.r.detalhes.cliente ? ' · ' + i.r.detalhes.cliente : '') })); })) : null,
+          h('b', { class: 'num', text: p }), h('span', { text: !i ? 'Toque em "Conferir" para ver a situação' : i.estado === 'carregando' ? 'Consultando…' : i.estado === 'erro' ? 'Não consegui consultar' : e === 'bloqueado' ? i.r.bloqueio.texto : e === 'nao_achado' ? 'Não está no sistema' : (S.ETAPA[e] || (i.r.resumo && i.r.resumo.texto) || '') + (i.r.detalhes && i.r.detalhes.cliente ? ' · ' + i.r.detalhes.cliente : '') })); })) : null,
       l.lista.length ? h('div', { class: 'acoes', style: 'margin:0' }, h('button', { class: 'btn peq', type: 'button', disabled: st.consultando, onclick: () => { l.lista.forEach((p) => { delete st.info[p]; }); conferir(); } }, ic('atualizar'), st.consultando ? 'Consultando…' : 'Conferir a situação')) : null);
   }
-  const OUTROS = [['prioridade', 'raio', 'Pedir prioridade (formulário antigo)'], ['avisar', 'comentario', 'Avisar a expedição (formulário antigo)'], ['solicitar', 'enviar', 'Solicitar à logística (formulário antigo)']];
+  const OUTROS = [['prioridade', 'raio', 'Pedir prioridade (formulário completo)'], ['avisar', 'comentario', 'Avisar a expedição (formulário completo)'], ['solicitar', 'enviar', 'Solicitar à logística (formulário completo)']];
 
   /* ---------- modelos rápidos ---------- */
   async function carregarModelos() {
@@ -266,20 +266,20 @@
   /* ---------- telas ---------- */
   function telaEnviado() {
     const { linha: l, etapa, aviso, cabem, fora } = st.enviado, tom = S.etapaTom({ aTempo: l.aTempo, etapa });
-    return h('section', { class: 'card' }, h('div', { class: 'protocolo-ok' }, h('div', { class: 'selo-ok' }, ic('ok')), h('h2', { text: 'Solicitação enviada' }), h('p', { class: 'mudo', text: 'Guarde o protocolo:' }), h('div', { class: 'codigo', text: l.protocolo || '' }),
-      cabem.length > 1 ? h('p', { class: 'forte', text: 'Um protocolo só para os ' + cabem.length + ' pedidos: ' + cabem.join(', ') + '.' }) : null,
-      fora.length ? h('div', { class: 'aviso', style: 'width:100%' }, ic('alerta'), h('div', null, h('b', { text: 'Ficaram de fora (não cabem nesta ação): ' }), fora.join(', ') + '. Veja as outras opções em "Início".')) : null,
+    return h('section', { class: 'card' }, h('div', { class: 'protocolo-ok' }, h('div', { class: 'selo-ok' }, ic('ok')), h('h2', { text: 'Solicitação enviada' }), h('p', { class: 'mudo', text: 'Guarde este número para acompanhar:' }), h('div', { class: 'codigo', text: l.protocolo || '' }),
+      cabem.length > 1 ? h('p', { class: 'forte', text: 'Um único número de acompanhamento para os ' + cabem.length + ' pedidos: ' + cabem.join(', ') + '.' }) : null,
+      fora.length ? h('div', { class: 'aviso', style: 'width:100%' }, ic('alerta'), h('div', null, h('b', { text: 'Ficaram de fora (não cabem nesta ação): ' }), fora.join(', ') + '. Veja as outras opções em "Pedir ajuda".')) : null,
       aviso && cabem.length === 1 && ['cancelar_pedido', 'segurar_pedido'].includes(l.tipo) ? h('div', { class: 'sol-etapa ' + tom, role: 'status' }, ic(tom === 'ok' ? 'okCirculo' : 'alerta'), h('div', null, h('b', { text: tom === 'ok' ? 'Ainda dá tempo' : 'A logística vai avaliar' }), h('p', { text: aviso }))) : null,
       l.status === 'aguardando_aprovacao' ? h('div', { class: 'aviso', style: 'width:100%' }, ic('relogio'), h('div', null, h('b', { text: 'Aguardando aprovação da equipe. ' }), 'Motoboy urgente só sai depois que a equipe aprova. Acompanhe em "Minhas".')) : null,
-      st.enviado.foraDoSc9 ? h('div', { class: 'aviso', style: 'width:100%' }, ic('atualizar'), h('div', null, h('b', { text: 'Algum pedido ainda não está no SC9. ' }), 'A equipe também foi avisada para recarregar o SC9.')) : null,
+      st.enviado.foraDoSc9 ? h('div', { class: 'aviso', style: 'width:100%' }, ic('atualizar'), h('div', null, h('b', { text: 'Algum pedido ainda não está no sistema. ' }), 'A equipe também foi avisada para atualizar os dados.')) : null,
       h('div', { class: 'resumo-lista' }, [['Assunto', S.tipoDe(l).rotulo], l.paraQuando ? ['Para quando', S.paraQuandoTxt(l.paraQuando)] : null, ['Status', S.statusVend(l.status)], ['Enviada em', C.dataHora(l.criadoEm)]].filter(Boolean).map(([a, v]) => h('div', null, h('span', { text: a }), h('b', { text: v })))),
       h('div', { class: 'processo compacta forte', role: 'status' }, ic('relogio'), h('p', null, h('b', { text: 'Agora é só aguardar. ' }), 'A logística responde em até ' + S.minTxt(S.tipoDe(l).sla) + '. A resposta aparece em "Minhas".')),
-      h('div', { class: 'acoes', style: 'justify-content:center' }, cfg.anexar ? h('button', { class: 'btn', type: 'button', onclick: () => cfg.anexar(l.id) }, ic('nota'), 'Anexar arquivo') : null, h('button', { class: 'btn primario', type: 'button', onclick: () => cfg.irPara('minhas') }, ic('lista'), 'Ver em Minhas'), h('button', { class: 'btn', type: 'button', onclick: () => { st.enviado = null; redesenhar(); foco('ini-pedidos'); } }, 'Fazer outra solicitação'))));
+      h('div', { class: 'acoes', style: 'justify-content:center' }, cfg.anexar ? h('button', { class: 'btn', type: 'button', onclick: () => cfg.anexar(l.id) }, ic('nota'), 'Anexar arquivo') : null, h('button', { class: 'btn primario', type: 'button', onclick: () => cfg.irPara('minhas') }, ic('lista'), 'Ver em "Minhas solicitações"'), h('button', { class: 'btn', type: 'button', onclick: () => { st.enviado = null; redesenhar(); foco('ini-pedidos'); } }, 'Fazer outra solicitação'))));
   }
   function telaOpcoes() {
     const card = CARTOES.find((c) => c.id === st.card), tipo = st.opcao;
     const lista = pedidos(), temPedidos = Boolean(card.pedidos);
-    const bloco = [h('div', { class: 'acoes', style: 'margin:0' }, h('button', { class: 'btn peq', type: 'button', onclick: () => { st.card = ''; st.opcao = ''; st.erro = ''; redesenhar(); root.scrollTo(0, 0); } }, ic('voltar'), 'Voltar ao início')),
+    const bloco = [h('div', { class: 'acoes', style: 'margin:0' }, h('button', { class: 'btn peq', type: 'button', onclick: () => { st.card = ''; st.opcao = ''; st.erro = ''; redesenhar(); root.scrollTo(0, 0); } }, ic('voltar'), 'Voltar')),
       h('section', { class: 'card sol-form-card' }, h('div', { class: 'sol-form-cab' }, orbe(card, 'grande'), h('div', null, h('h2', { text: card.titulo }), h('p', { class: 'mudo', text: card.frase }))),
         temPedidos ? campoPedidos(true) : null)];
     if (temPedidos && st.consultando && !lista.some((p) => etapaDe(p))) bloco.push(h('p', { class: 'buscando', role: 'status', text: 'Consultando a situação dos pedidos…' }));
@@ -337,7 +337,7 @@
       st.card = cartao.id; st.opcao = cartao.opcoes.length === 1 ? cartao.opcoes[0] : ''; st.f = novoForm(); st.erro = ''; st.excl = {}; if (l.length && cartao.pedidos) consultar(l); redesenhar(); root.scrollTo(0, 0);
       if (st.opcao) foco('ini-form');
     };
-    return [root.VendVideo ? root.VendVideo.cartao() : null, C.cabecalho('enviar', 'O que você precisa?', 'Digite o pedido (ou cole vários) e escolha o assunto. A tela mostra só o que cabe na etapa em que o pedido está.'), cfg.faixa ? cfg.faixa('solicitar') : null,
+    return [C.cabecalho('enviar', 'O que você precisa?', 'Digite o pedido (ou cole vários) e escolha o assunto. A tela mostra só o que cabe na etapa em que o pedido está.'), cfg.faixa ? cfg.faixa('solicitar') : null,
       h('section', { class: 'card sol-passo' }, h('div', { class: 'card-titulo' }, h('h2', null, h('span', { class: 'sol-n', text: '1' }), 'Qual pedido?')), campoPedidos(false),
         st.erro ? h('div', { class: 'erro', role: 'alert' }, ic('alerta'), st.erro) : null),
       h('section', { class: 'card sol-passo', 'aria-label': 'Assuntos' }, h('div', { class: 'card-titulo' }, h('h2', null, h('span', { class: 'sol-n', text: '2' }), 'Do que se trata?')),
@@ -347,8 +347,9 @@
       modelos.length ? h('section', { class: 'card', 'aria-label': 'Modelos rápidos' }, h('div', { class: 'card-titulo' }, h('h2', { text: 'Seus modelos rápidos' }), h('span', { class: 'mudo peq', text: conta() ? 'valem em qualquer aparelho' : 'só neste aparelho' })),
         h('ul', { class: 'ini-modelos' }, modelos.map((m) => h('li', null, h('button', { class: 'chip', type: 'button', onclick: () => usarModelo(m) }, ic(S.TIPOS[m.tipo].icone), m.nome), h('button', { class: 'btn peq fantasma perigo', type: 'button', 'aria-label': 'Apagar o modelo ' + m.nome, onclick: () => apagarModelo(m) }, ic('fechar')))))) : null,
       st.mod.erro && !modelos.length && conta() ? h('p', { class: 'dica', role: 'status', text: 'Não consegui carregar seus modelos: ' + st.mod.erro }) : null,
-      h('section', { class: 'card ini-antigos', 'aria-label': 'Outros caminhos' }, h('div', { class: 'card-titulo' }, h('h2', { text: 'Outros caminhos' })), h('p', { class: 'mudo peq', text: 'Os formulários de antes continuam aqui, caso prefira.' }),
-        h('div', { class: 'acoes', style: 'margin-top:8px' }, OUTROS.map(([id, i, nome]) => h('button', { class: 'btn peq', type: 'button', onclick: () => cfg.irPara(id) }, ic(i), nome))))];
+      h('section', { class: 'card ini-antigos', 'aria-label': 'Formulários completos' }, h('div', { class: 'card-titulo' }, h('h2', { text: 'Formulários completos' })), h('p', { class: 'mudo peq', text: 'Se preferir preencher tudo numa tela só, use estes formulários.' }),
+        h('div', { class: 'acoes', style: 'margin-top:8px' }, OUTROS.map(([id, i, nome]) => h('button', { class: 'btn peq', type: 'button', onclick: () => cfg.irPara(id) }, ic(i), nome)))),
+      root.VendVideo ? root.VendVideo.cartao() : null];
   }
   function tela() {
     if (!st.mod.lista && !st.mod.carregando) carregarModelos();

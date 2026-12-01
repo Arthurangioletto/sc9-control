@@ -368,6 +368,20 @@ O painel aparece no próprio `/historico-atraso.html` (com login ou com o link `
 - Dados novos gravados a partir da próxima exportação (campos opcionais; o que já está gravado não muda): `totalPorArmazem` (pedidos da base por armazém, dá a % de atraso de cada um) e `por` dentro de despachados/faturados de cada dia (detalhe por armazém, faz o filtro de armazém valer também para esses cartões). Antes disso o painel mostra o total da empresa e avisa.
 - Código: `atraso-painel.js` (cálculo puro, testado em `tests/atraso-painel.test.cjs`) e `atraso-painel-ui.js` (tela). `historico-atraso.js` ganhou só o ponto de entrada, o filtro `diasMin` e a lista de ações separada por vírgula no `filtrar`.
 
+## Central intuitiva (página das vendedoras)
+
+Meta: a vendedora abre o link e, em menos de 10 segundos, entende onde está o pedido, como acompanhar uma encomenda, sem treinamento.
+
+- **Primeira tela = Acompanhar.** Uma ação só: "Digite o número do pedido para acompanhar." + botão **Consultar pedido**. Abaixo, agrupado em "Precisa de outra coisa?": Pedir ajuda, Transferência de peças, Pedidos bloqueados, Minhas solicitações e "Criar acesso ou entrar (opcional)". O vídeo e o "Como funciona" ficam no fim. `?pedido=123456` abre direto o acompanhamento (a chave `?k=` do link é mantida e só é enviada pela função `api()`); `?aba=inicio` abre "Pedir ajuda".
+- **Barra:** Acompanhar · Pedir ajuda · Minhas · Exportar (os formulários antigos continuam em Pedir ajuda → "Formulários completos").
+- **Tela do pedido:** número grande, etapa atual, mensagem amiga (ex.: "Nossa equipe está separando os produtos."), linha do tempo de 8 passos (vertical no celular, horizontal a partir de 760 px) e "Última atualização: DD/MM às HH:MM." Cores: verde = concluído, azul = em andamento, cinza = futuro, vermelho só para atraso real. Sem animação (a atualização automática de 90 s continua em `vendedoras-auto.js`).
+- **Linha do tempo (`linhaDoTempo` em `rastreio.js`)**: Recebido (liberação) · Aguardando separação (termina no início da separação) · Em separação (fim da separação) · Aguardando conferência (início da conferência) · Em conferência (fim) · Aguardando faturamento (termina na nota) · Faturado · Despachado. O que só dá para deduzir fica "Concluído (sem horário)" (tracejado), sem horário inventado. `etapas` (6 passos, com `cod`), `resumo`, `mensagemCliente`, risco de hoje e `etapaDoRastreio` não mudaram; `situacaoAmiga` traz o texto amigável.
+- **4 ações no pedido:** Solicitar prioridade (destacado) · Atualizar acompanhamento · Ver histórico · Consultar outro pedido. "Mais opções" guarda Avisar a expedição, Acompanhar este pedido, Copiar status, Copiar link do pedido e a mensagem pronta para a cliente.
+- **Solicitar prioridade:** janela pequena (folha no celular) com o pedido já preenchido, motivo, nível Normal/Alta/Urgente e **Enviar solicitação**; depois, confirmação com "Acompanhar o andamento do pedido". Usa a mesma API (`/api/vendedoras/prioridade`): não altera a fila sozinha, o Estoque continua aprovando.
+- **Ver histórico:** o que já aconteceu (com horário), o que ela já pediu sobre o pedido e os dados do pedido (cliente, filial, peças, nota fiscal...).
+- **Textos sem jargão:** "SC9", "protocolo" e "formulário antigo" saíram das telas da vendedora ("sistema", "número de acompanhamento", "formulário completo").
+- Testes: `tests/central-intuitiva.test.cjs`.
+
 ## Central das vendedoras: rastreio do pedido e pedido de prioridade (link à parte)
 
 Uma área separada do SC9, para as vendedoras acompanharem os pedidos sem perguntar à expedição e pedirem prioridade. Dados vêm da mesma carga do SC9 que a equipe já faz (2 a 3 vezes por dia); não há conexão direta com o Protheus e nada é gravado nele.

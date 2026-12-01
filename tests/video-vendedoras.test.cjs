@@ -42,13 +42,14 @@ test('Range: intervalos válidos, sufixo, fora do arquivo e cabeçalho estranho'
   for (const x of ['', undefined, 'bytes=-', 'bytes=5-1', 'bytes=0-1,5-9', 'items=0-1', 'bytes=a-b']) assert.equal(intervalo(x, 100), null, String(x));
 });
 
-test('cartão: no topo do Início, vídeo sem pré-carregar, escolha guardada com try/catch, transcrição e nada de HTML cru', () => {
+test('cartão: no fim das telas de entrada, vídeo sem pré-carregar, escolha guardada com try/catch, transcrição e nada de HTML cru', () => {
   const js = ler('vendedoras-video.js');
   assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function/.test(js));
   assert.match(js, /controls: true, preload: 'none', playsinline: true, poster:/);
   assert.match(js, /try \{ return root\.localStorage\.getItem/); assert.match(js, /try \{ root\.localStorage\.setItem/);
   assert.match(js, /Ler o vídeo em texto/);
-  assert.match(ler('vendedoras-inicio.js'), /return \[root\.VendVideo \? root\.VendVideo\.cartao\(\) : null, C\.cabecalho\('enviar', 'O que você precisa\?'/);
+  assert.match(ler('vendedoras-inicio.js'), /root\.VendVideo \? root\.VendVideo\.cartao\(\) : null\];/, 'o vídeo fica no fim do Início (a primeira ação não some atrás dele)');
+  assert.match(ler('vendedoras.js'), /outrosAssuntos\(\), faixaProcesso\('rastrear'\), root\.VendVideo \? root\.VendVideo\.cartao\(\) : null/);
   const html = ler('vendedoras.html');
   assert.ok(html.indexOf('/vendedoras-video.js') > html.indexOf('/central-ui.js') && html.indexOf('/vendedoras-video.js') < html.indexOf('/vendedoras.js"'));
   const win = { Central: { h: () => ({}), icone: () => ({}) } }; win.window = win;

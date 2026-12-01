@@ -182,11 +182,13 @@
     else resumo = { nivel: 'andamento', texto: atual ? 'Agora: ' + atual.titulo.toLowerCase() + '.' : 'Em andamento.' };
 
     const espera = maiorEspera(etapas, paradoDesde, atual, agora, Boolean(despachadoEm));
+    const tempo = linhaDoTempo(v, ev, { nf, emissao, despachadoEm, pronto, avisoColeta, nosDois, ocAberta });
     const resultado = {
       achado: true, pedido, atualizadoEm,
       bloqueio: (() => { const bq = bloqueioDoPedido(snapshot, pedido); return bq ? Object.assign(bq, { parcial: true }) : null; })(),
       resumo: Object.assign(resumo, { atrasado, dias }),
       etapas, paradoDesde, espera,
+      linhaDoTempo: tempo.etapas, situacaoAmiga: tempo.situacao,
       detalhes: {
         cliente: v.nome, armazem: v.armazens.join(', '), transportadora, pecas: v.pecas, linhas: v.linhasDoPedido, nf: v.nfs.join(', '),
         liberadoEm: v.liberadoEm, despachadoEm, saidaEm: saidaIso, diasDesdeLiberacao: dias
@@ -198,6 +200,52 @@
     const x = acrescimos();
     if (x) { try { x.decorar(resultado, { agora, enviado: linhas.every((o) => o.status === 'Enviado') }); } catch (e) { avisarExtras(e); } }
     return resultado;
+  }
+
+
+  /* Linha do tempo de 8 passos para a vendedora (acompanhar encomenda): Recebido, Aguardando separação, Em separação, Aguardando conferência, Em conferência,
+   * Aguardando faturamento, Faturado e Despachado. Vem SÓ do que a base já tem; `etapas` (6 passos, com `cod`) continua como era para o resto do sistema.
+   * Cada passo: { cod, titulo, estado: feita|atual|pendente, quando, soData, inferida, nota }. "inferida" = só dá para deduzir (um passo seguinte já aconteceu), sem horário. */
+  const TEMPO = [['recebido', 'Recebido'], ['aguard_sep', 'Aguardando separação'], ['em_sep', 'Em separação'], ['aguard_conf', 'Aguardando conferência'], ['em_conf', 'Em conferência'], ['aguard_fat', 'Aguardando faturamento'], ['faturado', 'Faturado'], ['despachado', 'Despachado']];
+  const SITUACAO = {
+    aguard_sep: 'Seu pedido está aguardando o início da separação.',
+    em_sep: 'Nossa equipe está separando os produtos.',
+    aguard_conf: 'A separação terminou. Seu pedido está aguardando a conferência.',
+    em_conf: 'Seu pedido está passando pela conferência.',
+    aguard_fat: 'Pedido aguardando faturamento.',
+    faturado: 'Pedido faturado e aguardando expedição.',
+    despachado: 'Pedido despachado!'
+  };
+  function linhaDoTempo(v, ev, x) {
+    // evidência DIRETA de cada passo (o que a base confirma) e o horário em que ele terminou, quando existe
+    const dir = {
+      recebido: [true, v.liberadoEm],
+      aguard_sep: [Boolean(ev.sep.inicio || v.separado), ev.sep.inicio || ''],
+      em_sep: [Boolean(v.separado), ev.sep.quando || ''],
+      aguard_conf: [Boolean(ev.conf.inicio || v.conferido), ev.conf.inicio || ''],
+      em_conf: [Boolean(v.conferido), ev.conf.quando || ''],
+      aguard_fat: [Boolean(x.nf), x.emissao || ''],
+      faturado: [Boolean(x.nf), x.emissao || ''],
+      despachado: [Boolean(x.despachadoEm), x.despachadoEm || '']
+    };
+    let ultima = -1; TEMPO.forEach(([c], i) => { if (dir[c][0]) ultima = i; });
+    const etapas = TEMPO.map(([cod, titulo], i) => {
+      const quando = dir[cod][1];
+      const estado = i <= ultima ? 'feita' : i === ultima + 1 ? 'atual' : 'pendente';
+      const item = { cod, titulo, estado, quando: estado === 'feita' ? quando : '', soData: cod === 'despachado' && estado === 'feita', inferida: false, nota: '' };
+      if (estado === 'feita' && !quando) item.inferida = true; // sem horário: foi deduzida (o passo seguinte já aconteceu)
+      if (cod === 'aguard_fat' && estado === 'atual' && ev.saida.feita) item.nota = 'Já desceu para a expedição: falta a nota fiscal para poder despachar.';
+      if (cod === 'em_sep' && estado === 'atual') item.quando = ev.sep.inicio || '';
+      if (cod === 'em_conf' && estado === 'atual') item.quando = ev.conf.inicio || '';
+      if (cod === 'despachado' && estado === 'atual') item.nota = x.pronto ? x.avisoColeta : x.nosDois && x.ocAberta ? 'Há uma ocorrência aberta: a saída na coleta não é garantida.' : !v.soCambuci ? 'O despacho desta filial não é registrado aqui: confirme com a expedição.' : '';
+      return item;
+    });
+    const atual = etapas.find((e) => e.estado === 'atual');
+    let situacao;
+    if (!atual) situacao = { cod: 'despachado', titulo: 'Despachado', texto: SITUACAO.despachado };
+    else if (atual.cod === 'despachado') situacao = { cod: 'faturado', titulo: x.pronto ? 'Pronto para despacho' : 'Faturado', texto: x.pronto ? 'Pedido faturado e pronto para despacho. ' + x.avisoColeta : SITUACAO.faturado };
+    else situacao = { cod: atual.cod, titulo: atual.titulo, texto: SITUACAO[atual.cod] };
+    return { etapas, situacao };
   }
 
   // Onde o pedido mais demorou: o maior intervalo entre duas etapas com horário, ou a espera da etapa de agora (se for maior).

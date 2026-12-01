@@ -82,7 +82,7 @@
     saida_especial: { rotulo: 'Como vai sair', completo: 'Saída especial (retirada, Sedex, motoboy, outra transportadora, saída pela filial)', frase: 'Combinar como o pedido sai.', icone: 'caminhao', tom: 'alta', grupo: 'pedido', pedido: true, lote: true, area: 'expedicao', sla: 60,
       campos: [{ id: 'modo', rotulo: 'Como vai sair', tipo: 'enum', obrig: true, opcoes: ENUMS.modoSaida }, { id: 'quem', rotulo: 'Quem retira', tipo: 'texto', max: 80 }, { id: 'dia', rotulo: 'Dia da retirada', tipo: 'data' }, { id: 'hora', rotulo: 'Hora da retirada', tipo: 'hora' },
         { id: 'transportadora', rotulo: 'Transportadora', tipo: 'texto', max: 60 }, { id: 'filial', rotulo: 'Filial de saída', tipo: 'filial' }, { id: 'detalhe', rotulo: 'Detalhe', tipo: 'area', max: 300 }] },
-    subir_pedido: { rotulo: 'Subir um pedido', completo: 'Subir um pedido (PV)', frase: 'Pedir para lançar um PV no sistema.', icone: 'enviar', tom: 'azul', grupo: 'outros', pedido: false, area: 'faturamento', sla: 120,
+    subir_pedido: { rotulo: 'Enviar pedido novo', completo: 'Enviar pedido novo (PV)', frase: 'Pedir para lançar um pedido novo (PV) no sistema.', icone: 'enviar', tom: 'azul', grupo: 'outros', pedido: false, area: 'faturamento', sla: 120,
       campos: [{ id: 'pv', rotulo: 'Número do PV', tipo: 'texto', obrig: true, max: 30 }, { id: 'filial', rotulo: 'Filial', tipo: 'filial' }, { id: 'onde', rotulo: 'Onde está o PV', tipo: 'area', obrig: true, max: 300, dica: 'Ex.: no e-mail enviado hoje, na pasta Vendas, neste link.' }] },
     falta_item: { rotulo: 'Falta de item', completo: 'Falta de item', frase: 'Faltou peça no pedido.', icone: 'pacote', tom: 'alta', grupo: 'pedido', pedido: true, lote: true, area: 'estoque', sla: 60,
       campos: [{ id: 'acao', rotulo: 'O que fazer com o item', tipo: 'enum', obrig: true, opcoes: ENUMS.acaoFalta }, { id: 'detalhe', rotulo: 'Substituir por', tipo: 'texto', max: 300 }] },
@@ -99,7 +99,7 @@
   const ATIVOS = ['recebida', 'em_analise', 'em_andamento', 'aguardando_aprovacao', 'aguardando_vendedora'];
   const PRIORIDADE = { normal: 'Normal', alta: 'Alta', urgente: 'Urgente' };
   const PESO = { urgente: 2, alta: 1, normal: 0 };
-  const ETAPA = { nao_separado: 'Ainda não separado', em_separacao: 'Em separação', separado: 'Já separado', conferido: 'Já conferido', faturado: 'Já faturado', despachado: 'Já despachado', nao_achado: 'Não encontrado no SC9', bloqueado: 'Bloqueado (crédito/estoque)' };
+  const ETAPA = { nao_separado: 'Ainda não separado', em_separacao: 'Em separação', separado: 'Já separado', conferido: 'Já conferido', faturado: 'Já faturado', despachado: 'Já despachado', nao_achado: 'Não encontrado no sistema', bloqueado: 'Bloqueado (crédito/estoque)' };
   const ACAO = { criar: 'Solicitação enviada', status: 'Status', assumir: 'Assumiu', interno: 'Comentário interno', prioridade: 'Prioridade', area: 'Área', reaberta: 'Reaberta pela vendedora', pedido_concluido: 'Pedido do lote' };
 
   /* ---------- "Para quando?" (opcional; Prioridade e Solicitar usam o mesmo campo) ---------- */
