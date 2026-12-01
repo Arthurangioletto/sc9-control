@@ -262,7 +262,39 @@
     const nAv = estado.avisos ? estado.avisos.ativos.filter((l) => l.status === 'recebido').length : 0;
     const nSol = root.SolicitacoesUI ? root.SolicitacoesUI.contagem() : 0; // Central de solicitações (solicitacoes-ui.js)
     const lista = [['fila', 'lista', 'Solicitações'], ['avisos', 'comentario', 'Avisos das vendedoras' + (nAv ? ' (' + nAv + ')' : '')], ['solic', 'caixaEntrada', 'Caixa de entrada' + (nSol ? ' (' + nSol + ')' : '')], ['dash', 'grafico', 'Dashboard'], ['risco', 'relogio', 'Em risco hoje' + (root.PainelExtras && root.PainelExtras.contagemRisco() ? ' (' + root.PainelExtras.contagemRisco() + ')' : '')], ['armazens', 'predio', 'Armazéns'], ['bloqueados', 'cadeado', 'Bloqueados'], ['exportar', 'baixar', 'Exportar']].concat(estado.sessao.admin ? [['acessos', 'usuarioCheck', 'Acessos das vendedoras']] : []);
-    return h('div', { class: 'cx-abas', role: 'group', 'aria-label': 'Seções do painel' }, lista.map(([id, i, nome]) => h('button', { type: 'button', 'aria-pressed': String(estado.aba === id), onclick: () => { estado.aba = id; estado.aberta = null; if (id === 'acessos' && !estado.contas) carregarContas(); desenhar(); } }, ic(i), nome)));
+    const botoes = lista.map(([id, i, nome]) => h('button', { id: 'cx-aba-' + id, type: 'button', 'aria-current': estado.aba === id ? 'page' : null, onclick: () => { estado.aba = id; estado.aberta = null; if (id === 'acessos' && !estado.contas) carregarContas(); desenhar(); }, onkeydown: teclaDasAbas }, ic(i), nome));
+    // No celular as abas viram uma única barra que rola de lado (sombra na ponta indica que há mais); no computador continuam todas à vista.
+    return h('div', { class: 'cx-abas-moldura' },
+      h('div', { class: 'cx-abas', id: 'cx-abas-rolagem', role: 'group', 'aria-label': 'Seções do painel', onscroll: atualizarSombrasAbas }, botoes),
+      h('span', { class: 'cx-abas-sombra esq', 'aria-hidden': 'true' }), h('span', { class: 'cx-abas-sombra dir', 'aria-hidden': 'true' }));
+  }
+  // Setas, Home e End movem o foco entre as abas (Tab e Enter continuam como sempre).
+  function teclaDasAbas(ev) {
+    const k = ev.key;
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(k)) return;
+    const todas = Array.from(ev.currentTarget.parentNode.querySelectorAll('button')), i = todas.indexOf(ev.currentTarget);
+    const j = k === 'Home' ? 0 : k === 'End' ? todas.length - 1 : (i + (k === 'ArrowRight' ? 1 : -1) + todas.length) % todas.length;
+    ev.preventDefault(); todas[j].focus(); mostrarAba(todas[j]);
+  }
+  let abasX = 0; // onde a barra estava rolada: o painel é redesenhado inteiro a cada ação e a barra não pode voltar ao começo
+  function mostrarAba(botao) {
+    const barra = botao && botao.parentNode; if (!barra) return;
+    const esq = botao.offsetLeft - 44, dir = botao.offsetLeft + botao.offsetWidth + 44; // folga maior que a sombra da ponta
+    if (esq < barra.scrollLeft) barra.scrollLeft = Math.max(0, esq);
+    else if (dir > barra.scrollLeft + barra.clientWidth) barra.scrollLeft = dir - barra.clientWidth;
+    abasX = barra.scrollLeft; atualizarSombrasAbas();
+  }
+  function atualizarSombrasAbas() {
+    const barra = root.document.getElementById('cx-abas-rolagem'); if (!barra) return;
+    abasX = barra.scrollLeft;
+    const moldura = barra.parentNode, rola = barra.scrollWidth - barra.clientWidth > 2;
+    moldura.classList.toggle('rola-esq', rola && barra.scrollLeft > 2);
+    moldura.classList.toggle('rola-dir', rola && barra.scrollLeft < barra.scrollWidth - barra.clientWidth - 2);
+  }
+  function ajustarAbas() { // depois de cada desenho: volta a rolagem, garante a aba ativa à vista e acende as sombras
+    const barra = root.document.getElementById('cx-abas-rolagem'); if (!barra) return;
+    barra.scrollLeft = abasX;
+    mostrarAba(barra.querySelector('[aria-current="page"]'));
   }
 
   // Título e frase das abas que não são a fila de prioridades nem a Central.
@@ -381,7 +413,7 @@
   }
   const ctxSolic = { pedir, baixar: baixarDoServidor, redesenhar: () => desenhar(), sessao: () => estado.sessao, irPara: (a) => { estado.aba = a; estado.aberta = null; desenhar(); } };
   const ctxExtras = { pode: () => Boolean(estado.sessao && estado.sessao.pode), aba: () => estado.aba, redesenhar: () => desenhar(), irPara: (a) => { estado.aba = a; estado.aberta = null; desenhar(); } };
-  const ctxBloqueados = { chave: 'equipe', exportar: true, pedir: (consulta) => pedir('/api/bloqueados' + consulta), redesenhar: () => desenhar() };
+  const ctxBloqueados = { chave: 'equipe', exportar: true, pedir: (consulta, opc) => pedir('/api/bloqueados' + consulta, opc), redesenhar: () => desenhar() };
   function desenhar() {
     const foco = root.document.activeElement && root.document.activeElement.id ? root.document.activeElement.id : '';
     const y = root.scrollY;
@@ -418,6 +450,7 @@
     const av = logado && estado.avisos && estado.avisoAberto ? todosAvisos().find((x) => x.id === estado.avisoAberto) : null;
     $raiz.replaceChildren(topo, corpo, ...(ab ? gaveta(ab) : av ? gavetaAviso(av) : root.SolicitacoesUI && logado ? root.SolicitacoesUI.gaveta() : []));
     root.scrollTo(0, y);
+    ajustarAbas();
     const gavN = gavY ? root.document.querySelector('.gaveta-corpo') : null; // painel aberto continua onde a pessoa estava
     if (gavN && gavN.parentNode.getAttribute('aria-label') === gavNome) gavN.scrollTop = gavY;
     if (foco) { const e = root.document.getElementById(foco); if (e && e.focus) { e.focus({ preventScroll: true }); if (cursor && e.setSelectionRange) e.setSelectionRange(cursor[0], cursor[1]); } }

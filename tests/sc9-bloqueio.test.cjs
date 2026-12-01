@@ -34,9 +34,22 @@ test('parser: linha bloqueada continua descartada e o código vai para o lado (p
   assert.equal(comBloq.length, 3);
   assert.ok(!livre.bloq, 'sem bloqueio não cria nada');
   assert.deepEqual([...comBloq.bloq.keys()].sort(), ['100001', '200001', '200002']);
-  assert.deepEqual(comBloq.bloq.get('200001'), { c: ['01'], e: ['02'], n: 2, qt: 6, nome: 'CLI', arm: 'Cambuci', dt: '' });
-  assert.deepEqual(comBloq.bloq.get('200002'), { c: [], e: ['02'], n: 1, qt: 3, nome: 'CLI', arm: 'Cambuci', dt: '' });
+  assert.deepEqual(comBloq.bloq.get('200001'), { c: ['01'], e: ['02'], n: 2, qt: 6, nome: 'CLI', arm: 'Cambuci', fil: ['Cambuci'], dt: '' });
+  assert.deepEqual(comBloq.bloq.get('200002'), { c: [], e: ['02'], n: 1, qt: 3, nome: 'CLI', arm: 'Cambuci', fil: ['Cambuci'], dt: '' });
   assert.deepEqual(comBloq.bloq.get('100001').c, ['04'], 'pedido com uma linha livre e outra bloqueada aparece nos dois');
+});
+
+test('parser: pedido bloqueado em mais de uma filial guarda todas (arm continua sendo a primeira) e as linhas aceitas não mudam', () => {
+  const tn = parserDoBundle();
+  const livre = [linha('100001', { arm: '1' }), linha('100002', { arm: 'T3' })];
+  const comBloq = livre.concat([linha('300001', { bc: '01', arm: '1' }), linha('300001', { bc: '01', arm: 'T3' }), linha('300001', { be: '02', arm: '1' }), linha('300001', { bc: '04', arm: 'XX' }), linha('300002', { bc: '01', arm: 'T3' })]);
+  const a = tn(planilha(livre), null), b = tn(planilha(comBloq), null);
+  assert.deepEqual(b.map((x) => JSON.stringify(x)), a.map((x) => JSON.stringify(x)), 'as linhas aceitas são idênticas, campo a campo');
+  assert.equal(b.bloq.get('300001').arm, 'Cambuci');
+  assert.deepEqual(b.bloq.get('300001').fil, ['Cambuci', 'Tambore', 'XX']);
+  assert.deepEqual(b.bloq.get('300002').fil, ['Tambore']);
+  // arquivo de Tamboré (rótulo fixo): todas as linhas bloqueadas ficam com o rótulo
+  assert.deepEqual(tn(planilha([linha('300003', { bc: '01', arm: '1' })]), 'Tambore').bloq.get('300003').fil, ['Tambore']);
 });
 
 test('parser: data em branco ou zero não vira 1899; vale a data mais antiga das linhas bloqueadas', () => {

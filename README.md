@@ -654,7 +654,7 @@ As rotas ficam em `servidor-pesquisa.js` (só GET, mesmas permissões do painel:
 
 ## Próximos passos
 
-Revisão de 01/12/2026 (telas das vendedoras e do painel em 390×844 e 1440×900, mais o que as revisões de segurança deixaram para depois). Nada aqui está feito. Esforço: **P** (horas), **M** (1 a 2 dias), **G** (mais que isso). Risco é o de mexer.
+Revisão de 01/12/2026 (telas das vendedoras e do painel em 390×844 e 1440×900, mais o que as revisões de segurança deixaram para depois). Nada aqui está feito, exceto as linhas marcadas com **Feito** (detalhes na subseção "Feito em 01/12/2026", no fim desta seção). Esforço: **P** (horas), **M** (1 a 2 dias), **G** (mais que isso). Risco é o de mexer.
 
 **Dependem de uma decisão ou informação do Arthur**
 
@@ -671,17 +671,17 @@ Revisão de 01/12/2026 (telas das vendedoras e do painel em 390×844 e 1440×900
 | Item | Esforço | Risco |
 |---|---|---|
 | A lista inclui linhas que a análise descartaria de qualquer forma (produtos IP*, armazéns fora do filtro); no arquivo de Tamboré, o rótulo é "Tambore" mesmo para outro armazém. | M | Médio: é no leitor do SC9 |
-| Pedido bloqueado em mais de uma filial mostra só a primeira. | P | Baixo |
-| O número no cartão "Pedidos bloqueados (N)" baixa a lista inteira só para contar. | P | Baixo |
-| Foco do teclado ao filtrar e consulta repetida em toques rápidos. | P | Baixo |
+| Pedido bloqueado em mais de uma filial mostra só a primeira. **Feito em 01/12/2026** (ver "Feito em 01/12/2026", abaixo). | P | Baixo |
+| O número no cartão "Pedidos bloqueados (N)" baixa a lista inteira só para contar. **Feito em 01/12/2026** (ver "Feito em 01/12/2026", abaixo). | P | Baixo |
+| Foco do teclado ao filtrar e consulta repetida em toques rápidos. **Feito em 01/12/2026** (ver "Feito em 01/12/2026", abaixo). | P | Baixo |
 
 **Solicitações, conversa e anexos**
 
 | Item | Esforço | Risco |
 |---|---|---|
-| Os tetos gerais do dia (anexos e mensagens) podem ser gastos por quem tem o link; reservar uma parte para quem tem login. | M | Baixo |
+| Os tetos gerais do dia (anexos e mensagens) podem ser gastos por quem tem o link; reservar uma parte para quem tem login. **Feito em 01/12/2026** (ver "Feito em 01/12/2026", abaixo). | M | Baixo |
 | Quem tem o link e várias solicitações pode ocupar as vagas de envio; leitores lentos ocupam as de download. | M | Médio |
-| Envio em internet muito lenta é cortado aos 90 s (estimativa para PDF de 5 MB: abaixo de uns 0,6 Mbps). | P | Baixo |
+| Envio em internet muito lenta é cortado aos 90 s (estimativa para PDF de 5 MB: abaixo de uns 0,6 Mbps). **Feito em 01/12/2026** (ver "Feito em 01/12/2026", abaixo). | P | Baixo |
 | A lista da equipe traz todas as conversas inteiras; com o tempo, carregar a conversa só ao abrir e arquivar as antigas. | M | Médio |
 | Uma queda no meio da gravação pode deixar arquivo de anexo sem registro; falta uma varredura de órfãos. | M | Médio: apaga arquivo |
 | Reabertura: a resposta antiga continua aparecendo; o prazo de 1ª resposta, as marcas do lote e o dashboard não consideram a reabertura. | M | Médio: muda indicador |
@@ -692,6 +692,36 @@ Revisão de 01/12/2026 (telas das vendedoras e do painel em 390×844 e 1440×900
 
 | Item | Esforço | Risco |
 |---|---|---|
-| No celular, as 8 abas do painel e o topo ocupam quase a primeira tela inteira; trocar por uma barra que rola de lado ou um menu. | M | Baixo |
-| No celular, os avisos de confirmação ainda passam por cima de botões por alguns segundos (agora no máximo 2). | P | Baixo |
+| No celular, as 8 abas do painel e o topo ocupam quase a primeira tela inteira; trocar por uma barra que rola de lado ou um menu. **Feito em 01/12/2026** (ver "Feito em 01/12/2026", abaixo). | M | Baixo |
+| No celular, os avisos de confirmação ainda passam por cima de botões por alguns segundos (agora no máximo 2). **Feito em 01/12/2026** (ver "Feito em 01/12/2026", abaixo). | P | Baixo |
 | "Minhas solicitações" ainda oferece o "formato antigo (abas separadas)"; decidir quando tirar. | P | Baixo |
+
+### Feito em 01/12/2026
+
+Só o que era seguro e não depende de decisão do Arthur. Nenhuma conta ou análise do SC9 mudou: as linhas bloqueadas continuam fora de tudo.
+
+**Pedidos bloqueados**
+- **Todas as filiais.** O leitor do SC9 (`tn`, no `bundle.js`) agora guarda, no registro de bloqueio de cada pedido, a lista `fil` com todas as filiais que têm linha bloqueada (até 5, sem repetir); `arm` continua sendo a primeira, então bases salvas antes disso seguem valendo (a tela cai em `arm`). Na junção do arquivo de Tamboré as listas são somadas. A lista mostra "Filiais: Cambuci, Tambore", o filtro por filial acha o pedido em qualquer uma delas e o CSV traz todas. As linhas aceitas pelo leitor ficam **idênticas** (testado campo a campo em `tests/sc9-bloqueio.test.cjs`; em `tests/expedicao-3abas-server.test.cjs` o trecho novo foi atualizado na lista de trocas e o hash do bundle antigo continua o mesmo). Quem já tinha base salva só vê várias filiais depois de carregar o SC9 de novo.
+- **Contagem leve.** `GET /api/bloqueados?contar=1` e `GET /api/vendedoras/bloqueados?contar=1` devolvem só `{ atualizadoEm, resumo: { total }, semBase }`. O cartão "Pedidos bloqueados (N)" do Início usa isso em vez de baixar a lista inteira. Mesma permissão e mesmos limites das rotas completas.
+- **Teclado e toques rápidos.** Ao filtrar, o foco volta ao campo, ao motivo, à filial, ao cartão de motivo ou ao "Mostrar mais" (que leva o foco ao primeiro pedido novo). Cada consulta nova cancela a anterior (`AbortController`), a mesma consulta já a caminho não é repetida e resposta velha que chegue atrasada é ignorada. O miolo da lista marca `aria-busy` enquanto carrega.
+
+**Solicitações**
+- **Parte dos tetos reservada a quem tem login** (solicitação com `conta`): mensagens, no máximo 400 das 600 do dia sem login (`LIMITE_MENSAGENS_DIA_SEM_LOGIN`; a logística esperando resposta continua podendo ser respondida); anexos, no máximo 40 MB dos 60 MB do dia (`MAX_BYTES_SEM_LOGIN_DIA`), 240 MB dos 300 MB guardados (`MAX_TOTAL_SEM_LOGIN`) e 40 dos 60 envios por hora (`MAX_ENVIOS_SEM_LOGIN_HORA`). Os tetos gerais continuam valendo para todos.
+- **Envio lento de anexo.** O prazo agora é 90 s + o tempo estimado a 0,3 Mbps pelo `Content-Length` declarado, com teto de 5 min (`prazoDoEnvioMs`; um PDF de 5 MB tem cerca de 4 min 30 s). Quem fica 45 s sem mandar nenhum byte é cortado, e a vaga é solta em qualquer corte. Sem `Content-Length` vale só o piso de 90 s. Para isso o `server.requestTimeout` subiu de 180 s para 300 s e as demais rotas com corpo ganharam o mesmo corte de 180 s por conta própria (`PRAZO_CORPO_PADRAO_MS`), então nada mais ficou mais folgado. O prazo do download de anexo continua 90 s.
+
+**Telas**
+- **Abas do painel no celular** (até 900 px): uma barra só, que rola de lado, com sombra e seta na ponta que tem mais abas, a aba ativa sempre à vista (também depois de redesenhar), `aria-current="page"` na ativa (antes `aria-pressed`), setas/Home/End movendo o foco entre as abas. No computador as abas continuam todas à vista.
+- **Avisos (toasts) no celular** (até 900 px): ficam no alto da tela (não cobrem botões nem a barra de baixo das vendedoras) e somem ao toque, em qualquer tamanho de tela. A regra `.embed .toasts` do Painel da Expedição só vale agora no computador.
+
+#### Correções da revisão independente do PR #161
+
+- **Envio lento (slowloris).** Além do corte por silêncio (45 s sem byte), o envio de anexo tem **vazão mínima**: depois de 20 s de tolerância, o recebido precisa acompanhar 4 KB/s (`recebido >= (tempo - 20 s) x 4 KB/s`, conferido a cada poucos segundos; `vazaoInsuficiente`). Quem goteja 1 byte de vez em quando é cortado e solta a vaga. Um PDF de 5 MB a ~0,6 Mbps (~75 KB/s) e as fotos pequenas passam folgados. Além do limite de 1 envio por solicitação e de 3 no servidor, cada IP tem no máximo **2 envios ao mesmo tempo** (`MAX_ENVIOS_POR_IP`): 3 conexões de um IP não ocupam mais todas as vagas.
+- **Cotas reservadas a quem tem login.** O domínio do e-mail corporativo agora é só o da Implacil: `implacil.com.br`, `.com`, `.ind.br`, `.net.br`, `.net` e `.br`, com subdomínio opcional (`mail.implacil.com.br`). Sem sufixo livre: `x@implacilfoo.com` e `x@a.implacil-x.com.br` não valem. **Contas que já existem continuam valendo** (a regra só vale ao criar acesso novo). Conta **desativada ou apagada não conta como "com login"** nas cotas de mensagens, bytes do dia e espaço guardado (`comLogin`, com a lista de logins ativos).
+- **O que a reserva protege e o que não protege.** Ela protege contra quem usa **só o link** (que não esgota tudo). Ela **não** prova que a pessoa é dona do e-mail: o SC9 não manda mensagem, então quem digita um e-mail `@implacil.com.br` qualquer ainda cria acesso. **Próximo passo, não implementado:** confirmação de e-mail ou aprovação da conta pela logística antes de valer como "com login".
+- **Cotas dentro da fila.** Os tetos de bytes do dia e de espaço guardado são conferidos de novo dentro da gravação (`comFila`), com a lista atual: dois envios ao mesmo tempo não passam juntos pela mesma folga.
+- **Bloqueados.** Consulta idêntica em andamento há mais de 15 s deixa de bloquear a repetição e é abortada ("A consulta demorou demais"). Na tela da vendedora (itens `div`), o "Mostrar mais" leva o foco ao primeiro item novo (`tabindex="-1"`).
+- **Avisos (toasts) por teclado.** O aviso tem `role="button"` e `tabindex="0"`: Enter, Espaço ou Esc o dispensam e o foco volta ao que estava antes; com o foco ou o mouse em cima ele não some sozinho. O corte de 180 s de corpo lento (`setTimeout`) agora usa `.unref()`.
+
+Testes novos: `tests/pendencias-seguras.test.cjs` (cotas reservadas, prazo, corte de envio parado e telas) e acréscimos em `tests/bloqueados.test.cjs` e `tests/sc9-bloqueio.test.cjs`.
+
+Ficou de fora de propósito (segue na lista acima): "coloca valor"; significado dos códigos de bloqueio e dos armazéns 30/20/25/T; login na lista de bloqueados; endereço ZZ2 do TDC; varredura que apaga anexos órfãos; indicadores de reabertura; EXIF/antivírus; arquivar conversas; "formato antigo" de Minhas. Também não foram mexidos: linhas IP* e armazéns fora do filtro na lista de bloqueados e o rótulo "Tambore" (é no leitor do SC9) e as vagas de envio/download por quem tem o link (risco médio). O topo do painel (links "Fechamento do dia", "Painel da Expedição" etc.) ainda ocupa três linhas no celular.
