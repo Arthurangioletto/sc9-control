@@ -323,6 +323,12 @@
           h('p', { class: 'dica', text: conta() ? 'O modelo guarda o jeito de preencher (sem os números de pedido) e vale em qualquer aparelho.' : 'Sem acesso criado, o modelo fica só neste aparelho. Os números de pedido não são guardados.' })) : null)));
     return bloco;
   }
+  // Não é um assunto de solicitação: é a consulta dos pedidos parados por bloqueio no Protheus (tela 'bloqueados').
+  function cartaoBloqueados() {
+    if (!cfg.bloqueados) return null;
+    const n = cfg.bloqueados();
+    return h('button', { class: 'ini-cartao tom-alta ini-bloqueados', type: 'button', onclick: () => cfg.irPara('bloqueados') }, h('span', { class: 'sol-orbe tom-alta' }, ic('cadeado')), h('span', { class: 'ini-cartao-txt' }, h('b', { text: 'Pedidos bloqueados' + (n == null ? '' : ' (' + n + ')') }), h('small', { text: 'Veja o que está parado por crédito ou estoque' })));
+  }
   function telaInicio() {
     const l = pedidos(), modelos = st.mod.lista || [];
     const aoEscolher = (cartao) => {
@@ -336,6 +342,7 @@
         st.erro ? h('div', { class: 'erro', role: 'alert' }, ic('alerta'), st.erro) : null),
       h('section', { class: 'card sol-passo', 'aria-label': 'Assuntos' }, h('div', { class: 'card-titulo' }, h('h2', null, h('span', { class: 'sol-n', text: '2' }), 'Do que se trata?')),
         h('div', { class: 'ini-cartoes' }, CARTOES.map((c) => h('button', { class: 'ini-cartao tom-' + c.tom, type: 'button', onclick: () => aoEscolher(c) }, orbe(c), h('span', { class: 'ini-cartao-txt' }, h('b', { text: c.titulo }), h('small', { text: c.frase })))),
+          cartaoBloqueados(),
           h('button', { class: 'ini-cartao tom-neutro ini-outro', type: 'button', onclick: () => cfg.irPara('solicitar', 'outro') }, h('span', { class: 'sol-orbe tom-neutro' }, ic('comentario')), h('span', { class: 'ini-cartao-txt' }, h('b', { text: 'Outro assunto' }), h('small', { text: 'Algo que não está nas opções' }))))),
       modelos.length ? h('section', { class: 'card', 'aria-label': 'Modelos rápidos' }, h('div', { class: 'card-titulo' }, h('h2', { text: 'Seus modelos rápidos' }), h('span', { class: 'mudo peq', text: conta() ? 'valem em qualquer aparelho' : 'só neste aparelho' })),
         h('ul', { class: 'ini-modelos' }, modelos.map((m) => h('li', null, h('button', { class: 'chip', type: 'button', onclick: () => usarModelo(m) }, ic(S.TIPOS[m.tipo].icone), m.nome), h('button', { class: 'btn peq fantasma perigo', type: 'button', 'aria-label': 'Apagar o modelo ' + m.nome, onclick: () => apagarModelo(m) }, ic('fechar')))))) : null,

@@ -5,7 +5,7 @@
 (function (root) {
   'use strict';
   const FUSO = 'America/Sao_Paulo';
-  const MAX_LINHAS = 500;
+  const MAX_LINHAS = 3000;
   const texto = (v, max) => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max || 80);
   const normalizarPedido = (x) => { const d = String(x == null ? '' : x).replace(/\.0+$/, '').replace(/\D/g, '').replace(/^0+/, ''); return d.length >= 4 && d.length <= 10 ? d : ''; };
   const dia = (v) => { const d = new Date(v); return v && !Number.isNaN(d.getTime()) ? d.toLocaleDateString('sv-SE', { timeZone: FUSO }) : ''; };
