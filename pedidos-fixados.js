@@ -30,11 +30,13 @@
   }
 
   // Data e hora no fuso de Brasília: { dia: 'AAAA-MM-DD', min: minutos desde 0h, util: segunda a sexta }
+  let FMT_RELOGIO = null; // um formatador só (criar um por chamada custa ~0,1 ms; com milhares de pedidos pesa)
   function relogio(data) {
     const d = data instanceof Date ? data : new Date(data);
     if (Number.isNaN(d.getTime())) return null;
     const p = {};
-    for (const x of new Intl.DateTimeFormat('en-CA', { timeZone: FUSO, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', weekday: 'short', hourCycle: 'h23' }).formatToParts(d)) p[x.type] = x.value;
+    if (!FMT_RELOGIO) FMT_RELOGIO = new Intl.DateTimeFormat('en-CA', { timeZone: FUSO, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', weekday: 'short', hourCycle: 'h23' });
+    for (const x of FMT_RELOGIO.formatToParts(d)) p[x.type] = x.value;
     return { dia: p.year + '-' + p.month + '-' + p.day, min: Number(p.hour) * 60 + Number(p.minute), util: !['Sat', 'Sun'].includes(p.weekday) };
   }
   const ddmm = (dia) => dia.slice(8, 10) + '/' + dia.slice(5, 7);

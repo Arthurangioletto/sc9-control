@@ -519,6 +519,7 @@ SERVABLE.add("solicitacoes-vend.js");
 SERVABLE.add("armazens-ui.js");
 SERVABLE.add("bloqueados.js");
 SERVABLE.add("bloqueados-ui.js");
+SERVABLE.add("painel-extras-ui.js");
 SERVABLE.add("vendedoras-inicio.js");
 SERVABLE.add("solicitacoes.css");
 SERVABLE.add("vendedoras-video.js");
@@ -1099,6 +1100,20 @@ async function objDelete(name) {
   }
   const file = path.join(LOCAL_DIR, name);
   if (fs.existsSync(file)) fs.unlinkSync(file);
+}
+
+// Arquivo com JSON quebrado: guarda uma cópia ".bak" (nada se perde) e libera o nome para recomeçar. Hoje só o registro das cargas (servidor-pesquisa.js) usa.
+async function objMoverParaBak(name) {
+  if (SB_URL && SB_KEY) {
+    const lido = await fetch(objUrl(name) + "?cacheNonce=" + crypto.randomUUID(), { headers: { Authorization: `Bearer ${SB_KEY}`, apikey: SB_KEY } });
+    if (lido.ok) {
+      const up = await fetch(objUrl(name + ".bak") + "?upsert=true", { method: "POST", headers: { Authorization: `Bearer ${SB_KEY}`, apikey: SB_KEY, "Content-Type": "application/json", "x-upsert": "true" }, body: Buffer.from(await lido.arrayBuffer()) });
+      if (!up.ok) throw new Error(`Supabase Storage (cópia .bak de ${name}) falhou (${up.status})`);
+    }
+    return objDelete(name);
+  }
+  const file = path.join(LOCAL_DIR, name);
+  if (fs.existsSync(file)) fs.renameSync(file, file + ".bak");
 }
 
 // Índice dos dias que têm bipe guardado (a gente mesmo mantém) + quais já foram EXPORTADOS.
@@ -1688,6 +1703,14 @@ setInterval(() => { // limpeza periódica, senão o mapa cresce pra sempre
   for (const [ip, reg] of rateLimitPorIp) if (agora - reg.inicio > RATE_LIMIT_JANELA_MS * 2) rateLimitPorIp.delete(ip);
 }, 5 * 60 * 1000).unref();
 
+// Funções da pesquisa (em risco hoje, saúde das cargas, bloqueios que mudaram, cumprimento do sair hoje): a lógica fica em módulos próprios (servidor-pesquisa.js).
+let pesquisaMod = null;
+const ROTAS_PESQUISA = new Set(["/api/risco-hoje", "/api/saude-cargas", "/api/bloqueados/mudancas"]);
+const pesquisa = () => pesquisaMod || (pesquisaMod = (() => {
+  try { return require("./servidor-pesquisa.js")({ exigir, exigirPerfis, sendJson, erroPublico, loadSnapshot, objLoad, objSave, objLoadParaGravar, comFila, objMoverParaBak, dashboardOrdersCarregar, saidaDiasCarregar, saidaCarregar, TRANSP_NOMES, limite: limiteVendedoras, SLA: { separarH: SLA_SEPARAR_H, conferirH: SLA_CONFERIR_H, expedicaoH: SLA_EXPEDICAO_H } }); }
+  catch (e) { console.error("Funções da pesquisa indisponíveis (arquivo ausente?):", e.message); return { tratar: async () => false, capturar: async () => null, aoSalvar: async () => {}, sairHoje: async () => null }; } // o resto do servidor segue funcionando
+})());
+
 async function handleApi(req, res, pathname) {
   const method = req.method;
   res.setHeader("Cache-Control", "no-store"); // nada da API pode ficar guardado em cache do navegador/proxy
@@ -2019,7 +2042,9 @@ async function handleApi(req, res, pathname) {
     payload.savedAt = new Date().toISOString();
     try {
       const avisosSave = []; // o que não foi gravado entra na resposta (antes só ia para o log e a resposta dizia ok)
+      const antesDoSave = await pesquisa().capturar(); // carga que estava salva (ponto de partida da comparação de bloqueios, só na 1ª vez)
       const info = await saveSnapshot(payload);
+      await pesquisa().aoSalvar(payload, antesDoSave); // hora de cada base e pedidos bloqueados da carga (cargas-meta.json); nunca derruba o salvamento
       produtosIdx.checadoEm = 0; // novo snapshot/saldo: a busca de produtos das vendedoras confere o índice na próxima consulta
       // guarda À PARTE só o saldo por lote: é tudo que o operador do controle recebe
       if (Array.isArray(payload.saldoPorLote)) {
@@ -2358,6 +2383,7 @@ async function handleApi(req, res, pathname) {
     const B = require("./bloqueados.js"), m = String(consulta.get("motivo") || "");
     return B.listar(snap, { agora: new Date(), motivo: ["credito", "estoque", "ambos"].includes(m) ? m : "", filial: String(consulta.get("filial") || "").slice(0, 20), busca: consulta.get("busca") || "", soContagem: consulta.get("contar") === "1" }); // contar=1: só o total, para o cartão do Início
   };
+  if (ROTAS_PESQUISA.has(pathname) && await pesquisa().tratar(req, res, pathname, method)) return; // /api/risco-hoje, /api/saude-cargas, /api/bloqueados/mudancas (servidor-pesquisa.js)
   if (pathname.startsWith("/api/vendedoras/")) {
     const ip = ipDe(req);
     if (bloqueado("vend|" + ip)) return sendJson(res, 429, { error: "Muitas tentativas com código errado. Aguarde alguns minutos." });
@@ -2898,7 +2924,8 @@ async function handleApi(req, res, pathname) {
       if (pathname === "/api/solicitacoes/dashboard") {
         const D = require("./solicitacoes-dashboard.js"), AV = require("./avisos-store.js");
         const dias = Math.min(D.DIAS_MAX, Math.max(1, Math.floor(Number(consultaEq.get("dias"))) || D.DIAS_PADRAO));
-        return sendJson(res, 200, D.montarDashboard({ solicitacoes: await solicLinhas(), prioridades: await prioridadesLinhas(), avisos: AV.normalizarLista(await objLoad("avisos-vendedoras.json", { fresh: true })), agora: Date.now(), dias }));
+        const solicDash = await solicLinhas();
+        return sendJson(res, 200, Object.assign(D.montarDashboard({ solicitacoes: solicDash, prioridades: await prioridadesLinhas(), avisos: AV.normalizarLista(await objLoad("avisos-vendedoras.json", { fresh: true })), agora: Date.now(), dias }), { sairHoje: await pesquisa().sairHoje(solicDash, dias) }));
       }
       if (pathname === "/api/solicitacoes/anexo") {
         const linha = (await solicLinhas()).find((l) => l.id === String(consultaEq.get("id") || ""));
