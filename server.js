@@ -631,6 +631,7 @@ SERVABLE.add("bloqueados.js");
 SERVABLE.add("bloqueados-ui.js");
 SERVABLE.add("painel-extras-ui.js");
 SERVABLE.add("vendedoras-inicio.js");
+SERVABLE.add("vendedoras-auto.js");
 SERVABLE.add("solicitacoes.css");
 SERVABLE.add("vendedoras-video.js");
 
@@ -2549,7 +2550,12 @@ async function handleApi(req, res, pathname) {
         const r = await rastrearPedido(consulta.get("pedido"), await ocorrenciasParaRastreio().catch(() => []));
         if (req.headers["x-vend-token"] && consulta.get("auto") !== "1") { const contaConsulta = await contaDoToken(req); if (contaConsulta) registrarConsultaVendedora(contaConsulta, r); } // só com acesso; a atualização automática não conta
         if (!r.achado && !r.bloqueio && limiteVendedoras("vn|" + ip, 40, 10 * 60 * 1000)) return sendJson(res, 429, { error: "Muitas buscas sem resultado. Confira os números e tente de novo em alguns minutos." });
-        return sendJson(res, 200, comEtapa(r));
+        // Resposta condicional (ETag do corpo): a atualização automática manda If-None-Match e, se nada mudou, recebe 304 sem corpo (quase zero de banda).
+        const objPedido = comEtapa(r), corpoPedido = Buffer.from(JSON.stringify(objPedido), "utf8");
+        const etagPedido = 'W/"' + crypto.createHash("sha256").update(corpoPedido).digest("hex").slice(0, 32) + '"';
+        if (String(req.headers["if-none-match"] || "").split(",").map((x) => x.trim()).includes(etagPedido)) { enxugarCabecalhosJson(res); res.writeHead(304, { "ETag": etagPedido, "Cache-Control": "no-store", "Vary": "Accept-Encoding" }); return res.end(); }
+        res.setHeader("ETag", etagPedido);
+        return sendJson(res, 200, objPedido);
       }
       if (pathname === "/api/vendedoras/pedidos" && method === "GET") {
         // vários pedidos numa chamada só (a lista "Pedidos que você acompanha"): uma leitura de cada base, em vez de uma por pedido

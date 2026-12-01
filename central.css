@@ -391,3 +391,16 @@ table.tabela { width: 100%; border-collapse: separate; border-spacing: 0; font-s
 .rx-aviso-risco { margin-top: 10px; }
 .rx-retirada { background: #dcf5ee; border: 1px solid #a8dcc2; color: #0a6354; }
 @media (max-width: 640px) { .sol-kpis.rx-k3, .sol-kpis.rx-k6 { grid-template-columns: repeat(2, 1fr); } .rx-k3 .sol-kpi:first-child { grid-column: 1 / -1; } }
+
+/* Central de acompanhamento: hora da última atualização + botão, faixa "Sem conexão" e etapa concluída só por dedução */
+.atualiza-linha { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 14px; border-radius: var(--raio-md); background: var(--verde-claro); border: 1px solid #a8dcc2; color: #0b5d3a; }
+.atualiza-hora { display: inline-flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 600; }
+.atualiza-hora b { font-size: 20px; font-variant-numeric: tabular-nums; }
+.atualiza-auto { flex: 1 1 140px; color: #2d6a4f; }
+.atualiza-linha .btn { margin-left: auto; }
+.aviso.sem-conexao { background: #fff4e0; border-color: #f0c27a; color: #6e3706; }
+.orbe.feita.inferida { color: #0b7a4b; background: #eaf6f0; border: 2px dashed #6fbf9b; box-shadow: none; }
+.tempo li.feita.inferida .q { color: var(--mudo); font-style: italic; }
+.tempo li.feita.inferida::before { background: repeating-linear-gradient(180deg, #6fbf9b 0 6px, #e3e9f5 6px 10px); }
+.mini i.feita.inferida { background: repeating-linear-gradient(90deg, #6fbf9b 0 4px, #e3e9f5 4px 7px); }
+@media (max-width: 480px) { .atualiza-auto { display: none; } .atualiza-linha .btn { margin-left: auto; } }

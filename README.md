@@ -730,6 +730,23 @@ As rotas ficam em `servidor-pesquisa.js` (só GET, mesmas permissões do painel:
 - **Vendedoras:** a assinatura "mudou" do cartão de risco inclui os minutos em blocos de 5 (sem minutos quando já passou do corte). Efeito: um pedido seguido em risco aparece como "mudou" a cada 5 min.
 - Testes: `tests/pesquisa-correcoes.test.cjs`. Decisões mantidas: definição de "cumprido" do sair hoje e feriados fora da conta.
 
+## Central de acompanhamento: o que mudou e o que depende de dado
+
+Evolução da tela das vendedoras (`vendedoras.html`). Nada foi removido: linha do tempo, atrasos, prioridade, histórico, bloqueio, retirada pronta e mensagem para a cliente seguem como eram. As contas e análises do SC9 não mudaram.
+
+### O que mudou
+- **Nomes das etapas** (só texto exibido; `cod` e lógica iguais): "Pedido liberado" virou **Pedido recebido**, "Aguardando nota fiscal" virou **Aguardando faturamento** e "Faturado (nota fiscal)" virou **Faturado**. A mensagem para a cliente, o `etapaDoRastreio` e o risco de hoje usam o `cod`, não o título.
+- **Etapa deduzida:** quando uma etapa posterior já aconteceu, as anteriores sem confirmação própria e sem horário saem com `inferida: true` e aparecem como **"Concluída (deduzida pela etapa seguinte)"**, com visual tracejado e discreto. O horário não é inventado. Etapa com confirmação própria (separador/conferente gravado, nota fiscal emitida) continua "feita", mesmo sem horário ("Horário não registrado"). O `estado` continua `feita`, então contagem de etapas e demais regras não mudam.
+- **Detalhes:** **Peças**, **Itens (linhas)** (campos `pecas` e `linhas` do rastreio, somando os armazéns) e **Data de entrada** (a data de liberação que já era mostrada).
+- **Atualização automática do pedido aberto** (`vendedoras-auto.js`):
+  - "Atualizado às HH:MM" em destaque (hora da última consulta que deu certo) e botão **Atualizar**.
+  - Consulta sozinha a cada **90 s**, só com a aba visível e só com um pedido aberto. Aba oculta: nenhuma consulta. Ao voltar para a aba: consulta na hora (se a última foi há mais de 15 s).
+  - Falha de rede, de servidor ou limite de requisições: faixa **"Sem conexão. Mostrando o que foi visto às HH:MM."** (o último resultado fica na tela), intervalo recua 90 -> 180 -> 300 s (limite 429 vai direto a 300 s) e volta a 90 s no primeiro sucesso. Nunca duas consultas ao mesmo tempo. O antigo poll fixo de 60 s deste pedido saiu; as consultas ficam bem abaixo do limite do servidor (`vc`, 120 por minuto por IP).
+  - **Banda:** `GET /api/vendedoras/pedido` agora manda `ETag` (hash do corpo) e responde **304 sem corpo** a `If-None-Match` quando nada mudou. A atualização automática e o botão usam isso (e `auto=1`, que não entra no registro de consultas do acesso). Sem a chave do link não há 304.
+
+### O que depende de dado (não implementado)
+- **Vendedora responsável / "só os seus pedidos":** não foi feito. Na planilha SC9 (aba SC9, cabeçalho na linha 3) as colunas **Vendedor (col. E)** e **Nome Vend. (col. F)** existem mas estão **vazias nas 42.649 linhas**; a aba SF2 tem "Vendedor 1" só com código numérico, e só para notas emitidas. Sem a vendedora preenchida no SC9 não há como ligar pedido a vendedora. Quando o SC9 passar a trazer esses campos, dá para filtrar.
+
 ## Próximos passos
 
 Revisão de 01/12/2026 (telas das vendedoras e do painel em 390×844 e 1440×900, mais o que as revisões de segurança deixaram para depois). Nada aqui está feito, exceto as linhas marcadas com **Feito** (detalhes na subseção "Feito em 01/12/2026", no fim desta seção). Esforço: **P** (horas), **M** (1 a 2 dias), **G** (mais que isso). Risco é o de mexer.
