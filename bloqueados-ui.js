@@ -4,7 +4,7 @@
 (function (root) {
   'use strict';
   const C = root.Central, h = C.h, ic = C.icone;
-  const VELHO_MS = 60000, PAGINA = 100;
+  const VELHO_MS = 60000, PAGINA = 100, VOO_MAX_MS = 15000; // consulta em voo há mais de 15 s não bloqueia mais uma igual (o aparelho pode ter ficado sem rede e o fetch pendurado)
   const MOTIVOS = { credito: 'Crédito', estoque: 'Estoque', ambos: 'Crédito e estoque' };
   const novoEstado = () => ({ ctx: null, dados: null, base: null, erro: '', carregando: false, em: 0, motivo: '', filial: '', busca: '', mostrar: PAGINA, seq: 0, timer: null, voo: null });
   const estados = {};
@@ -20,18 +20,21 @@
   // Toques rápidos: a mesma consulta que já está a caminho não é pedida de novo; uma consulta nova cancela a anterior (e, se ela ainda chegar, a resposta velha é ignorada).
   async function carregar(e) {
     const consulta = consultaDe(e);
-    if (e.voo && e.voo.consulta === consulta) return;
-    if (e.voo && e.voo.ctl) { try { e.voo.ctl.abort(); } catch (x) { /* já terminou */ } }
+    if (e.voo && e.voo.consulta === consulta && Date.now() - e.voo.em < VOO_MAX_MS) return;
+    if (e.voo) { root.clearTimeout(e.voo.corte); if (e.voo.ctl) { try { e.voo.ctl.abort(); } catch (x) { /* já terminou */ } } }
     const meu = ++e.seq, ctl = typeof root.AbortController === 'function' ? new root.AbortController() : null;
-    e.voo = { consulta, ctl };
+    const voo = { consulta, ctl, em: Date.now(), corte: ctl ? root.setTimeout(() => { voo.estourou = true; try { ctl.abort(); } catch (x) { /* já terminou */ } }, VOO_MAX_MS) : null };
+    e.voo = voo;
     e.carregando = true; e.erro = '';
     marcarOcupado(e);
     try {
       const j = await e.ctx.pedir(consulta, ctl ? { signal: ctl.signal } : undefined);
       if (meu !== e.seq) return;
       e.dados = j;
-    } catch (x) { if (meu !== e.seq) return; e.erro = x.message || 'Não consegui carregar os pedidos bloqueados.'; }
-    e.voo = null; e.carregando = false; e.em = Date.now();
+    } catch (x) { if (meu !== e.seq) return; e.erro = voo.estourou ? 'A consulta demorou demais. Tente de novo.' : (x.message || 'Não consegui carregar os pedidos bloqueados.'); }
+    root.clearTimeout(voo.corte);
+    if (meu === e.seq) e.voo = null;
+    e.carregando = false; e.em = Date.now();
     pintar(e);
   }
   const marcarOcupado = (e) => { const caixa = root.document.getElementById('blq-miolo-' + e.ctx.chave); if (caixa) caixa.setAttribute('aria-busy', String(e.carregando)); };
@@ -97,7 +100,7 @@
         d.total > d.mostrando ? h('p', { class: 'dica', text: 'A lista mostra os ' + d.mostrando + ' parados há mais tempo. Use os filtros para ver o resto.' }) : null,
         visiveis.length ? h('ul', { class: 'blq-lista' }, visiveis.map((x) => item(e, x)))
           : C.vazio('okCirculo', temFiltro(e) ? 'Nenhum pedido com este filtro' : 'Nenhum pedido bloqueado', temFiltro(e) ? 'Limpe a busca ou troque o motivo e a filial.' : 'Na última carga do SC9 não havia linha com bloqueio de crédito ou de estoque.'),
-        d.pedidos.length > visiveis.length ? h('div', { class: 'acoes' }, h('button', { id: 'blq-mais-' + e.ctx.chave, class: 'btn peq', type: 'button', onclick: () => { const antes = e.mostrar; e.mostrar += PAGINA; pintar(e); const novo = root.document.querySelector('#blq-miolo-' + e.ctx.chave + ' .blq-lista li:nth-child(' + (antes + 1) + ') button'); if (novo) novo.focus({ preventScroll: true }); } }, ic('lista'), 'Mostrar mais (' + (d.pedidos.length - visiveis.length) + ')')) : null,
+        d.pedidos.length > visiveis.length ? h('div', { class: 'acoes' }, h('button', { id: 'blq-mais-' + e.ctx.chave, class: 'btn peq', type: 'button', onclick: () => { const antes = e.mostrar; e.mostrar += PAGINA; pintar(e); const li = root.document.querySelector('#blq-miolo-' + e.ctx.chave + ' .blq-lista li:nth-child(' + (antes + 1) + ')'), novo = li && (li.querySelector('button') || li.firstElementChild); if (novo) { if (!novo.matches('button, a[href], [tabindex]')) novo.setAttribute('tabindex', '-1'); novo.focus({ preventScroll: true }); } } }, ic('lista'), 'Mostrar mais (' + (d.pedidos.length - visiveis.length) + ')')) : null,
         h('p', { class: 'dica', style: 'margin-top:12px', text: 'Os códigos são os do Protheus, do jeito que vêm no SC9. ' + AJUDA_DIAS + ' Pedido bloqueado continua fora das contas e dos relatórios do SC9.' }))
     ];
   }

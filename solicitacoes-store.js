@@ -325,6 +325,8 @@ function podeReabrir(l, agora) {
 }
 // Quem pode escrever, anexar ou baixar: com login na solicitação, só aquele login; sem login, quem tem o id guardado no aparelho.
 const podeAcessar = (l, ids, login) => (l.conta ? Boolean(login) && l.conta === login : Boolean(ids && ids.has(l.id)));
+// "Com login" para as cotas reservadas: a solicitação tem conta E, quando a lista de logins ativos é informada, a conta ainda existe e está ativa (conta desativada ou apagada vira "sem login").
+const comLogin = (l, ativos) => Boolean(l.conta) && (!(ativos instanceof Set) || ativos.has(l.conta));
 const mesmaVendedora = (a, b) => (a.conta ? a.conta === b.conta : !b.conta && a.pedidoPor.toLowerCase() === b.pedidoPor.toLowerCase());
 
 function normalizarLinha(x) {
@@ -488,7 +490,8 @@ function aplicar(linhasAtuais, corpo, quem, agora, ctx) {
   const erroDeCotaDoDia = () => {
     if (delasHoje(linhas.filter((x) => mesmaVendedora(l, x))) >= LIMITE_MENSAGENS_DIA) return 'Você já mandou ' + LIMITE_MENSAGENS_DIA + ' mensagens hoje. Fale direto com a logística.';
     if (l.status !== 'aguardando_vendedora' && delasHoje(linhas) >= LIMITE_MENSAGENS_DIA_TODAS) return 'O app recebeu mensagens demais hoje. Fale direto com a logística.';
-    if (l.status !== 'aguardando_vendedora' && !l.conta && delasHoje(linhas.filter((x) => !x.conta)) >= LIMITE_MENSAGENS_DIA_SEM_LOGIN) return 'O app recebeu mensagens demais sem login hoje. Crie seu acesso para continuar, ou fale direto com a logística.';
+    const ativos = ctx && ctx.loginsAtivos;
+    if (l.status !== 'aguardando_vendedora' && !comLogin(l, ativos) && delasHoje(linhas.filter((x) => !comLogin(x, ativos))) >= LIMITE_MENSAGENS_DIA_SEM_LOGIN) return 'O app recebeu mensagens demais sem login hoje. Crie seu acesso para continuar, ou fale direto com a logística.';
     return '';
   };
   if (acao === 'mensagem') { // a equipe escreve; com pedirResposta a solicitação fica esperando a vendedora
@@ -703,7 +706,7 @@ function paraCsv(linhas) {
 module.exports = {
   MAX_LINHAS, MAX_HISTORICO, LIMITE_POR_DIA, MAX_PEDIDOS_LOTE, DIAS_PARA_LIMPAR, TIPOS, TIPOS_IDS, AREAS, AREAS_ROTULO, STATUS, ATIVOS, FINAIS, PRIORIDADES, ETAPAS, FILIAIS, FILIAIS_INFO, FILIAIS_ROTULO, MAX_ITENS_TRANSFERENCIA,
   armazemDe, rotuloLocal, textoBusca, normalizarLinha, normalizarLista, limpar, novoProtocolo, aplicar, dadosDoTipo, filialDe, etapaDoRastreio, avisoDaEtapa, aTempoDaEtapa, prioridadeInicial, slaDe, minutos,
-  historicoPublico, visaoMeu, visaoSemLogin, ehDela, ehDonoPorNome, vincularConta, ordenarFila, filtrar, paraCsv, diaSP,
+  historicoPublico, visaoMeu, visaoSemLogin, comLogin, ehDela, ehDonoPorNome, vincularConta, ordenarFila, filtrar, paraCsv, diaSP,
   MAX_MENSAGENS, MAX_MENSAGENS_VENDEDORA, MAX_TEXTO_MENSAGEM, LIMITE_MENSAGENS_DIA, LIMITE_MENSAGENS_DIA_TODAS, LIMITE_MENSAGENS_DIA_SEM_LOGIN, MAX_REABERTURAS, DIAS_PARA_REABRIR, MAX_ANEXOS, LIMITE_ANEXOS_DIA, podeReabrir, podeAcessar, erroParaAnexar,
   listaDePedidos, etapaMaisAdiantada, ETAPAS_RECUSADAS, MOTIVOS_SAIR, MODOS_SAIDA, SUBTIPOS_NF, ACOES_FALTA, MODOS_ERRO
 };

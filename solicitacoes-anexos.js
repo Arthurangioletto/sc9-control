@@ -26,6 +26,11 @@ const TIPOS = {
 // Prazo para receber o arquivo: piso de 90 s + o tempo estimado a ~0,3 Mbps pelo tamanho que o aparelho declarou (Content-Length), com teto de 5 min.
 // Além do prazo total, o envio que fica parado (sem receber nada) por 45 s é cortado: a vaga não fica presa a uma conexão pendurada.
 const PRAZO_ENVIO_PISO_MS = 90 * 1000, PRAZO_ENVIO_TETO_MS = 300 * 1000, VELOCIDADE_ESTIMADA_BYTES_S = 300000 / 8, PARADO_MAX_MS = 45 * 1000;
+// Vazão mínima: depois de 20 s de tolerância o envio precisa ter recebido, no mínimo, (tempo - 20 s) x 4 KB/s. Quem goteja 1 byte de vez em quando
+// não fica com a vaga (o corte por silêncio sozinho não pega esse caso). Um PDF de 5 MB a ~0,6 Mbps (~75 KB/s) e fotos pequenas passam folgados.
+const GRACA_VAZAO_MS = 20 * 1000, VAZAO_MINIMA_BYTES_S = 4 * 1024;
+const vazaoInsuficiente = (recebido, decorridoMs) => decorridoMs > GRACA_VAZAO_MS && recebido < ((decorridoMs - GRACA_VAZAO_MS) / 1000) * VAZAO_MINIMA_BYTES_S;
+const MAX_ENVIOS_POR_IP = 2; // envios de anexo ao mesmo tempo vindos do mesmo IP (além de 1 por solicitação e do teto geral do servidor)
 function prazoDoEnvioMs(contentLength) {
   const n = Number(contentLength);
   if (!Number.isFinite(n) || n <= 0) return PRAZO_ENVIO_PISO_MS; // sem tamanho declarado (ou inválido): só o piso
@@ -52,20 +57,22 @@ function validar(base64) {
   return { bytes, tipo };
 }
 const totalGuardado = (linhas) => linhas.reduce((s, l) => s + (l.anexos || []).reduce((t, a) => t + (a.removidoEm ? 0 : a.tamanho), 0), 0);
-const totalGuardadoSemLogin = (linhas) => totalGuardado(linhas.filter((l) => !l.conta));
+// "Com login": tem conta e, se a lista de logins ativos foi informada (Set), a conta ainda existe e está ativa. Conta desativada ou apagada não conta como login.
+const comLogin = (l, ativos) => Boolean(l && l.conta) && (!(ativos instanceof Set) || ativos.has(l.conta));
+const totalGuardadoSemLogin = (linhas, ativos) => totalGuardado(linhas.filter((l) => !comLogin(l, ativos)));
 // Espaço total guardado: '' se cabe. O espaço reservado a quem tem login não é gasto por quem só tem o link.
-function erroDeEspaco(linhas, linha, tamanho) {
+function erroDeEspaco(linhas, linha, tamanho, ativos) {
   if (totalGuardado(linhas) + tamanho > MAX_TOTAL_GUARDADO) return 'O espaço de anexos está cheio. Mande o arquivo direto para a logística.';
-  if (!linha.conta && totalGuardadoSemLogin(linhas) + tamanho > MAX_TOTAL_SEM_LOGIN) return 'O espaço de anexos sem login acabou. Crie seu acesso para anexar, ou mande o arquivo direto para a logística.';
+  if (!comLogin(linha, ativos) && totalGuardadoSemLogin(linhas, ativos) + tamanho > MAX_TOTAL_SEM_LOGIN) return 'O espaço de anexos sem login acabou. Crie seu acesso para anexar, ou mande o arquivo direto para a logística.';
   return '';
 }
-function erroDeCotaGeral(linhas, linha, tamanho, agora) {
+function erroDeCotaGeral(linhas, linha, tamanho, agora, ativos) {
   const desde = (agora || Date.now()) - 864e5;
   let bytes = 0, bytesSemLogin = 0, semLogin = 0;
-  for (const l of linhas) for (const a of l.anexos || []) if (Date.parse(a.em) >= desde) { bytes += a.tamanho; if (!l.conta) { semLogin++; bytesSemLogin += a.tamanho; } }
+  for (const l of linhas) for (const a of l.anexos || []) if (Date.parse(a.em) >= desde) { bytes += a.tamanho; if (!comLogin(l, ativos)) { semLogin++; bytesSemLogin += a.tamanho; } }
   if (bytes + tamanho > MAX_BYTES_DIA) return 'O limite de anexos de hoje foi atingido. Tente amanhã ou mande o arquivo direto para a logística.';
-  if (!linha.conta && bytesSemLogin + tamanho > MAX_BYTES_SEM_LOGIN_DIA) return 'O limite de anexos sem login de hoje foi atingido. Crie seu acesso para anexar, ou mande o arquivo direto para a logística.';
-  if (!linha.conta && semLogin >= MAX_SEM_LOGIN_DIA) return 'O limite de anexos sem login de hoje foi atingido. Crie seu acesso para anexar, ou mande o arquivo direto para a logística.';
+  if (!comLogin(linha, ativos) && bytesSemLogin + tamanho > MAX_BYTES_SEM_LOGIN_DIA) return 'O limite de anexos sem login de hoje foi atingido. Crie seu acesso para anexar, ou mande o arquivo direto para a logística.';
+  if (!comLogin(linha, ativos) && semLogin >= MAX_SEM_LOGIN_DIA) return 'O limite de anexos sem login de hoje foi atingido. Crie seu acesso para anexar, ou mande o arquivo direto para a logística.';
   return '';
 }
 // Ids com mais de 90 dias que ainda têm conteúdo guardado.
@@ -86,4 +93,4 @@ const cabecalhos = (linha, anexo, tamanho) => ({
   'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; sandbox"
 });
 
-module.exports = { MAX_BYTES_DIA, MAX_SEM_LOGIN_DIA, MAX_BYTES_SEM_LOGIN_DIA, MAX_TOTAL_SEM_LOGIN, MAX_ENVIOS_SEM_LOGIN_HORA, erroDeCotaGeral, erroDeEspaco, prazoDoEnvioMs, PRAZO_ENVIO_PISO_MS, PRAZO_ENVIO_TETO_MS, PARADO_MAX_MS, totalGuardadoSemLogin, PREFIXO, DIAS_RETENCAO, MAX_PDF, MAX_IMAGEM, MAX_TOTAL_GUARDADO, MAX_BASE64, TIPOS, ID, novoId, nomeDoObjeto, tipoPelosBytes, nomeLimpo, validar, totalGuardado, vencidos, marcarRemovidos, nomeDoDownload, cabecalhos };
+module.exports = { MAX_BYTES_DIA, MAX_SEM_LOGIN_DIA, MAX_BYTES_SEM_LOGIN_DIA, MAX_TOTAL_SEM_LOGIN, MAX_ENVIOS_SEM_LOGIN_HORA, erroDeCotaGeral, erroDeEspaco, comLogin, vazaoInsuficiente, GRACA_VAZAO_MS, VAZAO_MINIMA_BYTES_S, MAX_ENVIOS_POR_IP, prazoDoEnvioMs, PRAZO_ENVIO_PISO_MS, PRAZO_ENVIO_TETO_MS, PARADO_MAX_MS, totalGuardadoSemLogin, PREFIXO, DIAS_RETENCAO, MAX_PDF, MAX_IMAGEM, MAX_TOTAL_GUARDADO, MAX_BASE64, TIPOS, ID, novoId, nomeDoObjeto, tipoPelosBytes, nomeLimpo, validar, totalGuardado, vencidos, marcarRemovidos, nomeDoDownload, cabecalhos };

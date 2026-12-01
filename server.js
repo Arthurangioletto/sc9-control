@@ -1631,6 +1631,7 @@ const ROTA_ENVIO_DE_ANEXO = "/api/vendedoras/solicitacao/anexo";
 const PRAZO_CORPO_PADRAO_MS = 180 * 1000; // corpo de qualquer outra rota: o de sempre (o Node só corta aos 300 s, por causa do envio de anexo)
 const MAX_DOWNLOADS_DE_ANEXO_JUNTOS = 4;
 const enviosDeAnexo = new Map(); // solicitação -> ficha do envio que ocupa a vaga
+const enviosDeAnexoPorIp = new Map(); // IP -> quantos envios ele tem em andamento (A.MAX_ENVIOS_POR_IP): 3 conexões de um IP não esgotam as vagas de todos
 let downloadsDeAnexo = 0, anexosLimposEm = 0;
 async function limparAnexosVencidos(forcar) {
   if (!forcar && Date.now() - anexosLimposEm < 60 * 60 * 1000) return 0;
@@ -1693,6 +1694,7 @@ async function handleApi(req, res, pathname) {
   req.limiteCorpo = limiteDaRota(pathname);
   if (pathname !== ROTA_ENVIO_DE_ANEXO && method !== "GET" && method !== "HEAD") { // só o envio de anexo pode levar mais de 180 s para chegar
     const corte = setTimeout(() => { if (!req.readableEnded) req.destroy(); }, PRAZO_CORPO_PADRAO_MS);
+    corte.unref(); // um corte pendente não segura o processo aberto (testes, desligamento)
     req.once("end", () => clearTimeout(corte)); req.once("close", () => clearTimeout(corte)); res.once("finish", () => clearTimeout(corte)); // resposta já saída: o corte não derruba a conexão
   }
 
@@ -2308,6 +2310,7 @@ async function handleApi(req, res, pathname) {
   // Acesso opcional das vendedoras (login + código, vendedoras-contas.js): a sessão vem no cabeçalho X-Vend-Token.
   const contasLinhas = async () => require("./vendedoras-contas.js").normalizarLista(await objLoad("vendedoras-contas.json", { fresh: true }));
   const contasLinhasParaGravar = async () => require("./vendedoras-contas.js").normalizarLista(await objLoadParaGravar("vendedoras-contas.json"));
+  const loginsAtivos = async () => new Set((await contasLinhas()).filter((c) => c.ativo).map((c) => c.login)); // só conta existente e ativa conta como "com login" nas cotas
   const contaDoToken = async (req) => {
     const V = require("./vendedoras-contas.js");
     const sessao = V.lerSessao(SESSION_SECRET, req.headers["x-vend-token"]);
@@ -2558,7 +2561,11 @@ async function handleApi(req, res, pathname) {
         const naoAchada = () => sendJson(res, 404, { error: "Solicitação não encontrada neste aparelho. Se ela é do seu login, entre com o seu acesso." });
         let vaga = "", prazo = null;
         const ficha = {};
-        const soltarVaga = () => { if (vaga && enviosDeAnexo.get(vaga) === ficha) enviosDeAnexo.delete(vaga); };
+        const soltarVaga = () => {
+          if (!vaga || enviosDeAnexo.get(vaga) !== ficha) return; // idempotente: só a primeira chamada solta
+          enviosDeAnexo.delete(vaga);
+          const n = (enviosDeAnexoPorIp.get(ip) || 1) - 1; if (n > 0) enviosDeAnexoPorIp.set(ip, n); else enviosDeAnexoPorIp.delete(ip);
+        };
         if (enviando) {
           if (!anexosAtivos()) return sendJson(res, 503, { error: "O envio de anexos está desligado neste servidor. Mande o arquivo direto para a logística." });
           if (req.headers["content-encoding"]) return sendJson(res, 415, { error: "Envie o arquivo sem compressão." });
@@ -2566,16 +2573,18 @@ async function handleApi(req, res, pathname) {
           const doCabecalho = String(req.headers["x-sc9-solic"] || "").slice(0, 40), contaAntes = await contaDoToken(req);
           if (!(await solicLinhas()).some((l) => l.id === doCabecalho && SS.podeAcessar(l, new Set([doCabecalho]), contaAntes && contaAntes.login))) return naoAchada();
           if (enviosDeAnexo.has(doCabecalho) || enviosDeAnexo.size >= MAX_ENVIOS_DE_ANEXO_JUNTOS) return sendJson(res, 429, { error: "Há outros arquivos sendo enviados agora. Tente de novo em instantes." });
-          vaga = doCabecalho; enviosDeAnexo.set(vaga, ficha);
+          if ((enviosDeAnexoPorIp.get(ip) || 0) >= A.MAX_ENVIOS_POR_IP) return sendJson(res, 429, { error: "Você já tem arquivos sendo enviados. Espere terminarem e tente de novo." });
+          vaga = doCabecalho; enviosDeAnexo.set(vaga, ficha); enviosDeAnexoPorIp.set(ip, (enviosDeAnexoPorIp.get(ip) || 0) + 1);
         }
         try {
           let corpo;
           if (enviando) {
             // prazo proporcional ao tamanho declarado (piso 90 s + ~0,3 Mbps, teto 5 min) e corte de quem fica parado: a vaga não depende só de um evento
-            let ultimoByte = Date.now();
-            req.on("data", () => { ultimoByte = Date.now(); });
+            // além do silêncio, a VAZÃO mínima: depois de A.GRACA_VAZAO_MS o recebido tem de acompanhar A.VAZAO_MINIMA_BYTES_S (quem goteja 1 byte de vez em quando é cortado)
+            const inicio = Date.now(); let ultimoByte = inicio, recebido = 0;
+            req.on("data", (pedaco) => { ultimoByte = Date.now(); recebido += pedaco.length; });
             prazo = setTimeout(() => { soltarVaga(); req.destroy(); }, A.prazoDoEnvioMs(req.headers["content-length"]));
-            parado = setInterval(() => { if (Date.now() - ultimoByte > A.PARADO_MAX_MS) { soltarVaga(); req.destroy(); } }, Math.max(100, Math.min(5000, Math.floor(A.PARADO_MAX_MS / 3))));
+            parado = setInterval(() => { const agora = Date.now(); if (agora - ultimoByte > A.PARADO_MAX_MS || A.vazaoInsuficiente(recebido, agora - inicio)) { soltarVaga(); req.destroy(); } }, Math.max(100, Math.min(2000, Math.floor(Math.min(A.PARADO_MAX_MS, A.GRACA_VAZAO_MS) / 3))));
           }
           try { corpo = await readJsonBody(req); } catch (e) { return sendJson(res, 400, { error: e.message }); } finally { if (prazo) clearTimeout(prazo); if (parado) clearInterval(parado); }
           const id = String((corpo && corpo.id) || "").slice(0, 40);
@@ -2585,12 +2594,16 @@ async function handleApi(req, res, pathname) {
           if (enviando && id !== vaga) return naoAchada();
           const antes = await solicLinhas(), linha = dela(antes);
           if (!linha) return naoAchada();
-          const gravar = async (acao) => {
+          const gravar = async (acao, conferir) => {
             let feito;
+            const ativos = await loginsAtivos();
             await comFila("solicitacoes-vendedoras", async () => {
               const atuais = SS.normalizarLista(await objLoadParaGravar(SOLIC_OBJ));
               if (!dela(atuais)) { feito = { erro: "Solicitação não encontrada." }; return; }
-              feito = SS.aplicar(atuais, Object.assign({ id }, acao), "", Date.now());
+              // as cotas de bytes/espaço são conferidas DE NOVO aqui, dentro da fila, com a lista atual: dois envios ao mesmo tempo não passam juntos pela mesma folga
+              const barrado = conferir ? conferir(atuais, atuais.find((l) => l.id === id), ativos) : null;
+              if (barrado) { feito = barrado; return; }
+              feito = SS.aplicar(atuais, Object.assign({ id }, acao), "", Date.now(), { loginsAtivos: ativos });
               if (!feito.erro) await objSave(SOLIC_OBJ, { linhas: feito.linhas });
             });
             return feito;
@@ -2611,23 +2624,28 @@ async function handleApi(req, res, pathname) {
           if (arquivo.erro) return sendJson(res, 400, { error: arquivo.erro });
           const impedimento = SS.erroParaAnexar(antes, linha, Date.now());
           if (impedimento) return sendJson(res, 400, { error: impedimento });
-          const semEspaco = A.erroDeEspaco(antes, linha, arquivo.bytes.length);
-          if (semEspaco) return sendJson(res, 507, { error: semEspaco });
-          const cotaGeral = A.erroDeCotaGeral(antes, linha, arquivo.bytes.length, Date.now());
-          if (cotaGeral) return sendJson(res, 429, { error: cotaGeral });
-          if (!linha.conta && limiteVendedoras("vanx-total-sl", A.MAX_ENVIOS_SEM_LOGIN_HORA, 60 * 60 * 1000)) return sendJson(res, 429, { error: "Muitos anexos sem login em pouco tempo. Crie seu acesso para anexar, ou tente de novo mais tarde." });
+          const ativosAgora = await loginsAtivos();
+          const cotasDoArquivo = (linhas, l, ativos) => {
+            const semEspaco = A.erroDeEspaco(linhas, l, arquivo.bytes.length, ativos);
+            if (semEspaco) return { erro: semEspaco, status: 507 };
+            const cotaGeral = A.erroDeCotaGeral(linhas, l, arquivo.bytes.length, Date.now(), ativos);
+            return cotaGeral ? { erro: cotaGeral, status: 429 } : null;
+          };
+          const barrada = cotasDoArquivo(antes, linha, ativosAgora);
+          if (barrada) return sendJson(res, barrada.status, { error: barrada.erro });
+          if (!A.comLogin(linha, ativosAgora) && limiteVendedoras("vanx-total-sl", A.MAX_ENVIOS_SEM_LOGIN_HORA, 60 * 60 * 1000)) return sendJson(res, 429, { error: "Muitos anexos sem login em pouco tempo. Crie seu acesso para anexar, ou tente de novo mais tarde." });
           if (limiteVendedoras("vanx-total", 60, 60 * 60 * 1000)) return sendJson(res, 429, { error: "Muitos anexos em pouco tempo. Tente de novo mais tarde." });
           const anexoId = A.novoId(), objeto = A.nomeDoObjeto(anexoId);
           await objSave(objeto, { v: 1, tipo: arquivo.tipo, b64: corpo.base64, em: new Date().toISOString() });
           let feito;
-          try { feito = await gravar({ acao: "anexar", anexo: { id: anexoId, nome: A.nomeLimpo(corpo.nome), tipo: arquivo.tipo, tamanho: arquivo.bytes.length } }); }
+          try { feito = await gravar({ acao: "anexar", anexo: { id: anexoId, nome: A.nomeLimpo(corpo.nome), tipo: arquivo.tipo, tamanho: arquivo.bytes.length } }, cotasDoArquivo); }
           catch (e) {
             // a gravação pode ter dado certo com a resposta perdida: só apaga o arquivo se o JSON, relido, não apontar para ele
             const relido = await solicLinhas().catch(() => null);
             if (relido && !relido.some((l) => l.anexos.some((a) => a.id === anexoId))) await objDelete(objeto).catch((x) => console.error("Anexo sem referência não apagado:", objeto, x.message));
             throw e;
           }
-          if (feito.erro) { await objDelete(objeto).catch(() => {}); return sendJson(res, 400, { error: feito.erro }); }
+          if (feito.erro) { await objDelete(objeto).catch(() => {}); return sendJson(res, feito.status || 400, { error: feito.erro }); }
           return responder(feito.linhas);
         } finally { soltarVaga(); }
       }
