@@ -521,7 +521,7 @@ body.exp.embed { background: #f5f7fb; min-height: 0; }
 .embed .login-caixa { margin: 16px auto; }
 .embed .cab-pg h1 { font-size: 24px; } .embed .cab-pg .orbe-pg { width: 44px; height: 44px; font-size: 20px; border-radius: 15px; }
 .embed .cab-pagina { gap: 10px; }
-.embed .toasts { bottom: 12px; }
+@media (min-width: 901px) { .embed .toasts { bottom: 12px; } } /* no celular os avisos ficam no alto (central.css) */
 @media (pointer: coarse) { .embed .emb-link { min-height: 44px; } }
 .embed .tabela th { position: static; }
 
