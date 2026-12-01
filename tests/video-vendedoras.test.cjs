@@ -87,7 +87,10 @@ test('servidor: tipo certo, Range 206/416, HEAD e 304; só o que está na lista;
     assert.equal(cabeca.status, 200); assert.equal(cabeca.headers.get('content-length'), String(bytes.length));
     assert.equal((await fetch(url, { headers: { 'If-None-Match': tudo.headers.get('etag') } })).status, 304);
     assert.equal((await fetch(url, { method: 'POST' })).status, 405);
-    assert.equal((await fetch(base + '/videos/' + manifesto.poster)).headers.get('content-type'), 'image/jpeg');
+    const capa = await fetch(base + '/videos/' + manifesto.poster);
+    assert.equal(capa.headers.get('content-type'), 'image/jpeg');
+    // nomes com versão (-vN): cache de um ano e imutável (pouca saída de dados); a lista sempre é conferida
+    assert.equal(tudo.headers.get('cache-control'), 'public, max-age=31536000, immutable'); assert.equal(capa.headers.get('cache-control'), 'public, max-age=31536000, immutable');
     const lista = await fetch(base + '/videos/capitulos.json');
     assert.match(lista.headers.get('content-type'), /application\/json/); assert.equal(lista.headers.get('cache-control'), 'no-cache');
     for (const x of ['', 'fora-da-lista.mp4', 'fonte/gravar.cjs', 'fonte/roteiro.json', '..%2Fserver.js', '%2e%2e/server.js', 'nao-existe.mp4']) {
@@ -100,4 +103,24 @@ test('servidor: tipo certo, Range 206/416, HEAD e 304; só o que está na lista;
     assert.ok(!/media-src/.test((await fetch(base + '/prioridades.html')).headers.get('content-security-policy')));
     assert.match((await fetch(base + '/vendedoras-video.js')).headers.get('content-type'), /javascript/);
   } finally { await new Promise((r) => server.close(r)); }
+});
+
+test('roteiro × capitulos.json: mesma ordem e mesma legenda da fala; cadastro primeiro; sem algarismos nem siglas na fala; arquivos com versão', () => {
+  const roteiro = JSON.parse(ler('videos/fonte/roteiro.json'));
+  assert.equal(manifesto.capitulos[0].id, 'cadastro', 'o cadastro é o primeiro capítulo');
+  assert.ok(manifesto.capitulos.length <= 12, 'a capa comporta até uns 12 capítulos');
+  assert.deepEqual(manifesto.capitulos.map((c) => c.id), roteiro.map((c) => c.id), 'mesma ordem do roteiro');
+  for (const r of roteiro) {
+    const c = manifesto.capitulos.find((x) => x.id === r.id);
+    assert.ok(c.arquivo.endsWith('-v' + r.versao + '.mp4'), r.id + ': o arquivo é da versão do roteiro');
+    assert.deepEqual(c.texto, r.cenas.map((x) => x.texto), r.id + ': a legenda é a do roteiro');
+    for (const x of r.cenas) {
+      const fala = x.fala || x.texto;
+      assert.ok(!/\d/.test(fala), 'número por extenso na fala: ' + fala);
+      assert.ok(/[.?!]$/.test(fala.trim()), 'a pontuação final conduz a pausa da voz: ' + fala);
+      assert.ok(!/\b(SC9|NF|DF|PDF)\b/.test(fala), 'sigla difícil na fala (escreva como se lê): ' + fala);
+    }
+  }
+  assert.match(manifesto.poster, /-v\d+\.jpg$/);
+  for (const c of manifesto.capitulos) assert.match(c.arquivo, /-v\d+\.mp4$/);
 });

@@ -9,26 +9,43 @@ Aparece no topo da aba **Início** de `vendedoras.html`, em um cartão que a ven
 | Arquivo | Para quê |
 |---|---|
 | `videos/capitulos.json` | lista dos capítulos (`id`, `titulo`, `arquivo`, `duracao` em segundos, `data`, `texto` = transcrição) e a capa (`poster`) |
-| `videos/NN-id-vN.mp4` | um arquivo por capítulo (720x1280, H.264 + AAC, narração e legenda gravada na imagem) |
-| `videos/capa-v1.jpg` | capa mostrada antes do play |
+| `videos/NN-id-vN.mp4` | um arquivo por capítulo (720x1280, H.264 + AAC mono, narração e legenda gravada na imagem). Os `-v1` da primeira versão continuam na pasta, sem uso |
+| `videos/capa-v2.jpg` | capa mostrada antes do play (lista os capítulos) |
+| `videos/fonte/regravar.sh` | roda tudo de uma vez (telas + voz + MP4) |
 | `videos/fonte/roteiro.json` | roteiro: capítulos, cenas, legenda (`texto`) e, se a pronúncia pedir, `fala` |
 | `videos/fonte/gravar.cjs` | abre o app em um servidor local, com dados fictícios, e fotografa as telas reais (390x844) |
 | `videos/fonte/montar.py` | monta os MP4 (legenda, destaque, narração) e atualiza o `capitulos.json` |
 | `videos-servidor.js` | entrega **só** o `capitulos.json` e o que ele lista, com `Range`. Capítulo novo não precisa mexer no servidor |
 | `vendedoras-video.js` | o cartão |
 
-## O que cada capítulo cobre (gravado em 01/12/2026, sobre o PR #159)
+## O que cada capítulo cobre (versão 2 do vídeo, 10 capítulos)
 
-1. **Acompanhar um pedido**: aba Acompanhar, situação e etapas, mensagem pronta para a cliente.
-2. **O que você precisa?**: um ou vários pedidos, cartões de assunto, opção apagada com o motivo, pedidos que ficam de fora, protocolo.
-3. **Transferência de peça**: filial e armazém de origem e destino, busca com saldo, quantidade e lote, revisão e confirmação.
-4. **Minhas solicitações**: selo "Resposta nova", leitura da resposta, "Pedir de novo".
-5. **Conversa e anexos**: "Aguardando você", resposta na conversa, anexo de PDF ou foto, reabrir (7 dias, 2 vezes).
-6. **Pedido bloqueado**: lista de bloqueados, busca e filtros, o que significa e com quem falar (financeiro ou estoque).
+1. **Como fazer o seu cadastro**: botão Entrar, aba "Criar meu acesso", nome, e-mail da Implacil, login, código (mínimo seis caracteres) e repetir o código, "Criar meu acesso", "Já tenho acesso" e o que fazer se esquecer o código (pedir à expedição para redefinir). Não existe "código de uso único" no aplicativo: o código é o que a própria vendedora cria.
+2. **Acompanhar um pedido**: aba Acompanhar, situação e etapas, mensagem pronta para a cliente.
+3. **Prazo de saída de hoje**: aviso "Atenção ao prazo de hoje", "Provável saída hoje, na coleta" e o mesmo aviso em "Pedidos que você acompanha".
+4. **Pronto para retirar**: pedido de retirada já na expedição com nota fiscal e a mensagem para a cliente.
+5. **O que você precisa?**: um ou vários pedidos, cartões de assunto, opção apagada com o motivo, pedidos que ficam de fora, protocolo.
+6. **Transferência de peça**: filial e armazém de origem e destino, busca com saldo, quantidade e lote, "Para quando" (opcional), revisão e confirmação.
+7. **Minhas solicitações**: selo "Resposta nova", leitura da resposta, "Pedir de novo".
+8. **Conversa e anexos**: "Aguardando você", resposta na conversa, anexo de PDF ou foto, reabrir (sete dias, duas vezes).
+9. **Lista de pedidos bloqueados**: busca e filtros por motivo e filial; pedido com linhas em mais de uma filial.
+10. **Consultar um pedido bloqueado**: selo "Bloqueado", motivo (crédito ou estoque), quem procurar, "Linhas bloqueadas" e o aviso de bloqueio parcial.
 
-Não há capítulo sobre: Exportar, criar acesso (Entrar), modelos rápidos e os formulários antigos.
+Não há capítulo sobre: Exportar, modelos rápidos e os formulários antigos. Não existe "mensagem pronta para a cliente" no pedido bloqueado (só no andamento e na retirada), por isso o vídeo não promete isso.
+
+**Pendências ao gravar (leia antes de regravar):**
+- As telas desta versão foram gravadas ANTES da revisão de usabilidade da página das vendedoras. Depois que a interface nova estiver na `main`, regrave tudo com `bash videos/fonte/regravar.sh --nova-versao` (e ajuste, em `gravar.cjs`, os seletores que a tela nova mudou).
+- O capítulo 2 (Acompanhar um pedido) deve ser regravado depois que a branch `feat/rastreio-central` entrar na `main` (os nomes das etapas mudam para "Pedido recebido", "Aguardando faturamento", "Faturado", e etapas deduzidas aparecem como "Concluída (deduzida...)").
 
 Se uma tela mudar e um capítulo ficar errado, regrave o capítulo (veja abaixo).
+
+## Como a fala é feita (e como evitar fala embolada)
+
+- Voz: **piper `pt_BR-faber-medium`** (voz brasileira offline, dados CC0), `length-scale 1,05` (ritmo calmo), `noise-scale 0,45` e `noise-w-scale 0,5` (articula melhor, palavras menos coladas) e 0,3 s de pausa entre frases (`PIPER` no `montar.py`). Áudio mono, AAC 56 kbit/s.
+- A pontuação conduz a pausa da voz: escreva frases curtas e completas (sujeito e verbo), com ponto final. Nada de telegrama ("Só libera o que cabe na etapa").
+- O texto de `texto` é a legenda na tela e a transcrição; o de `fala` (opcional) é só o que a voz lê. Use `fala` para escrever como se lê: "WhatsApp" vira "uótisáp", "PDF" vira "pê dê éfe", "Implacil" vira "Implacíl". Números por extenso ("seis", "dezesseis horas"), nada de siglas internas.
+- Palavras que a voz engole: começo de frase com "Só uma..." (soa "soma"), "Em Linhas..." (soa "Linhas"), "com o selo" (soa "com seu"). Troque a palavra ou reescreva a frase; confira com transcrição automática (faster-whisper) comparando o áudio com o `texto`.
+- Os nomes de botões e abas na fala são os EXATOS da tela (Entrar, Criar meu acesso, Já tenho acesso, Acompanhar, Consultar pedido, Copiar mensagem para a cliente, Pedidos bloqueados...). Mudou o botão no aplicativo, mude no roteiro.
 
 ## Preparar a máquina (uma vez)
 

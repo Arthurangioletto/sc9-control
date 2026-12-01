@@ -6,26 +6,41 @@ const { chromium } = require('playwright');
 
 const RAIZ = path.join(__dirname, '..', '..');
 const SAIDA = path.resolve(process.argv[2] || path.join(os.tmpdir(), 'sc9-quadros'));
+const horas = (n) => new Date(Date.now() - n * 36e5).toISOString();
 const dias = (n, h = 12) => { const d = new Date(Date.now() - n * 864e5); d.setUTCHours(h, 10, 0, 0); return d.toISOString(); };
 const pedido = (o) => Object.assign({ armazem: 'Cambuci', nf: '', cliente: '001', dt: dias(1), dtLiberacaoHora: dias(1), qt: 5, itens: 2, status: 'Pendente', transportadora: '4', separador: '', conferente: '' }, o);
 const BASE = {
   orders: [
     pedido({ pedido: '900101', nome: 'CLINICA EXEMPLO', pickStart: dias(1, 13), pickEnd: dias(1, 15), separador: 'EQUIPE', confStart: dias(1, 16) }),
     pedido({ pedido: '900102', nome: 'ODONTO MODELO' }),
-    pedido({ pedido: '900103', nome: 'CONSULTORIO TESTE', nf: '700001', status: 'Liberado', pickEnd: dias(1, 14), confEnd: dias(1, 16), separador: 'EQUIPE', conferente: 'EQUIPE' })
+    pedido({ pedido: '900103', nome: 'CONSULTORIO TESTE', nf: '700001', status: 'Liberado', pickEnd: dias(1, 14), confEnd: dias(1, 16), separador: 'EQUIPE', conferente: 'EQUIPE' }),
+    // aviso de corte: Brasil (corte das 17h), liberado há 5 horas e ainda sem separar
+    pedido({ pedido: '900104', nome: 'LABORATORIO ORBITA', transportadora: '2', dt: horas(5), dtLiberacaoHora: horas(5) }),
+    // retirada (Retira 02): separado, conferido, com nota e já na expedição (a saída é registrada abaixo)
+    pedido({ pedido: '900105', nome: 'CLINICA SORRISO EXEMPLO', transportadora: '5', nf: '700002', status: 'Liberado', dt: horas(6), dtLiberacaoHora: horas(6), pickStart: horas(5), pickEnd: horas(4), confStart: horas(3), confEnd: horas(2), separador: 'EQUIPE', conferente: 'EQUIPE' }),
+    // Brasil com nota e já na expedição: provável saída hoje, na coleta
+    pedido({ pedido: '900106', nome: 'ODONTO CENTRAL EXEMPLO', transportadora: '2', nf: '700003', status: 'Liberado', dt: horas(6), dtLiberacaoHora: horas(6), pickStart: horas(5), pickEnd: horas(4), confStart: horas(3), confEnd: horas(2), separador: 'EQUIPE', conferente: 'EQUIPE' }),
+    // bloqueio PARCIAL: uma parte anda, a outra está bloqueada por crédito
+    pedido({ pedido: '900107', nome: 'CLINICA PARCIAL EXEMPLO', dt: horas(3), dtLiberacaoHora: horas(3) })
   ],
-  faturamento: [['700001', dias(1, 17)]], entregaInfo: [], valores: [], items: [], warehousesPresent: ['Cambuci'], cutoff: new Date().toISOString().slice(0, 10),
+  faturamento: [['700001', dias(1, 17)], ['700002', horas(2)], ['700003', horas(2)]], entregaInfo: [], valores: [], items: [], warehousesPresent: ['Cambuci'], cutoff: new Date().toISOString().slice(0, 10),
   itemNames: [['999001', 'PRODUTO DE EXEMPLO RESINA A2'], ['999002', 'PRODUTO DE EXEMPLO RESINA A3'], ['999003', 'PRODUTO DE EXEMPLO BROCA 2MM']],
   saldoPorLote: [['LT-TESTE1', { itens: [{ arm: '01', produto: '999001', saldo: 40 }, { arm: 'BH', produto: '999001', saldo: 6 }] }], ['LT-TESTE2', { itens: [{ arm: '01', produto: '999002', saldo: 12 }] }]],
   bloqueioPorPedido: [
     ['900201', { c: ['01'], e: [], n: 2, qt: 6, nome: 'CLINICA FICTICIA', arm: 'Cambuci', dt: dias(6) }],
-    ['900202', { c: [], e: ['02'], n: 1, qt: 3, nome: 'ODONTO EXEMPLO', arm: 'BH', dt: dias(3) }]
+    ['900202', { c: [], e: ['02'], n: 1, qt: 3, nome: 'ODONTO EXEMPLO', arm: 'BH', dt: dias(3) }],
+    ['900203', { c: ['01'], e: ['02'], n: 3, qt: 9, nome: 'CLINICA VARIAS FILIAIS', arm: 'Cambuci', fil: ['Cambuci', 'BH'], dt: dias(2) }],
+    ['900107', { c: ['01'], e: [], n: 1, qt: 2, nome: 'CLINICA PARCIAL EXEMPLO', arm: 'Cambuci', dt: horas(3) }]
   ]
 };
 
 (async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sc9-video-'));
   for (const f of fs.readdirSync(RAIZ)) if (/\.(js|html|css|json)$/.test(f)) fs.copyFileSync(path.join(RAIZ, f), path.join(dir, f));
+  // só na CÓPIA temporária usada na gravação: sem o limite de consultas por IP (a gravação consulta dezenas de vezes em poucos minutos)
+  const srv = path.join(dir, 'server.js');
+  fs.writeFileSync(srv, fs.readFileSync(srv, 'utf8').replace('function limiteVendedoras(chave, max, janelaMs) {', 'function limiteVendedoras(chave, max, janelaMs) { if (process.env.SC9_SEM_LIMITE) return false;'));
+  process.env.SC9_SEM_LIMITE = '1';
   for (const k of ['SUPABASE_URL', 'SUPABASE_SERVICE_KEY', 'RENDER']) delete process.env[k];
   Object.assign(process.env, { PORT: '0', APP_PASSWORD: crypto.randomUUID(), SESSION_SECRET: crypto.randomUUID(), NODE_ENV: 'test' });
   const server = require(path.join(dir, 'server.js'));
@@ -36,6 +51,7 @@ const BASE = {
   const cookie = login.headers.get('set-cookie').split(';')[0];
   const admin = async (url, corpo) => { const r = await fetch(base + url, { method: corpo ? 'POST' : 'GET', headers: { ...H, Cookie: cookie }, body: corpo ? JSON.stringify(corpo) : undefined }); const j = await r.json(); if (!r.ok) throw new Error(url + ' ' + JSON.stringify(j)); return j; };
   await admin('/api/save', BASE);
+  for (const ped of ['900105', '900106']) await admin('/api/saida/bipar', { pedido: ped }); // "Saída para expedição" feita agora
   const k = (await admin('/api/vendedoras-link', { acao: 'gerar' })).token;
 
   fs.mkdirSync(SAIDA, { recursive: true });
@@ -50,12 +66,13 @@ const BASE = {
   const espera = (ms = 450) => page.waitForTimeout(ms);
   // alvo: o que destacar. topo: o que deve ficar no alto do recorte (padrão: o alvo).
   // centro: true põe o alvo no meio da tela (para botões no fim de um resumo)
-  async function foto(id, alvo, topo, centro) {
+  async function foto(id, alvo, topo, centro, ate, manter) {
     await espera();
     const el = alvo ? page.locator(alvo).first() : null, t = topo ? page.locator(topo).first() : el;
     if (t) { await t.evaluate((n, meio) => { n.scrollIntoView({ block: meio ? 'center' : 'start' }); if (!meio && !n.closest('.gaveta-corpo')) window.scrollBy(0, -110); }, Boolean(centro)); await espera(250); }
-    await page.evaluate(() => document.querySelectorAll('.toast,.toasts').forEach((n) => n.remove()));
-    const caixa = el ? await el.boundingBox() : null;
+    if (!manter) await page.evaluate(() => document.querySelectorAll('.toast,.toasts').forEach((n) => n.remove()));
+    let caixa = el ? await el.boundingBox() : null;
+    if (caixa && ate) { const b2 = await page.locator(ate).first().boundingBox(); if (b2) { const y2 = Math.max(caixa.y + caixa.height, b2.y + b2.height); caixa = { x: Math.min(caixa.x, b2.x), y: Math.min(caixa.y, b2.y), width: Math.max(caixa.width, b2.width), height: y2 - Math.min(caixa.y, b2.y) }; } }
     const tc = t ? await t.boundingBox() : null;
     await page.screenshot({ path: path.join(SAIDA, id + '.png') });
     cenas[id] = { alvo: caixa, topo: tc ? tc.y : 0 };
@@ -103,6 +120,7 @@ const BASE = {
   await page.locator('li.sol-sug-item', { hasText: '999001' }).click(); await espera(600);
   await page.locator('input[id^="sv-qt-"]').first().fill('4'); await espera();
   await foto('t3', '.sol-item-campos', '.sol-item');
+  await foto('t5', '.sol-pq');
   await page.fill('#sv-nome', 'Vendedora Exemplo').catch(() => {});
   await botao('Revisar pedido').click(); await page.waitForSelector('text=Confira antes de enviar'); await espera(600);
   await foto('t4', '.sol-enviar', null, true);
@@ -133,10 +151,55 @@ const BASE = {
   /* 6. Pedidos bloqueados */
   await abrir(); await page.waitForSelector('.ini-bloqueados >> text=(2)').catch(() => {});
   await foto('q1', '.ini-bloqueados', '.sol-passo[aria-label="Assuntos"]');
-  await page.locator('.ini-bloqueados').click(); await page.waitForSelector('.blq-lista'); await espera(700);
+  await page.locator('.ini-bloqueados').click(); await page.waitForSelector('.blq-lista',{timeout:8000}).catch(() => {}); await espera(700);
   await foto('q2', '.blq-filtros');
   await page.locator('.blq-item', { hasText: '900201' }).click(); await page.waitForSelector('.res-card'); await espera(900);
   await foto('q3', '.res-card .status-destaque', '.res-card');
+
+
+  /* 6b. Consultar um pedido bloqueado (já aberto pela lista): linhas e parcial */
+  await foto('q3b', '.res-card .fatos', '.res-card .status-destaque');
+  await abrir(); await nav('Acompanhar');
+  await page.fill('#q-pedido', '900107');
+  await botao('Consultar pedido').click(); await page.waitForSelector('.res-card'); await espera(900);
+  await foto('q5', '.res-card .ocorrencia');
+  // lista com pedido em mais de uma filial
+  await abrir(); await page.locator('.ini-bloqueados').click(); await page.waitForSelector('.blq-lista'); await espera(700);
+  await foto('q2b', '.blq-item:has-text("900203")', '.blq-lista');
+
+  /* 7. Pronto para retirar */
+  await abrir(); await nav('Acompanhar');
+  await page.fill('#q-pedido', '900105');
+  await botao('Consultar pedido').click(); await page.waitForSelector('.res-card'); await espera(900);
+  await foto('p1', '.rx-retirada', '.res-card');
+  await foto('p2', '.msg-card');
+  await botao('Acompanhar este pedido').click(); await espera(500);
+
+  /* 8. Prazo de saída de hoje */
+  await abrir(); await nav('Acompanhar');
+  await page.fill('#q-pedido', '900104');
+  await botao('Consultar pedido').click(); await page.waitForSelector('.res-card'); await espera(900);
+  await foto('r1', '.rx-aviso-risco');
+  await botao('Acompanhar este pedido').click(); await espera(500);
+  await abrir(); await nav('Acompanhar');
+  await page.fill('#q-pedido', '900106');
+  await botao('Consultar pedido').click(); await page.waitForSelector('.res-card'); await espera(900);
+  console.log('TEXTO 900106:', (await page.locator('.res-card').first().innerText()).replace(/\n+/g, ' | ').slice(0, 700));
+  await foto('r2', '.res-card .status-destaque', '.res-card');
+  await abrir(); await nav('Acompanhar'); await page.waitForSelector('.seg-card'); await espera(1500);
+  await foto('r3', '[aria-label="Pedidos que você acompanha"]');
+
+  /* 9. Cadastro (por último: depois dele a página fica "logada") */
+  await abrir();
+  await foto('c1', '.conta-botao', '.pagina');
+  await page.locator('.conta-botao').click(); await page.waitForSelector('#c-nome'); await espera(700);
+  await page.fill('#c-nome', 'Ana (Vendas)'); await page.fill('#c-email', 'ana.exemplo@implacil.com.br');
+  await foto('c2', '#c-nome', '.abas-pequenas', false, '#c-email');
+  await page.fill('#c-login', 'ana.vendas'); await page.fill('#c-codigo', 'codigo-exemplo-1'); await page.fill('#c-codigo2', 'codigo-exemplo-1');
+  await foto('c3', '#c-login', '#c-login', false, '#c-codigo2');
+  await foto('c5', '.form .dica:last-of-type', '.form .dica:last-of-type', true);
+  await page.locator('button[type="submit"]', { hasText: 'Criar meu acesso' }).click(); await page.waitForSelector('.toast', { timeout: 8000 }).catch(async () => { console.log('CADASTRO FALHOU:', (await page.locator('.erro, .aviso, [role=alert]').allInnerTexts()).join(' | ')); });
+  await foto('c4', '.toast', '.pagina', false, null, true);
 
   fs.writeFileSync(path.join(SAIDA, 'cenas.json'), JSON.stringify(cenas, null, 1));
   if (erros.length) console.log('ERROS DA PÁGINA', erros);

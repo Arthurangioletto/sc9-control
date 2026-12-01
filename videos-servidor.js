@@ -6,6 +6,8 @@ const fs = require('fs'), path = require('path'), stream = require('stream');
 const TIPOS = { '.mp4': 'video/mp4', '.jpg': 'image/jpeg', '.json': 'application/json; charset=utf-8' };
 const NOME = /^[a-z0-9][a-z0-9-]{0,80}\.(mp4|jpg)$/;
 const MANIFESTO = 'capitulos.json';
+// Nome com versão (...-v2.mp4, capa-v2.jpg): o arquivo nunca é regravado por cima, então o aparelho e o CDN guardam por um ano e o Render não paga a saída de novo.
+const VERSIONADO = /-v\d+\.(mp4|jpg)$/;
 
 let cache = null; // { chave, permitidos }
 function permitidos(pasta) {
@@ -40,8 +42,8 @@ function servirVideo(req, res, urlPath, raiz) {
   const etag = '"v-' + st.size.toString(16) + '-' + Math.floor(st.mtimeMs).toString(16) + '"';
   const cab = {
     'Content-Type': TIPOS[path.extname(nome)], 'Accept-Ranges': 'bytes', ETag: etag,
-    // os nomes dos vídeos têm versão (nunca são regravados por cima), então o aparelho pode guardar; a lista é sempre conferida
-    'Cache-Control': nome === MANIFESTO ? 'no-cache' : 'public, max-age=86400',
+    // os nomes dos vídeos têm versão (nunca são regravados por cima): cache longo e imutável; a lista é sempre conferida; nome sem versão guarda só 1 dia
+    'Cache-Control': nome === MANIFESTO ? 'no-cache' : VERSIONADO.test(nome) ? 'public, max-age=31536000, immutable' : 'public, max-age=86400',
     'X-Content-Type-Options': 'nosniff', 'X-Robots-Tag': 'noindex, nofollow', 'Cross-Origin-Resource-Policy': 'same-origin'
   };
   if (String(req.headers['if-none-match'] || '').split(',').map((x) => x.trim()).includes(etag)) { const { 'Content-Type': _t, ...c304 } = cab; res.writeHead(304, c304); return res.end(); }

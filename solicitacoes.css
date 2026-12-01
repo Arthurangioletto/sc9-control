@@ -284,6 +284,8 @@ button.blq-num { cursor: pointer; } button.blq-num:hover { border-color: var(--a
 .vid-player { display: block; width: 100%; aspect-ratio: 9 / 16; background: #0f2466; border-radius: 16px; }
 .vid-atual { margin: 8px 0 0; font-size: 13px; font-weight: 700; color: var(--tinta-2); text-align: center; }
 .vid-lista { flex: 1 1 240px; list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+/* com 10 capítulos a lista rola dentro do cartão (a página não fica enorme) */
+.vid-lista { max-height: 430px; overflow-y: auto; overscroll-behavior: contain; padding-right: 2px; }
 .vid-cap { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 8px 12px; text-align: left; background: #fff; border: 1px solid var(--linha); border-radius: var(--raio-sm); cursor: pointer; font: inherit; color: inherit; }
 .vid-cap:hover { background: var(--azul-claro); border-color: var(--azul-borda); }
 .vid-cap[aria-current="true"] { border-color: var(--azul); background: var(--azul-claro); }

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Monta os capítulos do vídeo das vendedoras a partir das telas de gravar.cjs.
 
-Uso:  python3 videos/fonte/montar.py <pasta-dos-quadros> --voz <caminho/pt_BR-faber-medium.onnx>
-Só ACRESCENTA: um capítulo cujo MP4 (NN-id-vVERSAO.mp4) já existe não é tocado. Para regravar, aumente a "versao" no roteiro.json:
-sai um arquivo novo, o antigo fica na pasta e o capitulos.json passa a apontar para o novo.
+Uso:  python3 videos/fonte/montar.py <pasta-dos-quadros> --voz <caminho/pt_BR-faber-medium.onnx> [--nova-versao]
+Só ACRESCENTA: um capítulo cujo MP4 (NN-id-vVERSAO.mp4) já existe não é tocado. Para regravar, aumente a "versao" no roteiro.json
+(ou use --nova-versao, que aumenta a de TODOS): sai um arquivo novo, o antigo fica na pasta e o capitulos.json passa a apontar para o novo.
+Tudo de uma vez (telas + voz + vídeos): videos/fonte/regravar.sh
 Precisa de: ffmpeg, playwright (Python) e piper-tts (narração).
 """
 import argparse, base64, datetime, html, json, os, re, shutil, subprocess, tempfile, wave
@@ -16,7 +17,10 @@ L, A, FPS = 720, 1280, 30
 TELA_W, TELA_H = 390, 844          # tela do celular capturada (CSS px)
 CORTE_H = 680                      # pedaço da tela que aparece no vídeo
 ESCALA = 1000 / CORTE_H
-CAPA = 'capa-v1.jpg'
+CAPA = 'capa-v2.jpg'   # a capa lista os capítulos: se a lista mudar, troque o nome (capa-v3.jpg...)
+# Voz: piper pt_BR-faber-medium, ritmo calmo (length-scale 1.05) e pouco ruído (articula melhor, palavras menos coladas)
+PIPER = ['--length-scale', '1.05', '--noise-scale', '0.45', '--noise-w-scale', '0.5', '--sentence-silence', '0.3']
+PAUSA_INICIO, PAUSA_FIM, MIN_CENA = 0.30, 0.70, 3.2
 
 CSS = """*{margin:0;padding:0;box-sizing:border-box}body{width:720px;height:1280px;overflow:hidden;background:#0f2466;font-family:Inter,'Liberation Sans',system-ui,sans-serif;color:#fff}
 .cab{height:104px;padding:14px 32px 0}.cab small{display:flex;justify-content:space-between;font-size:19px;color:#b9ccff;font-weight:600}.cab h1{font-size:36px;margin-top:6px;letter-spacing:-.01em}
@@ -44,8 +48,9 @@ def quadro(capitulo, n, total, png, cena, texto):
 
 def capa(titulos):
     itens = ''.join(f'<li><b>{i}</b>{html.escape(t)}</li>' for i, t in enumerate(titulos, 1))
-    return (f'<style>{CSS}h2{{font-size:58px;line-height:1.12;padding:150px 56px 0}}p{{font-size:28px;color:#b9ccff;padding:22px 56px 0}}ol{{list-style:none;padding:56px 56px 0}}'
-            'li{font-size:31px;font-weight:700;display:flex;align-items:center;gap:20px;padding:18px 0;border-top:1px solid rgba(255,255,255,.16)}li b{width:52px;height:52px;border-radius:16px;background:#fff;color:#1d4ed8;display:grid;place-items:center;font-size:25px}</style>'
+    folga = 12 if len(titulos) <= 8 else 8 if len(titulos) <= 10 else 5   # cabe até uns 12 capítulos
+    return (f'<style>{CSS}h2{{font-size:58px;line-height:1.12;padding:110px 56px 0}}p{{font-size:28px;color:#b9ccff;padding:18px 56px 0}}ol{{list-style:none;padding:36px 56px 0}}'
+            f'li{{font-size:30px;font-weight:700;display:flex;align-items:center;gap:20px;padding:{folga}px 0;border-top:1px solid rgba(255,255,255,.16)}}li b{{width:52px;height:52px;border-radius:16px;background:#fff;color:#1d4ed8;display:grid;place-items:center;font-size:25px;flex:none}}</style>'
             f'<h2>Veja como usar o aplicativo</h2><p>Para vendedoras · Central de Pedidos</p><ol>{itens}</ol>')
 
 
@@ -71,11 +76,17 @@ def main():
     ap.add_argument('quadros', type=Path)
     ap.add_argument('--voz', type=Path, required=True, help='modelo .onnx do piper (voz pt_BR-faber-medium, dados CC0)')
     ap.add_argument('--data', default=datetime.date.today().isoformat())
+    ap.add_argument('--nova-versao', action='store_true', help='aumenta a "versao" de todos os capítulos do roteiro.json (regrava tudo em arquivos novos)')
     arg = ap.parse_args()
+    if arg.nova_versao:
+        texto = (FONTE / 'roteiro.json').read_text('utf-8')
+        texto = re.sub(r'("versao":\s*)(\d+)', lambda m: m.group(1) + str(int(m.group(2)) + 1), texto)
+        (FONTE / 'roteiro.json').write_text(texto, 'utf-8')
     roteiro = json.loads((FONTE / 'roteiro.json').read_text('utf-8'))
     cenas = json.loads((arg.quadros / 'cenas.json').read_text('utf-8'))
     manifesto = VIDEOS / 'capitulos.json'
     atual = json.loads(manifesto.read_text('utf-8')) if manifesto.exists() else {'poster': CAPA, 'capitulos': []}
+    atual['poster'] = CAPA
     por_id = {c['id']: c for c in atual['capitulos']}
     ordem = {c['id']: i for i, c in enumerate(roteiro)}
 
@@ -112,16 +123,16 @@ def main():
                 png = tmp / f'{chave}.png'
                 desenhar(quadro(cap['titulo'], n, len(roteiro), arg.quadros / f"{cena['img']}.png", cenas[cena['img']], cena['texto']), png)
                 voz = tmp / f'{chave}.wav'
-                subprocess.run(['python3', '-m', 'piper', '-m', str(arg.voz), '-f', str(voz), '--length-scale', '0.96'],
+                subprocess.run(['python3', '-m', 'piper', '-m', str(arg.voz), '-f', str(voz), *PIPER],
                                input=cena.get('fala', cena['texto']), text=True, check=True, capture_output=True)
                 with wave.open(str(voz)) as w:
                     fala = w.getnframes() / w.getframerate()
-                dur = round(max(3.2, fala + 0.75) * FPS) / FPS
+                dur = round(max(MIN_CENA, PAUSA_INICIO + fala + PAUSA_FIM) * FPS) / FPS
                 parte = tmp / f'{chave}.mp4'
                 rodar('-framerate', FPS, '-i', png, '-vf', f'format=yuv420p,loop=-1:1,trim=duration={dur:.4f},fade=t=in:st=0:d=0.25:color=0x0f2466',
-                      '-r', FPS, '-c:v', 'libx264', '-crf', '24', '-preset', 'medium', '-tune', 'stillimage', '-profile:v', 'main', '-level', '3.1', '-pix_fmt', 'yuv420p', parte)
+                      '-r', FPS, '-c:v', 'libx264', '-crf', '27', '-preset', 'medium', '-tune', 'stillimage', '-profile:v', 'main', '-level', '3.1', '-pix_fmt', 'yuv420p', parte)
                 som = tmp / f'{chave}-a.wav'
-                rodar('-i', voz, '-af', f'adelay=250:all=1,aresample=44100,apad,atrim=duration={dur:.4f}', '-ac', '1', som)
+                rodar('-i', voz, '-af', f'adelay={round(PAUSA_INICIO * 1000)}:all=1,aresample=44100,apad,atrim=duration={dur:.4f}', '-ac', '1', som)
                 partes.append(parte); audios.append(som); total += dur
             for lista, arquivos in (('v.txt', partes), ('a.txt', audios)):
                 (tmp / lista).write_text(''.join(f"file '{x}'\n" for x in arquivos))
