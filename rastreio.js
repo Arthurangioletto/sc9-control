@@ -228,7 +228,7 @@
     aguard_fat: 'Separado e conferido: espera a emissão da nota fiscal (faturamento).',
     faturado: 'A nota fiscal do pedido foi emitida.',
     na_exp: 'O pedido saiu do estoque e está na expedição, esperando a coleta da transportadora.',
-    despachado: 'A transportadora já retirou o pedido.'
+    despachado: 'O pedido passa para Despachado quando a transportadora o retira da expedição.'
   };
   const ETAPA_DO_PASSO = { recebido: 'liberado', aguard_sep: 'sep', em_sep: 'sep', aguard_conf: 'conf', em_conf: 'conf', aguard_fat: 'fat', faturado: 'fat', na_exp: 'saida', despachado: 'desp' };
   // O fechamento do mês: a nota emitida nos últimos dias do mês (a partir do dia 28), antes de o pedido ser separado/conferido.
