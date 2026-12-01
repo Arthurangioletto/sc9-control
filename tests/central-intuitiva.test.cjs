@@ -7,10 +7,10 @@ const base = (orders, extra) => Object.assign({ savedAt: '2026-12-01T14:50:00Z',
 const linha = (o) => Object.assign({ pedido: '00123456', armazem: 'Cambuci', nome: 'CLIENTE X', qt: 5, itens: 2, dt: '2026-12-01T10:00:00Z', status: 'Pendente' }, o);
 const rastrear = (o, extra) => R.montarRastreio(base([linha(o)], extra), '123456', { agora: AGORA });
 const resumo = (r) => r.linhaDoTempo.map((e) => e.cod + ':' + e.estado).join(' ');
-const COD = ['recebido', 'aguard_sep', 'em_sep', 'aguard_conf', 'em_conf', 'aguard_fat', 'faturado', 'despachado'];
-const TITULOS = ['Recebido', 'Aguardando separação', 'Em separação', 'Aguardando conferência', 'Em conferência', 'Aguardando faturamento', 'Faturado', 'Despachado'];
+const COD = ['recebido', 'aguard_sep', 'em_sep', 'aguard_conf', 'em_conf', 'aguard_fat', 'faturado', 'na_exp', 'despachado'];
+const TITULOS = ['Recebido', 'Aguardando separação', 'Em separação', 'Aguardando conferência', 'Em conferência', 'Aguardando faturamento', 'Nota fiscal emitida', 'Na expedição', 'Despachado'];
 
-test('linha do tempo: 8 passos na ordem pedida, com os nomes exatos', () => {
+test('linha do tempo: passos na ordem do processo (9 em Cambuci), com os nomes simples', () => {
   const r = rastrear({});
   assert.deepEqual(r.linhaDoTempo.map((e) => e.cod), COD);
   assert.deepEqual(r.linhaDoTempo.map((e) => e.titulo), TITULOS);
@@ -19,16 +19,16 @@ test('linha do tempo: 8 passos na ordem pedida, com os nomes exatos', () => {
 
 test('linha do tempo: cada fase do pedido marca o passo certo e a mensagem amiga', () => {
   const t = (o, extra, atual, msg) => { const r = rastrear(o, extra), a = r.linhaDoTempo.find((e) => e.estado === 'atual'); assert.equal(a && a.cod, atual, JSON.stringify(o)); assert.equal(r.situacaoAmiga.texto, msg); return r; };
-  t({}, null, 'aguard_sep', 'Seu pedido está aguardando o início da separação.');
-  t({ pickStart: '2026-12-01T11:00:00Z' }, null, 'em_sep', 'Nossa equipe está separando os produtos.');
-  t({ pickStart: '2026-12-01T11:00:00Z', pickEnd: '2026-12-01T12:00:00Z' }, null, 'aguard_conf', 'A separação terminou. Seu pedido está aguardando a conferência.');
-  t({ pickStart: '2026-12-01T11:00:00Z', pickEnd: '2026-12-01T12:00:00Z', confStart: '2026-12-01T12:10:00Z' }, null, 'em_conf', 'Seu pedido está passando pela conferência.');
-  t({ pickStart: '2026-12-01T11:00:00Z', pickEnd: '2026-12-01T12:00:00Z', confStart: '2026-12-01T12:10:00Z', confEnd: '2026-12-01T12:30:00Z' }, null, 'aguard_fat', 'Pedido aguardando faturamento.');
-  const fat = t({ pickEnd: '2026-12-01T12:00:00Z', confEnd: '2026-12-01T12:30:00Z', nf: '555' }, { faturamento: [['555', '2026-12-01T13:00:00Z']] }, 'despachado', 'Pedido faturado e aguardando expedição.');
+  t({}, null, 'aguard_sep', 'O pedido foi liberado e está aguardando a equipe começar a separar.');
+  t({ pickStart: '2026-12-01T11:00:00Z' }, null, 'em_sep', 'A equipe está separando os produtos no estoque.');
+  t({ pickStart: '2026-12-01T11:00:00Z', pickEnd: '2026-12-01T12:00:00Z' }, null, 'aguard_conf', 'O pedido já foi separado e está aguardando a conferência.');
+  t({ pickStart: '2026-12-01T11:00:00Z', pickEnd: '2026-12-01T12:00:00Z', confStart: '2026-12-01T12:10:00Z' }, null, 'em_conf', 'O pedido está sendo conferido.');
+  t({ pickStart: '2026-12-01T11:00:00Z', pickEnd: '2026-12-01T12:00:00Z', confStart: '2026-12-01T12:10:00Z', confEnd: '2026-12-01T12:30:00Z' }, null, 'aguard_fat', 'O pedido foi separado e conferido e está aguardando a emissão da nota fiscal.');
+  const fat = t({ pickEnd: '2026-12-01T12:00:00Z', confEnd: '2026-12-01T12:30:00Z', nf: '555' }, { faturamento: [['555', '2026-12-01T13:00:00Z']] }, 'na_exp', 'O pedido está separado, conferido e com nota fiscal emitida. Falta descer para a expedição.');
   assert.equal(fat.linhaDoTempo.find((e) => e.cod === 'faturado').quando, '2026-12-01T13:00:00.000Z');
   const fim = rastrear({ pickEnd: '2026-12-01T12:00:00Z', confEnd: '2026-12-01T12:30:00Z', nf: '555', status: 'Enviado' }, { faturamento: [['555', '2026-12-01T13:00:00Z']], entregaInfo: [['00123456', { data: '2026-12-01T14:00:00Z' }]] });
   assert.equal(fim.linhaDoTempo.every((e) => e.estado === 'feita'), true); assert.equal(fim.situacaoAmiga.texto, 'Pedido despachado!');
-  assert.equal(fim.linhaDoTempo[7].soData, true);
+  assert.equal(fim.linhaDoTempo[8].soData, true);
 });
 
 test('linha do tempo: o que só dá para deduzir fica "inferida" (sem horário inventado); o que tem horário traz o horário real', () => {
@@ -38,12 +38,12 @@ test('linha do tempo: o que só dá para deduzir fica "inferida" (sem horário i
   assert.equal(por.aguard_sep.estado, 'feita'); assert.equal(por.aguard_sep.inferida, true); assert.equal(por.aguard_sep.quando, '');
   assert.equal(por.em_sep.quando, '2026-12-01T12:00:00.000Z'); assert.equal(por.em_sep.inferida, false);
   assert.equal(por.aguard_conf.inferida, true);
-  assert.equal(r.linhaDoTempo.filter((e) => e.estado === 'pendente').length, r.linhaDoTempo.filter((e) => e.cod === 'faturado' || e.cod === 'despachado').length);
+  assert.equal(r.linhaDoTempo.filter((e) => e.estado === 'pendente').length, r.linhaDoTempo.filter((e) => ['faturado', 'na_exp', 'despachado'].includes(e.cod)).length);
 });
 
 test('linha do tempo: nada muda no que já existia (resumo, etapa atual de 6 passos, mensagem ao cliente, etapaDoRastreio)', () => {
   const r = rastrear({ pickStart: '2026-12-01T11:00:00Z' });
-  assert.match(r.resumo.texto, /^Agora: em separação\./);
+  assert.equal(r.resumo.texto, 'A equipe está separando os produtos no estoque.');
   assert.equal(r.etapas.find((e) => e.estado === 'atual').cod, 'sep');
   assert.match(r.mensagemCliente, /está sendo separado no estoque agora/);
   assert.equal(SS.etapaDoRastreio(r), 'em_separacao');
@@ -56,7 +56,7 @@ test('tela do pedido: número grande, mensagem amiga, 4 ações visíveis, "Mais
   assert.match(v, /'Última atualização: ' \+ \(r\.atualizadoEm \? C\.dataHora\(r\.atualizadoEm\)/);
   assert.match(v, /h\('h2', \{ class: 'ped-numero num', text: r\.pedido \}\)/);
   assert.match(v, /ped-prio/); assert.match(css, /h2\.ped-numero \{ font-size: clamp\(40px/);
-  assert.match(css, /@media \(min-width: 760px\) \{\s*ol\.ped-tempo \{ display: grid; grid-template-columns: repeat\(8, 1fr\)/, 'horizontal quando cabe');
+  assert.match(css, /@media \(min-width: 760px\) \{\s*ol\.ped-tempo \{ display: grid; grid-template-columns: repeat\(var\(--n, 8\), 1fr\)/, 'horizontal quando cabe');
   // o que saiu da frente vai para "Mais opções" (sem remover função)
   const mais = v.slice(v.indexOf("h('details', { class: 'ped-mais'"));
   for (const t of ['Avisar a expedição', 'Acompanhar este pedido', 'Copiar status', 'Copiar link do pedido', 'Copiar mensagem para a cliente']) assert.ok(mais.includes(t), t + ' em Mais opções');

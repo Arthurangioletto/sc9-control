@@ -23,7 +23,7 @@ test('etapas: nomes novos na tela da vendedora, mesmos códigos e mesma ordem', 
   assert.deepEqual(r.etapas.map((e) => e.cod), ['liberado', 'sep', 'conf', 'fat', 'saida', 'desp']);
   assert.equal(por(r, 'liberado').titulo, 'Pedido recebido');
   assert.equal(por(r, 'fat').titulo, 'Aguardando faturamento');
-  assert.match(r.resumo.texto, /Agora: aguardando faturamento\./);
+  assert.match(r.resumo.texto, /está aguardando a emissão da nota fiscal\./);
   r = R.montarRastreio(snap([linha({ nf: '885234', pickEnd: '2026-11-18T15:00:00.000Z', confEnd: '2026-11-19T11:00:00.000Z' })], { faturamento: [['885234', '2026-11-20T18:00:00.000Z']] }), '355386', { agora: AGORA });
   assert.equal(por(r, 'fat').titulo, 'Faturado');
   const todos = JSON.stringify(r);
@@ -61,9 +61,9 @@ test('etapa inferida: só a que está feita por dedução da seguinte (sem confi
   assert.equal(require('../solicitacoes-store.js').etapaDoRastreio(r), 'despachado');
 });
 
-test('tela: etapa deduzida mostra "Concluído (sem horário)" com visual próprio e sem texto de servidor em HTML', () => {
+test('tela: etapa deduzida mostra "Concluído (horário não registrado)" com visual próprio e sem texto de servidor em HTML', () => {
   const v = ler('vendedoras.js'), css = ler('central.css');
-  assert.match(v, /e\.inferida \? 'Concluído \(sem horário\)'/);
+  assert.match(v, /e\.inferida\) return \['Concluído \(horário não registrado\)'\]/);
   assert.match(v, /'ped-passo ' \+ e\.estado \+ \(e\.inferida \? ' inferida' : ''\)/);
   assert.match(css, /\.orbe\.feita\.inferida/); assert.match(css, /\.ped-passo\.feita\.inferida/);
   assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(/.test(v + ler('vendedoras-auto.js')));

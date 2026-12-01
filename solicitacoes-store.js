@@ -378,7 +378,7 @@ function etapaDoRastreio(r) {
   if (!r || !r.achado) return r && r.bloqueio ? 'bloqueado' : 'nao_achado'; // bloqueado = está no Protheus, mas com bloqueio de crédito/estoque (não é separado)
   const feita = (cod) => (r.etapas || []).some((e) => e.cod === cod && e.estado === 'feita');
   if (feita('desp') || (r.detalhes && r.detalhes.despachadoEm)) return 'despachado';
-  if (feita('fat')) return 'faturado';
+  if (feita('fat') && !r.notaAntecipada) return 'faturado'; // nota emitida ANTES de separar/conferir (faturamento do fechamento do mês): vale o ponto físico em que o pedido está
   if (feita('conf')) return 'conferido';
   if (feita('sep')) return 'separado';
   const sep = (r.etapas || []).find((e) => e.cod === 'sep');

@@ -42,7 +42,7 @@ test('maior espera: aponta a etapa que mais demorou e a espera de agora; abaixo 
   // liberado 18/11 12:10; separado 18/11 15:00 (3 h); conferido 21/11 11:00 (~68 h) -> aguardando nota há ~3 dias
   let r = R.montarRastreio(snap([linha({ pickEnd: '2026-11-18T15:00:00.000Z', confEnd: '2026-11-21T14:00:00.000Z' })]), '355386', { agora: AGORA });
   assert.equal(r.espera.emCurso, true);
-  assert.match(r.espera.texto, /^Está nesta etapa há 3 dias\./);
+  assert.match(r.espera.texto, /^O pedido está nesta etapa há 3 dias\./);
   r = R.montarRastreio(snap([linha({ pickEnd: '2026-11-18T15:00:00.000Z', confEnd: '2026-11-23T14:00:00.000Z' })]), '355386', { agora: AGORA });
   assert.equal(r.espera.emCurso, false);
   assert.match(r.espera.texto, /^A etapa que mais demorou foi "Conferência": 5 dias\./);
