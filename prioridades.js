@@ -6,11 +6,12 @@
   const C = root.Central, h = C.h, ic = C.icone;
   const $raiz = root.document.getElementById('raiz');
   const CAB = { 'Content-Type': 'application/json', 'X-SC9-App': '1' };
-  const ACAO = { criado: 'Pedido criado', reforco: 'Pedido reforçado', status: 'Status', assumir: 'Assumiu', interno: 'Comentário interno' };
-  const VAZIO = { nivel: '', status: '', vendedora: '', filial: '', de: '', ate: '', fora: '' };
-  const ATIVOS = ['recebida', 'em_analise', 'aprovada', 'em_atendimento'];
+  const ACAO = { criado: 'Pedido criado', reforco: 'Pedido reforçado', status: 'Status', assumir: 'Assumiu', interno: 'Comentário interno',
+    encaminhar: 'Encaminhada ao setor', redistribuir: 'Redistribuída', devolver: 'Devolvida ao líder', aceitar: 'Aceitou o atendimento', andamento: 'Andamento', observacao: 'Observação do setor', pendencia: 'Pendência', finalizar: 'Finalizada', retorno_pedido: 'Pediu retorno à vendedora', resposta_vendedora: 'Resposta da vendedora', mensagem: 'Mensagem', sistema: 'Sistema', arquivo: 'Histórico antigo arquivado' };
+  const VAZIO = { nivel: '', status: '', vendedora: '', filial: '', de: '', ate: '', fora: '', grupo: '' };
+  const ATIVOS = ['recebida', 'em_analise', 'aprovada', 'em_atendimento', 'aguardando_encaminhamento', 'encaminhada', 'aguardando_aceite', 'com_pendencia', 'aguardando_retorno']; // os cinco últimos: central de gestão (gestao-core.js)
   const ATIVOS_AV = ['recebido', 'em_andamento'];
-  const estado = { sessao: null, login: { usuario: '', senha: '', erro: '', entrando: false }, dados: null, erro: '', respostas: {}, internos: {}, filtro: Object.assign({}, VAZIO), aberta: null, gavAnim: null, salvando: '', vistos: null, novos: new Set(), link: null, linkErro: '', mostraLink: false, carregando: true, aba: 'fila', avisos: null, avisosErro: '', avisoAberto: null, avisoResp: {}, avisoInt: {}, avisosVistos: null, avisosNovos: new Set(), contas: null, contasErro: '', codigoTemp: null, consultas: null, filtroConta: '' };
+  const estado = { sessao: null, login: { usuario: '', senha: '', erro: '', entrando: false }, dados: null, erro: '', respostas: {}, internos: {}, filtro: Object.assign({}, VAZIO), aberta: null, gavAnim: null, salvando: '', vistos: null, novos: new Set(), link: null, linkErro: '', mostraLink: false, carregando: true, aba: 'fila', avisos: null, avisosErro: '', avisoAberto: null, avisoResp: {}, avisoInt: {}, avisosVistos: null, avisosNovos: new Set(), contas: null, contasErro: '', codigoTemp: null, consultas: null, filtroConta: '', etagPrio: '' };
 
   async function pedir(url, opcoes) {
     const r = await root.fetch(url, Object.assign({ cache: 'no-store', credentials: 'same-origin' }, opcoes, { headers: CAB }));
@@ -24,18 +25,42 @@
       const j = await (await root.fetch('/api/session', { cache: 'no-store', credentials: 'same-origin' })).json();
       estado.sessao = { authed: Boolean(j.authed), nome: j.nome || j.usuario || '', admin: j.role === 'admin', pode: Boolean(j.authed && (j.role === 'admin' || (j.perfis || []).includes('ocorrencias'))) };
     } catch (e) { estado.sessao = { authed: false, pode: false }; }
+    await prepararGestao();
+  }
+  // Central de gestão: descobre o papel (líder, responsável de setor ou nenhum) e carrega o resumo leve (ETag/304). Responsável de setor não precisa do acesso "Ocorrências".
+  async function prepararGestao() {
+    const G = root.GestaoUI;
+    if (!G || !estado.sessao || !estado.sessao.authed) return;
+    const eu = await G.carregarEu();
+    if (!eu) return;
+    estado.sessao.setor = eu.papel === 'setor';
+    if (eu.papel === 'lider') await Promise.all([G.carregarResumo(), G.carregarCfg()]);
+    else if (eu.papel === 'setor') { await G.carregarResumo(); await G.carregarSetor(true); }
+    if (eu.papel === 'lider' && eu.setores.length) await G.carregarSetor(true);
+  }
+  // A lista de prioridades pergunta com ETag: se nada mudou o servidor responde 304 e nada é baixado.
+  async function pedirPrio() {
+    const cab = Object.assign({}, CAB); if (estado.etagPrio && estado.dados) cab['If-None-Match'] = estado.etagPrio;
+    const r = await root.fetch('/api/prioridades' + (estado.limDemais > 300 ? '?demais=' + estado.limDemais : ''), { cache: 'no-store', credentials: 'same-origin', headers: cab });
+    if (r.status === 304 && estado.dados) return estado.dados;
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 401 || r.status === 403) { estado.sessao = Object.assign({}, estado.sessao, { pode: false }); throw new Error(r.status === 401 ? 'Entre com usuário e senha.' : 'Seu usuário não tem o acesso "Ocorrências". Peça ao administrador para liberar.'); }
+    if (!r.ok) throw new Error(j.error || 'Não consegui falar com o servidor.');
+    estado.etagPrio = r.headers.get('etag') || '';
+    return j;
   }
   async function carregar(silencioso) {
     if (!estado.sessao || !estado.sessao.pode) { estado.carregando = false; return; }
     try {
-      const j = await pedir('/api/prioridades');
+      const j = await pedirPrio();
       const ids = new Set(j.ativos.map((l) => l.id));
       if (estado.vistos) estado.novos = new Set([...ids].filter((i) => !estado.vistos.has(i)).concat([...estado.novos].filter((i) => ids.has(i))));
       estado.vistos = ids; estado.dados = j; estado.erro = '';
       const fora = j.ativos.filter((l) => l.situacao === null).length;
       await carregarAvisos();
       const novosAv = estado.avisos ? estado.avisos.ativos.filter((l) => l.status === 'recebido').length : 0;
-      root.document.title = (novosAv ? '✉ ' + novosAv + ' aviso' + (novosAv > 1 ? 's' : '') + ' · ' : '') + (fora ? '⚠ ' + fora + ' fora do SC9 · ' : '') + (j.ativos.length ? '(' + j.ativos.length + ') ' : '') + 'Painel da logística · ' + C.NOME;
+      const naoLidasG = root.GestaoUI ? root.GestaoUI.contagemNaoLidas() : 0;
+      root.document.title = (naoLidasG ? '🔔 ' + naoLidasG + ' · ' : '') + (novosAv ? '✉ ' + novosAv + ' aviso' + (novosAv > 1 ? 's' : '') + ' · ' : '') + (fora ? '⚠ ' + fora + ' fora do SC9 · ' : '') + (j.ativos.length ? '(' + j.ativos.length + ') ' : '') + 'Painel da logística · ' + C.NOME;
     } catch (e) { estado.erro = e.message; }
     estado.carregando = false;
     const ativo = root.document.activeElement;
@@ -94,7 +119,7 @@
   async function enviarAcao(l, corpo, aviso) {
     estado.salvando = l.id; estado.erro = ''; desenhar();
     try {
-      estado.dados = await pedir('/api/prioridades', { method: 'POST', body: JSON.stringify(Object.assign({ id: l.id }, corpo)) });
+      estado.dados = await pedir('/api/prioridades', { method: 'POST', body: JSON.stringify(Object.assign({ id: l.id }, corpo)) }); estado.etagPrio = '';
       estado.vistos = new Set(estado.dados.ativos.map((x) => x.id)); C.toast(aviso); estado.salvando = ''; desenhar(); return true;
     } catch (e) { C.toast(e.message, 'erro'); }
     estado.salvando = ''; desenhar(); return false;
@@ -102,7 +127,8 @@
   async function responder(l, status) {
     const resposta = (estado.respostas[l.id] || '').trim();
     if (status === 'nao_aprovada' && !resposta) { C.toast('Explique o motivo na resposta para a vendedora.', 'erro'); return; }
-    if (await enviarAcao(l, { acao: 'status', status, resposta }, 'Status atualizado: ' + C.STATUS[status] + '. A vendedora já vê.')) delete estado.respostas[l.id];
+    if (status === 'concluida' && !root.confirm('Confirma a conclusão da solicitação do pedido ' + l.pedido + '? Ela sai da fila ativa e a vendedora vê o resultado.')) return;
+    if (await enviarAcao(l, { acao: 'status', status, resposta, confirmar: status === 'concluida' ? true : undefined, motivo: status === 'concluida' ? resposta : undefined }, 'Status atualizado: ' + C.STATUS[status] + '. A vendedora já vê.')) delete estado.respostas[l.id];
   }
   async function acaoAviso(l, corpo, aviso) {
     estado.salvando = l.id; desenhar();
@@ -140,6 +166,7 @@
     if (f.vendedora && String(l.pedidoPor || '').toLowerCase() !== f.vendedora) return false;
     if (f.filial && filialDe(l) !== f.filial) return false;
     if (f.fora && l.situacao !== null) return false; // só as ativas cujo pedido não está na carga do SC9
+    if (f.grupo && !(root.GestaoCore && root.GestaoCore.pertence(f.grupo, l, l.calc))) return false; // indicador clicado na faixa da central de gestão
     const dia = C.diaSP(l.criadoEm);
     if (f.de && dia < f.de) return false;
     if (f.ate && dia > f.ate) return false;
@@ -258,11 +285,18 @@
           h('tbody', null, cs.map((c) => h('tr', null, h('td', { text: c.nome }), h('td', { text: c.login }), h('td', { text: c.email || '—' }), h('td', { text: String(c.solicitacoes) }), h('td', { text: String(c.consultas || 0) }), h('td', { text: C.dataHora(c.criadoEm) }), h('td', { text: c.ultimoAcesso ? C.dataHora(c.ultimoAcesso) : '—' }), h('td', null, C.selo(c.ativo ? 'Ativo' : 'Desativado', c.ativo ? 'concluida' : 'nao_aprovada')),
             h('td', null, h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap' }, h('button', { class: 'btn peq', type: 'button', onclick: () => acaoConta(c, 'redefinir') }, 'Redefinir código'), h('button', { class: 'btn peq' + (c.ativo ? ' perigo' : ''), type: 'button', onclick: () => acaoConta(c, c.ativo ? 'desativar' : 'ativar') }, c.ativo ? 'Desativar' : 'Ativar')))))))));
   }
+  // Abas da central de gestão (acrescentadas ao fim): acompanhamento dos setores, fila do meu setor (se for responsável) e prazos/setores.
+  function abasGestao() {
+    const G = root.GestaoUI, eu = G && G.eu();
+    if (!eu || eu.papel !== 'lider') return [];
+    const fila = G.filaDoSetor();
+    return [['setores', 'painel', 'Acompanhamento dos setores']].concat(eu.setores.length ? [['minhafila', 'pacote', 'Minha fila do setor' + (fila ? ' (' + fila + ')' : '')]] : [], [['gestaocfg', 'calendario', 'Prazos e setores']]);
+  }
   function abas() {
     const nAv = estado.avisos ? estado.avisos.ativos.filter((l) => l.status === 'recebido').length : 0;
     const nSol = root.SolicitacoesUI ? root.SolicitacoesUI.contagem() : 0; // Central de solicitações (solicitacoes-ui.js)
-    const lista = [['fila', 'lista', 'Solicitações'], ['avisos', 'comentario', 'Avisos das vendedoras' + (nAv ? ' (' + nAv + ')' : '')], ['solic', 'caixaEntrada', 'Caixa de entrada' + (nSol ? ' (' + nSol + ')' : '')], ['dash', 'grafico', 'Dashboard'], ['risco', 'relogio', 'Em risco hoje' + (root.PainelExtras && root.PainelExtras.contagemRisco() ? ' (' + root.PainelExtras.contagemRisco() + ')' : '')], ['armazens', 'predio', 'Armazéns'], ['bloqueados', 'cadeado', 'Bloqueados'], ['exportar', 'baixar', 'Exportar']].concat(estado.sessao.admin ? [['acessos', 'usuarioCheck', 'Acessos das vendedoras']] : []);
-    const botoes = lista.map(([id, i, nome]) => h('button', { id: 'cx-aba-' + id, type: 'button', 'aria-current': estado.aba === id ? 'page' : null, onclick: () => { estado.aba = id; estado.aberta = null; if (id === 'acessos' && !estado.contas) carregarContas(); desenhar(); }, onkeydown: teclaDasAbas }, ic(i), nome));
+    const lista = [['fila', 'lista', 'Solicitações'], ['avisos', 'comentario', 'Avisos das vendedoras' + (nAv ? ' (' + nAv + ')' : '')], ['solic', 'caixaEntrada', 'Caixa de entrada' + (nSol ? ' (' + nSol + ')' : '')], ['dash', 'grafico', 'Dashboard'], ['risco', 'relogio', 'Em risco hoje' + (root.PainelExtras && root.PainelExtras.contagemRisco() ? ' (' + root.PainelExtras.contagemRisco() + ')' : '')], ['armazens', 'predio', 'Armazéns'], ['bloqueados', 'cadeado', 'Bloqueados'], ['exportar', 'baixar', 'Exportar']].concat(estado.sessao.admin ? [['acessos', 'usuarioCheck', 'Acessos das vendedoras']] : []).concat(abasGestao());
+    const botoes = lista.map(([id, i, nome]) => h('button', { id: 'cx-aba-' + id, type: 'button', 'aria-current': estado.aba === id ? 'page' : null, onclick: () => { estado.aba = id; estado.aberta = null; if (id === 'acessos' && !estado.contas) carregarContas(); if (root.GestaoUI && ['setores', 'minhafila', 'gestaocfg'].includes(id)) root.GestaoUI.aoAbrirAba(id); desenhar(); }, onkeydown: teclaDasAbas }, ic(i), nome));
     // No celular as abas viram uma única barra que rola de lado (sombra na ponta indica que há mais); no computador continuam todas à vista.
     return h('div', { class: 'cx-abas-moldura' },
       h('div', { class: 'cx-abas', id: 'cx-abas-rolagem', role: 'group', 'aria-label': 'Seções do painel', onscroll: atualizarSombrasAbas }, botoes),
@@ -304,7 +338,10 @@
     risco: ['relogio', 'Em risco hoje', 'Pedidos que, pela etapa e pela hora, podem não cumprir o corte de saída do dia. Só consulta: nada aqui muda as contas.'],
     bloqueados: ['cadeado', 'Pedidos bloqueados', 'Pedidos com linha bloqueada por crédito ou estoque no SC9. Só consulta: nada aqui muda as contas.'],
     exportar: ['baixar', 'Exportar', 'Planilhas (CSV) do que as vendedoras pediram.'],
-    acessos: ['usuarioCheck', 'Acessos das vendedoras', 'Os logins que as vendedoras criaram e o que consultaram.']
+    acessos: ['usuarioCheck', 'Acessos das vendedoras', 'Os logins que as vendedoras criaram e o que consultaram.'],
+    setores: ['painel', 'Acompanhamento dos setores', 'O que cada setor tem na fila, quem atende, há quanto tempo está parado e quanto tempo cada etapa leva. Só dados reais.'],
+    minhafila: ['pacote', 'Minha fila do setor', 'O que foi encaminhado ao setor pelo qual você é responsável.'],
+    gestaocfg: ['calendario', 'Prazos e setores', 'Prazos por prioridade e setor (o administrador define) e quem é responsável por cada setor.']
   };
 
   /* ---------- aviso: pedidos pedidos pelas vendedoras que ainda não estão no SC9 ---------- */
@@ -349,21 +386,30 @@
       h('div', null, h('label', { class: 'rotulo', for: 'f-de', text: 'De' }), h('input', { id: 'f-de', class: 'entrada', type: 'date', value: estado.filtro.de, onchange: (ev) => { estado.filtro.de = ev.target.value; desenhar(); } })),
       h('div', null, h('label', { class: 'rotulo', for: 'f-ate', text: 'Até' }), h('input', { id: 'f-ate', class: 'entrada', type: 'date', value: estado.filtro.ate, onchange: (ev) => { estado.filtro.ate = ev.target.value; desenhar(); } })),
       estado.filtro.fora ? C.selo('Só pedidos fora do SC9', 'alta') : null,
+      estado.filtro.grupo && root.GestaoCore ? C.selo('Indicador: ' + (root.GestaoCore.GRUPOS.find((g) => g.id === estado.filtro.grupo) || { rotulo: estado.filtro.grupo }).rotulo, 'azul') : null,
       algumFiltro() ? h('button', { class: 'btn peq', type: 'button', onclick: () => { estado.filtro = Object.assign({}, VAZIO); desenhar(); } }, ic('fechar'), 'Limpar filtros') : null);
+  }
+  // A lista traz as 300 finalizadas mais recentes (nunca todas de uma vez); quem quer ver mais pede mais 300.
+  function maisFinalizadas() {
+    const d = estado.dados; if (!d || !d.totalDemais || d.totalDemais <= d.demais.length) return null;
+    return h('div', { class: 'gx-mais', style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px' },
+      h('span', { class: 'peq mudo', role: 'status', text: 'Mostrando ' + d.demais.length + ' de ' + d.totalDemais + ' solicitações já finalizadas (as mais recentes primeiro).' }),
+      h('button', { class: 'btn peq', type: 'button', onclick: async () => { estado.limDemais = (estado.limDemais || 300) + 300; estado.etagPrio = ''; await carregar(true); } }, 'Mostrar mais 300'));
   }
   function tabela(linhas) {
     if (!linhas.length) return C.vazio(algumFiltro() ? 'busca' : 'caixaEntrada', algumFiltro() ? 'Nenhuma solicitação com esses filtros' : 'Nenhuma solicitação por enquanto', algumFiltro() ? 'Tire algum filtro para ver mais.' : 'Quando uma vendedora pedir prioridade, ela aparece aqui na hora.');
     const abrir = (l) => { estado.aberta = l.id; desenhar(); };
     return h('div', { class: 'tabela-rolagem' }, h('table', { class: 'tabela' },
-      h('thead', null, h('tr', null, ['Pedido', 'Vendedora', 'Filial', 'Prioridade', 'Motivo', 'Solicitado', 'Status', 'Responsável'].map((t) => h('th', { scope: 'col', text: t })))),
-      h('tbody', null, linhas.map((l) => h('tr', { class: 'linha ' + (ATIVOS.includes(l.status) ? l.nivel : '') + (estado.aberta === l.id ? ' sel' : '') + (estado.novos.has(l.id) ? ' novo-fio' : ''), tabindex: '0', role: 'button', 'aria-label': 'Abrir solicitação do pedido ' + l.pedido, onclick: () => abrir(l), onkeydown: (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); abrir(l); } } },
+      h('thead', null, h('tr', null, ['Pedido', 'Vendedora', 'Filial', 'Prioridade', 'Motivo', 'Solicitado', 'Status', 'Setor', 'Responsável'].map((t) => h('th', { scope: 'col', text: t })))),
+      h('tbody', null, linhas.map((l) => h('tr', { class: 'linha ' + (ATIVOS.includes(l.status) ? l.nivel : '') + (estado.aberta === l.id ? ' sel' : '') + (estado.novos.has(l.id) ? ' novo-fio' : '') + (l.status === 'recebida' ? ' gx-nova-linha' : ''), tabindex: '0', role: 'button', 'aria-label': 'Abrir solicitação do pedido ' + l.pedido, onclick: () => abrir(l), onkeydown: (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); abrir(l); } } },
         h('td', null, h('span', { class: 'pedido', text: l.pedido }), h('span', { class: 'sub', text: l.protocolo || '' }), l.paraQuando && root.SolComum ? h('span', { class: 'sub', text: 'Para quando: ' + root.SolComum.paraQuandoTxt(l.paraQuando) }) : null, l.situacao === null ? C.selo('Fora do SC9', 'alta') : null),
         h('td', null, l.pedidoPor || '—', l.conta ? h('span', { class: 'sub', text: 'login ' + l.conta }) : null), h('td', { text: filialDe(l) || '—' }), h('td', null, C.selo(C.NIVEL[l.nivel], l.nivel)), h('td', { text: C.MOTIVO[l.motivo] ? C.MOTIVO[l.motivo].replace(' (explique na observação)', '') : '—' }),
-        h('td', null, C.dataHora(l.criadoEm), h('span', { class: 'sub', text: 'há ' + C.duracao(l.criadoEm) })), h('td', null, C.selo(C.STATUS[l.status], l.status)), h('td', { text: l.responsavel || '—', class: l.responsavel ? '' : 'mudo' }))))));
+        h('td', null, C.dataHora(l.criadoEm), h('span', { class: 'sub', text: 'há ' + C.duracao(l.criadoEm) })), root.GestaoUI ? [root.GestaoUI.celulaStatus(l), root.GestaoUI.celulaSetor(l)] : h('td', null, C.selo(C.STATUS[l.status], l.status)), h('td', { text: l.responsavel || '—', class: l.responsavel ? '' : 'mudo' }))))));
   }
   function gaveta(l) {
     const fecha = () => { estado.aberta = null; estado.gavAnim = null; desenhar(); };
     const ativo = ATIVOS.includes(l.status), ocupado = estado.salvando === l.id, s = l.situacao;
+    const noSetor = Boolean(l.gestao && l.gestao.setor); // já está com um setor: aprovar/atender/concluir passam pelo bloco "Encaminhar solicitação" (registro de quem, quando e confirmação)
     const abre = estado.gavAnim !== l.id ? ' abre' : ''; estado.gavAnim = l.id;
     const bt = (st, rotulo, cls) => h('button', { class: 'btn peq ' + (cls || ''), type: 'button', disabled: ocupado, onclick: () => responder(l, st) }, rotulo);
     return [h('div', { class: 'gaveta-fundo' + abre, onclick: fecha }),
@@ -376,13 +422,14 @@
             [['Vendedora', (l.pedidoPor || '—') + (l.conta ? ' (login ' + l.conta + ')' : ' (só informou o nome)')], ['Filial', filialDe(l) || '—'], ['Solicitado', C.dataHora(l.criadoEm) + ' (há ' + C.duracao(l.criadoEm) + ')'], ['Responsável', l.responsavel || 'ninguém assumiu'], ['Motivo', C.MOTIVO[l.motivo] || '—'], ['Para quando', root.SolComum ? root.SolComum.paraQuandoTxt(l.paraQuando) || 'Não informado' : '—'], ['Observação', l.observacao || '—']].map(([t, v]) => h('div', null, h('span', { text: t }), h('b', { text: v })))),
             (l.historico || []).filter((x) => x.acao === 'reforco').map((x) => h('p', { class: 'mudo peq', style: 'margin-top:8px', text: 'Reforço de ' + (x.por || '—') + ' (' + C.dataHora(x.em) + ')' + (x.texto ? ': ' + x.texto : '') }))),
           l.resposta ? h('div', { class: 'cx-situacao', style: 'background:var(--azul-claro);color:var(--azul-escuro)' }, h('b', { text: 'Última resposta para a vendedora: ' }), l.resposta) : null,
+          root.GestaoUI ? root.GestaoUI.blocoGaveta(l) : null,
           ativo ? h('div', { style: 'display:flex;flex-direction:column;gap:14px' },
             h('button', { class: 'btn', type: 'button', disabled: ocupado, onclick: () => assumir(l) }, ic('usuarioCheck'), l.responsavel ? 'Assumir para mim' : 'Assumir este pedido'),
             h('div', null, h('label', { class: 'rotulo', for: 'r-' + l.id, text: 'Resposta para a vendedora (ela vê)' }), h('textarea', { id: 'r-' + l.id, class: 'entrada', maxlength: '300', placeholder: 'Ex.: aprovado, separando agora; sai hoje às 16h', oninput: (ev) => { estado.respostas[l.id] = ev.target.value; } }, estado.respostas[l.id] || '')),
-            h('div', { class: 'botoes-status' }, l.status !== 'em_analise' ? bt('em_analise', 'Em análise') : null, l.status !== 'aprovada' ? bt('aprovada', 'Aprovar', 'verde') : null, l.status !== 'em_atendimento' ? bt('em_atendimento', 'Em atendimento') : null, bt('concluida', 'Concluir', 'primario'), bt('nao_aprovada', 'Não aprovar', 'perigo')),
+            h('div', { class: 'botoes-status' }, !noSetor && l.status !== 'em_analise' ? bt('em_analise', 'Em análise') : null, !noSetor && l.status !== 'aprovada' ? bt('aprovada', 'Aprovar', 'verde') : null, !noSetor && l.status !== 'em_atendimento' ? bt('em_atendimento', 'Em atendimento') : null, !noSetor ? bt('concluida', 'Concluir', 'primario') : null, bt('nao_aprovada', 'Não aprovar', 'perigo')),
             h('div', null, h('label', { class: 'rotulo', for: 'i-' + l.id, text: 'Comentário interno (só a equipe vê)' }), h('textarea', { id: 'i-' + l.id, class: 'entrada', maxlength: '300', placeholder: 'Ex.: falei com o separador, falta 1 item', oninput: (ev) => { estado.internos[l.id] = ev.target.value; } }, estado.internos[l.id] || ''), h('button', { class: 'btn peq', type: 'button', style: 'margin-top:8px', disabled: ocupado, onclick: () => comentar(l) }, ic('comentario'), 'Salvar comentário'))) : null,
           h('div', null, h('p', { class: 'bloco-titulo', text: 'Histórico de alterações' }), h('ol', { class: 'hist' }, (l.historico || []).slice().reverse().map((x) => h('li', { class: x.acao === 'interno' ? 'interno' : '' },
-            h('span', { class: 'hora', text: C.dataHora(x.em) }), ' ', h('b', { text: (ACAO[x.acao] || x.acao) + (x.acao === 'status' && x.status ? ': ' + C.STATUS[x.status] : x.acao === 'assumir' && x.status ? ' (em análise)' : '') }), x.por ? h('span', { class: 'quem', text: ' · ' + x.por }) : null, x.texto ? ' · ' + x.texto : '')))))) ];
+            h('span', { class: 'hora', text: C.dataHora(x.em) }), ' ', h('b', { text: (ACAO[x.acao] || x.acao) + (x.acao === 'status' && x.status ? ': ' + C.STATUS[x.status] : x.acao === 'assumir' && x.status ? ' (em análise)' : '') }), x.por ? h('span', { class: 'quem', text: ' · ' + x.por }) : null, root.GestaoUI && root.GestaoUI.detalheEvento(x) ? h('span', { class: 'mudo', text: ' · ' + root.GestaoUI.detalheEvento(x) }) : null, x.texto ? ' · ' + x.texto : '')))))) ];
   }
   function cartaoLink() {
     const url = urlDoLink();
@@ -419,12 +466,14 @@
     const y = root.scrollY;
     const gav = root.document.querySelector('.gaveta-corpo'), gavY = gav ? gav.scrollTop : 0, gavNome = gav ? gav.parentNode.getAttribute('aria-label') : '';
     const ativo = root.document.activeElement, cursor = ativo && ativo.tagName === 'TEXTAREA' ? [ativo.selectionStart, ativo.selectionEnd] : null;
-    const logado = estado.sessao && estado.sessao.pode;
+    const soSetor = Boolean(estado.sessao && estado.sessao.setor && !estado.sessao.pode); // responsável de setor sem o acesso "Ocorrências": só a fila do setor dele
+    const logado = estado.sessao && (estado.sessao.pode || soSetor);
     const topo = h('header', { class: 'topo' }, h('div', { class: 'topo-in' }, C.marca('Painel da logística'),
-      estado.sessao && estado.sessao.authed ? h('div', { class: 'topo-lado' }, h('a', { class: 'btn peq', href: '/fechamento-dia.html' }, ic('caminhao'), 'Fechamento do dia'), h('a', { class: 'btn peq', href: '/expedicao.html' }, ic('pacote'), 'Painel da Expedição'), estado.sessao.admin ? h('button', { class: 'btn peq', type: 'button', onclick: () => { estado.mostraLink = !estado.mostraLink; desenhar(); } }, ic('link'), 'Link das vendedoras') : null, h('span', { class: 'mudo peq', text: estado.sessao.nome || 'Conta' }), h('button', { class: 'btn peq', type: 'button', onclick: sair }, ic('sair'), 'Sair')) : null));
+      estado.sessao && estado.sessao.authed ? h('div', { class: 'topo-lado' }, h('a', { class: 'btn peq', href: '/fechamento-dia.html' }, ic('caminhao'), 'Fechamento do dia'), h('a', { class: 'btn peq', href: '/expedicao.html' }, ic('pacote'), 'Painel da Expedição'), estado.sessao.admin ? h('button', { class: 'btn peq', type: 'button', onclick: () => { estado.mostraLink = !estado.mostraLink; desenhar(); } }, ic('link'), 'Link das vendedoras') : null, root.GestaoUI ? root.GestaoUI.sino() : null, h('span', { class: 'mudo peq', text: estado.sessao.nome || 'Conta' }), h('button', { class: 'btn peq', type: 'button', onclick: sair }, ic('sair'), 'Sair')) : null));
     let corpo;
     if (!estado.sessao) corpo = h('main', { class: 'pagina' }, C.esqueleto(3));
     else if (!logado) corpo = telaLogin();
+    else if (soSetor && root.GestaoUI) corpo = root.GestaoUI.telaSoSetor();
     else {
       const d = estado.dados, linhas = d ? ordenadas() : [];
       const sol = root.SolicitacoesUI ? root.SolicitacoesUI.tela(estado.aba, ctxSolic) : null; // abas "Caixa de entrada" e "Dashboard"
@@ -434,6 +483,7 @@
         faixaSc9(),
         faixaAvisos(),
         root.PainelExtras ? root.PainelExtras.faixas(ctxExtras) : null,
+        root.GestaoUI ? root.GestaoUI.painelNotificacoes() : null,
         abas(),
         estado.erro ? h('div', { class: 'erro', role: 'alert' }, ic('alerta'), estado.erro) : null,
         estado.mostraLink && estado.sessao.admin ? cartaoLink() : null,
@@ -443,8 +493,12 @@
         estado.aba === 'bloqueados' && root.PainelExtras ? root.PainelExtras.resumoBloqueios() : null,
         estado.aba === 'bloqueados' && root.BloqueadosUI ? root.BloqueadosUI.tela(ctxBloqueados) : null,
         estado.aba === 'avisos' ? telaAvisos() : estado.aba === 'exportar' ? (d ? telaExportar(linhas) : C.esqueleto(2)) : estado.aba === 'acessos' && estado.sessao.admin ? [telaAcessos(), cartaoConsultas()] : null,
+        estado.aba === 'setores' && root.GestaoUI ? root.GestaoUI.telaSetores() : null,
+        estado.aba === 'minhafila' && root.GestaoUI ? root.GestaoUI.telaMinhaFila() : null,
+        estado.aba === 'gestaocfg' && root.GestaoUI ? root.GestaoUI.telaConfig() : null,
+        estado.aba !== 'fila' || !root.GestaoUI || !root.GestaoUI.eu() || root.GestaoUI.eu().papel !== 'lider' ? null : root.GestaoUI.faixa(estado.filtro.grupo, (g) => { estado.filtro = Object.assign({}, VAZIO, g ? { grupo: g } : {}); desenhar(); }), // 9 indicadores clicáveis da central de gestão
         estado.aba !== 'fila' ? null : d ? indicadores() : C.esqueleto(2),
-        estado.aba !== 'fila' ? null : d ? h('section', { class: 'card' }, h('div', { class: 'card-titulo' }, h('h2', { text: 'Solicitações' }), h('span', { class: 'mudo peq', text: linhas.length + (algumFiltro() ? ' de ' + todas().length : '') + (todas().length === 1 ? ' solicitação' : ' solicitações') })), barraFiltros(), h('div', { style: 'margin-top:14px' }, tabela(linhas))) : null);
+        estado.aba !== 'fila' ? null : d ? h('section', { class: 'card' }, h('div', { class: 'card-titulo' }, h('h2', { text: 'Solicitações' }), h('span', { class: 'mudo peq', text: linhas.length + (algumFiltro() ? ' de ' + todas().length : '') + (todas().length === 1 ? ' solicitação' : ' solicitações') })), barraFiltros(), h('div', { style: 'margin-top:14px' }, tabela(linhas)), maisFinalizadas()) : null);
     }
     const ab = logado && estado.dados && estado.aberta ? todas().find((x) => x.id === estado.aberta) : null;
     const av = logado && estado.avisos && estado.avisoAberto ? todosAvisos().find((x) => x.id === estado.avisoAberto) : null;
@@ -456,7 +510,14 @@
     if (foco) { const e = root.document.getElementById(foco); if (e && e.focus) { e.focus({ preventScroll: true }); if (cursor && e.setSelectionRange) e.setSelectionRange(cursor[0], cursor[1]); } }
   }
 
-  root.setInterval(() => { if (!root.document.hidden) carregar(true); }, 20000);
+  // Central de gestão: pontes com o painel. O resumo leve (ETag/304) tem o relógio dele em gestao-ui.js: 60 s, só com a aba visível.
+  const ctxGestao = {
+    redesenhar: () => desenhar(), sessao: () => estado.sessao, aba: () => estado.aba, todas: () => todas(), enviar: (l, corpo, aviso) => enviarAcao(l, corpo, aviso),
+    irPara: (a) => { estado.aba = a; estado.aberta = null; if (root.GestaoUI && ['setores', 'minhafila', 'gestaocfg'].includes(a)) root.GestaoUI.aoAbrirAba(a); desenhar(); },
+    abrir: (protocolo, pedido, id) => { const l = todas().find((x) => (id && x.id === id) || (protocolo && x.protocolo === protocolo) || x.pedido === pedido); if (l) { estado.aba = 'fila'; estado.aberta = l.id; estado.gavAnim = null; desenhar(); } else C.toast('Esta solicitação não está na lista carregada (as concluídas mais antigas saem da tela, mas ficam no histórico).', 'erro'); }
+  };
+  if (root.GestaoUI) root.GestaoUI.iniciar(ctxGestao);
+  root.setInterval(() => { if (!root.document.hidden) carregar(true); }, 60000);
   root.document.addEventListener('visibilitychange', () => { if (!root.document.hidden) carregar(true); });
   root.document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && (estado.aberta || estado.avisoAberto)) { estado.aberta = null; estado.avisoAberto = null; estado.gavAnim = null; desenhar(); } });
   (async () => { await carregarSessao(); desenhar(); await carregar(); carregarLink(); })();

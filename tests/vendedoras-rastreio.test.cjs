@@ -116,7 +116,7 @@ test('prioridades: protocolo, motivo, 4 níveis, não duplica, assume, comenta, 
   r = P.aplicar(r.linhas, { acao: 'status', id, status: 'aprovada', resposta: 'aprovado, separando agora' }, 'eva', t0 + 2000);
   assert.deepEqual([r.linhas[0].status, r.linhas[0].resposta, r.linhas[0].respondidoPor], ['aprovada', 'aprovado, separando agora', 'eva']);
   r = P.aplicar(r.linhas, { acao: 'status', id, status: 'em_atendimento' }, 'eva', t0 + 2500);
-  r = P.aplicar(r.linhas, { acao: 'status', id, status: 'concluida', resposta: 'separado, sai às 16h' }, 'eva', t0 + 2800);
+  r = P.aplicar(r.linhas, { acao: 'status', id, status: 'concluida', resposta: 'separado, sai às 16h', confirmar: true }, 'eva', t0 + 2800);
   assert.equal(r.linhas[0].status, 'concluida');
   assert.ok(P.aplicar(r.linhas, { acao: 'assumir', id }, 'eva', t0 + 2900).erro, 'finalizado não se assume');
   // o histórico completo fica para a equipe; a vendedora recebe só o que aconteceu, sem nomes nem comentário interno
@@ -147,7 +147,7 @@ test('prioridades: protocolo, motivo, 4 níveis, não duplica, assume, comenta, 
 
 test('servidor: link das vendedoras, rastreio sem vazar dados, pedido de prioridade com limites e painel da equipe', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sc9-vend-'));
-  for (const name of ['server.js', 'stock-position.js', 'inventory-integrity.js', 'atraso-historico.js', 'ocorrencias-store.js', 'ocorrencias-lookup.js', 'ocorrencias.js', 'consolidado.js', 'rastreio.js', 'prioridades-store.js', 'para-quando.js', 'solicitacoes-store.js', 'vendedoras-contas.js', 'central.css', 'central-ui.js', 'vendedoras.html', 'vendedoras.js', 'prioridades.html', 'prioridades.js']) fs.copyFileSync(path.join(__dirname, '..', name), path.join(dir, name));
+  for (const name of ['server.js', 'stock-position.js', 'inventory-integrity.js', 'atraso-historico.js', 'ocorrencias-store.js', 'ocorrencias-lookup.js', 'ocorrencias.js', 'consolidado.js', 'rastreio.js', 'prioridades-store.js', 'gestao-core.js', 'gestao-servidor.js', 'para-quando.js', 'solicitacoes-store.js', 'vendedoras-contas.js', 'central.css', 'central-ui.js', 'vendedoras.html', 'vendedoras.js', 'prioridades.html', 'prioridades.js']) fs.copyFileSync(path.join(__dirname, '..', name), path.join(dir, name));
   const data = path.join(dir, 'data'); fs.mkdirSync(data);
   const hoje = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo' }).format(new Date());
   fs.writeFileSync(path.join(data, 'latest.json'), JSON.stringify(snap([
@@ -214,7 +214,7 @@ test('servidor: link das vendedoras, rastreio sem vazar dados, pedido de priorid
     assert.equal((await call('/api/prioridades', { id, acao: 'interno', texto: 'falta 1 item' }, eva)).status, 200);
     r = await call('/api/vendedoras/prioridades?ids=' + id + '&k=' + k);
     assert.equal(r.data.meus[0].status, 'em_analise'); assert.ok(!JSON.stringify(r.data).includes('falta 1 item') && !JSON.stringify(r.data).includes('eva'), 'comentário interno e nome da equipe não vão para a vendedora');
-    r = await call('/api/prioridades', { id, status: 'concluida', resposta: 'separado, sai às 16h' }, eva);
+    r = await call('/api/prioridades', { id, status: 'concluida', resposta: 'separado, sai às 16h', confirmar: true }, eva);
     assert.equal(r.status, 200); assert.equal(r.data.ativos.length, 0); assert.equal(r.data.demais[0].respondidoPor, 'eva');
     r = await call('/api/vendedoras/prioridades?ids=' + id + '&k=' + k);
     assert.equal(r.data.meus[0].resposta, 'separado, sai às 16h'); assert.equal(r.data.meus[0].status, 'concluida');

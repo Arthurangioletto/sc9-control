@@ -81,7 +81,9 @@
   /* ---------- textos do negócio ---------- */
   const NIVEL = { normal: 'Normal', media: 'Média', alta: 'Alta', urgente: 'Urgente' };
   const NIVEL_DICA = { normal: 'Sem pressa', media: 'Neste dia', alta: 'Hoje', urgente: 'Agora' };
-  const STATUS = { recebida: 'Recebida', em_analise: 'Em análise', aprovada: 'Aprovada', em_atendimento: 'Em atendimento', concluida: 'Concluída', nao_aprovada: 'Não aprovada' };
+  const STATUS = { recebida: 'Recebida', em_analise: 'Em análise', aprovada: 'Aprovada', em_atendimento: 'Em atendimento', concluida: 'Concluída', nao_aprovada: 'Não aprovada',
+    // central de gestão de prioridades (a vendedora só recebe os seis primeiros mais aguardando_retorno)
+    aguardando_encaminhamento: 'Aguardando encaminhamento', encaminhada: 'Encaminhada ao setor', aguardando_aceite: 'Aguardando aceite do responsável', com_pendencia: 'Com pendência', aguardando_retorno: 'Aguardando retorno' };
   const MOTIVO = { cliente_aguardando: 'Cliente esperando o pedido', prazo_combinado: 'Prazo combinado com o cliente', cliente_importante: 'Cliente estratégico', erro_nosso: 'Atraso por erro nosso', retirada: 'Cliente vai retirar', outro: 'Outro (explique na observação)' };
   const TIPO_AVISO = { endereco: 'Cliente mudou o endereço de entrega', retirada: 'Cliente vai retirar / mudou a retirada', transportadora: 'Trocar a transportadora', cancelar: 'Cliente pediu para cancelar ou segurar o pedido', produto: 'Problema ou dúvida com os itens do pedido', outro: 'Outra informação' };
   const STATUS_AVISO = { recebido: 'Recebido', em_andamento: 'Em andamento', resolvido: 'Resolvido' };

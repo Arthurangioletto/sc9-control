@@ -19,7 +19,7 @@
   const estado = {
     tela: telaInicial(), modal: null, historico: false, comoAberto: {}, filtroMinhas: 'abertas', tipoMinhas: '', digitado: '', consulta: null, varios: null, carregando: false, erro: '', atualizadoEm: null, consultadoEm: '', semConexao: false, atualizando: false, etagPedido: { pedido: '', etag: '' },
     f: { pedido: '', nivel: '', pq: { tipo: '', data: '' }, motivo: '', observacao: '', nome: lerLS(LS.nome, ''), etapa: 'form', previa: null, buscando: false, enviando: false, erro: '', enviada: null },
-    prio: null, prioErro: '', visao: 'minhas', aberta: null,
+    prio: null, prioErro: '', respPrio: {}, visao: 'minhas', aberta: null,
     a: { pedido: '', tipo: '', texto: '', nome: lerLS(LS.nome, ''), previa: null, buscando: false, enviando: false, erro: '', enviado: null },
     avisos: null, avisosErro: '', sub: 'todas', abertoAviso: null,
     seguindo: lerLS(LS.seguindo, []), seguindoEstado: {}, seguindoCarregando: false, // pedidos que ela acompanha NESTE aparelho: [{ pedido, cliente, visto }]
@@ -668,7 +668,36 @@
   }
   const cartaoSolicitacao = (l) => h('button', { class: 'cartao-lista nv-' + l.nivel, type: 'button', onclick: () => { estado.aberta = l.id; desenhar(); } },
     h('div', { class: 'l1' }, h('b', { class: 'num', text: 'Pedido ' + l.pedido }), C.selo(C.NIVEL[l.nivel], l.nivel), C.selo(C.STATUS[l.status], l.status), l.reforco ? C.selo('Você reforçou', 'normal', true) : null, h('span', { class: 'mudo peq', style: 'margin-left:auto', text: l.protocolo || '' })),
-    h('div', { class: 'l2' }, h('span', { text: 'Pedida em ' + C.dataHora(l.criadoEm) }), h('span', { text: 'Atualizada há ' + C.duracao(l.atualizadoEm || l.criadoEm) }), l.resposta ? h('span', { style: 'color:var(--tinta-2)', text: 'Equipe: ' + l.resposta }) : null, l.foraDoSc9 ? h('span', { class: 'aguarde', text: 'Este pedido ainda não está no sistema: a equipe foi avisada para atualizar os dados.' }) : null, ['recebida', 'em_analise'].includes(l.status) ? h('span', { class: 'aguarde', text: 'Aguarde: a equipe da logística ainda vai analisar.' }) : null));
+    h('div', { class: 'l2' }, h('span', { text: 'Pedida em ' + C.dataHora(l.criadoEm) }), h('span', { text: 'Atualizada há ' + C.duracao(l.atualizadoEm || l.criadoEm) }), l.resposta ? h('span', { style: 'color:var(--tinta-2)', text: 'Equipe: ' + l.resposta }) : null, l.foraDoSc9 ? h('span', { class: 'aguarde', text: 'Este pedido ainda não está no sistema: a equipe foi avisada para atualizar os dados.' }) : null, ['recebida', 'em_analise'].includes(l.status) ? h('span', { class: 'aguarde', text: 'Aguarde: a equipe da logística ainda vai analisar.' }) : null, l.retorno && l.retorno.setor && l.status !== 'concluida' ? h('span', { text: 'Setor responsável: ' + l.retorno.setor }) : null, l.status === 'aguardando_retorno' ? h('span', { class: 'aguarde', text: 'A logística precisa de uma resposta sua: toque para responder.' }) : null));
+  // Retorno da central de gestão: o que a vendedora precisa saber, em linguagem simples (sem nomes nem observações internas).
+  async function enviarRespostaPrio(l) {
+    const r = estado.respPrio[l.id] || (estado.respPrio[l.id] = { texto: '', enviando: false, erro: '' });
+    if (r.texto.trim().length < 1) { r.erro = 'Escreva a sua resposta.'; return desenhar(); }
+    r.enviando = true; r.erro = ''; desenhar();
+    try {
+      await api('/api/vendedoras/prioridade/resposta', { method: 'POST', body: JSON.stringify({ id: l.id, ids: lerLS(LS.meus, []), nome: estado.conta ? estado.conta.nome : lerLS(LS.nome, ''), texto: r.texto.trim() }) });
+      r.texto = ''; C.toast('Resposta enviada para a logística.'); await carregarPrioridades(true);
+    } catch (e) { r.erro = e.message || 'Não consegui enviar agora.'; }
+    r.enviando = false; desenhar();
+  }
+  function blocoRetorno(l) {
+    const r = l.retorno; if (!r) return null;
+    const dec = r.decisao === 'aprovada' ? 'Prioridade aprovada' + (r.decisaoEm ? ' em ' + C.dataHora(r.decisaoEm) : '') : r.decisao === 'recusada' ? 'Prioridade não aprovada' + (r.decisaoEm ? ' em ' + C.dataHora(r.decisaoEm) : '') : 'Aguardando a análise da logística';
+    const conversa = (l.historico || []).filter((x) => x.de);
+    const rp = estado.respPrio[l.id] || { texto: '', enviando: false, erro: '' };
+    return h('div', { class: 'gx-ret', 'aria-label': 'Andamento da sua solicitação' },
+      h('p', { class: 'bloco-titulo', text: 'Andamento' }),
+      h('div', { class: 'resumo-lista', style: 'margin-top:0' }, [['Solicitação recebida', C.dataHora(r.recebidaEm)], ['Decisão da logística', dec], ['Setor responsável', r.setor || 'Ainda não definido'], ['Situação', r.situacao], ['Última atualização', C.dataHora(r.atualizadoEm)]].map(([t, v]) => h('div', null, h('span', { text: t }), h('b', { text: v })))),
+      r.justificativa ? h('div', { class: 'aviso' }, ic('comentario'), h('div', null, h('b', { style: 'display:block', text: 'Por quê' }), r.justificativa)) : null,
+      r.conclusao ? h('div', { class: 'ok' }, ic('okCirculo'), h('div', null, h('b', { style: 'display:block', text: 'Solicitação concluída em ' + C.dataHora(r.conclusao.em) }), r.conclusao.texto)) : null,
+      r.aguardaVoce ? h('div', { class: 'aviso' }, ic('alerta'), h('div', null, h('b', { style: 'display:block', text: 'A logística precisa de uma resposta sua' }), r.pergunta || '')) : null,
+      conversa.length ? h('div', { style: 'display:grid;gap:8px' }, conversa.map((x) => h('div', { class: 'gx-balao' + (x.de === 'voce' ? ' voce' : '') }, h('span', { class: 'mudo peq', style: 'display:block', text: (x.de === 'voce' ? 'Você' : 'Logística') + ' · ' + C.dataHora(x.em) }), x.texto))) : null,
+      ['concluida', 'nao_aprovada'].includes(l.status) || l.reforco ? null : h('div', null,
+        h('label', { class: 'rotulo', for: 'rp-' + l.id, text: r.aguardaVoce ? 'Sua resposta' : 'Quer acrescentar algo? (a logística lê)' }),
+        h('textarea', { id: 'rp-' + l.id, class: 'entrada', maxlength: '500', placeholder: 'Escreva aqui', oninput: (ev) => { (estado.respPrio[l.id] = estado.respPrio[l.id] || { texto: '', enviando: false, erro: '' }).texto = ev.target.value; } }, rp.texto),
+        rp.erro ? h('div', { class: 'erro', role: 'alert', style: 'margin-top:8px' }, ic('alerta'), rp.erro) : null,
+        h('button', { class: 'btn peq' + (r.aguardaVoce ? ' primario' : ''), style: 'margin-top:8px', type: 'button', disabled: rp.enviando, onclick: () => enviarRespostaPrio(l) }, ic('enviar'), rp.enviando ? 'Enviando…' : 'Enviar')));
+  }
   function gavetaSolicitacao(l) {
     const fecha = () => { estado.aberta = null; estado.gavAnim = null; desenhar(); };
     const abre = estado.gavAnim !== l.id ? ' abre' : ''; estado.gavAnim = l.id;
@@ -678,6 +707,7 @@
         h('div', { class: 'gaveta-corpo' },
           l.foraDoSc9 ? h('div', { class: 'aviso' }, ic('atualizar'), h('div', null, h('b', { text: 'Este pedido ainda não está no sistema. ' }), 'A equipe foi avisada para atualizar os dados. Quando ele entrar, o andamento aparece em "Acompanhar pedidos".')) : null,
           h('div', { class: 'resumo-lista', style: 'margin-top:0' }, [['Motivo', C.MOTIVO[l.motivo] || '—'], ['Para quando', root.SolComum.paraQuandoTxt(l.paraQuando) || 'Não informado'], ['Pedida em', C.dataHora(l.criadoEm)], ['Observação', l.observacao || '—'], ['Última atualização', C.dataHora(l.atualizadoEm)]].map(([t, v]) => h('div', null, h('span', { text: t }), h('b', { text: v })))),
+          blocoRetorno(l),
           l.resposta ? h('div', { class: 'ok', style: 'background:var(--azul-claro);border-color:var(--azul-borda);color:var(--azul-escuro)' }, ic('comentario'), h('div', null, h('b', { style: 'display:block', text: 'Resposta da logística' }), l.resposta)) : null,
           h('div', null, h('p', { class: 'bloco-titulo', text: 'Histórico' }), h('ol', { class: 'hist', 'aria-label': 'Histórico da solicitação' }, (l.historico || []).slice().reverse().map((x) => h('li', null, h('span', { class: 'hora', text: C.dataHora(x.em) }), ' ', h('b', { text: x.status ? C.STATUS[x.status] || x.status : '' }), x.texto ? (x.status ? ' · ' : '') + x.texto : ''))))))];
   }
@@ -702,7 +732,7 @@
   const FINAIS_MINHAS = ['concluida', 'negada', 'nao_aprovada', 'aprovada', 'resolvido'];
   function itensComResposta() {
     const SV = root.SolicitacoesVend, lista = [];
-    const pos = (tipo, l) => { if (l && l.id && (l.resposta || FINAIS_MINHAS.includes(l.status) || l.status === 'aguardando_vendedora' || (l.mensagens || []).some((m) => m.de === 'equipe'))) lista.push({ chave: tipo + ':' + l.id, quando: l.atualizadoEm || l.criadoEm || '' }); };
+    const pos = (tipo, l) => { if (l && l.id && (l.resposta || FINAIS_MINHAS.includes(l.status) || (l.retorno && l.retorno.visivel) || l.status === 'aguardando_vendedora' || (l.mensagens || []).some((m) => m.de === 'equipe'))) lista.push({ chave: tipo + ':' + l.id, quando: l.atualizadoEm || l.criadoEm || '' }); };
     ((estado.prio && estado.prio.meus) || []).forEach((l) => pos('p', l)); ((estado.avisos && estado.avisos.meus) || []).forEach((l) => pos('a', l)); (SV ? SV.todas() : []).forEach((l) => pos('s', l));
     return lista;
   }
@@ -733,7 +763,7 @@
   root.setInterval(atualizarEmSilencio, 60000);
 
   /* ---------- Minhas: uma lista só (prioridades + avisos + solicitações da Central) ---------- */
-  const PRIO_ATIVAS = ['recebida', 'em_analise', 'aprovada', 'em_atendimento'];
+  const PRIO_ATIVAS = ['recebida', 'em_analise', 'aprovada', 'em_atendimento', 'aguardando_retorno'];
   const TIPOS_MINHAS = [['', 'Tudo'], ['prioridades', 'Prioridades'], ['avisos', 'Avisos à expedição'], ['solic', 'Solicitações à logística']];
   function itensMinhas() {
     const SV = root.SolicitacoesVend, itens = [];
