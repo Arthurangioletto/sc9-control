@@ -40,7 +40,7 @@ const TIPOS = {
   // Entrada única "O que você precisa?" (ondas 1 e 2): acrescentados sem mexer nos tipos acima. lote = aceita vários pedidos (pedidos[]) num protocolo só.
   sair_hoje: { rotulo: 'Sair hoje (pressa, liberar, prioridade)', pedido: true, lote: true, area: 'estoque', sla: 60 },
   saida_especial: { rotulo: 'Saída especial (retirada, Sedex, motoboy, outra transportadora, saída pela filial)', pedido: true, lote: true, area: 'expedicao', sla: 60 },
-  subir_pedido: { rotulo: 'Subir um pedido (PV)', pedido: false, area: 'faturamento', sla: 120 },
+  subir_pedido: { rotulo: 'Enviar pedido novo (PV)', pedido: false, area: 'faturamento', sla: 120 },
   falta_item: { rotulo: 'Falta de item', pedido: true, lote: true, area: 'estoque', sla: 60 },
   erro_pedido: { rotulo: 'Erro ou revisão do pedido', pedido: true, lote: true, area: 'expedicao', sla: 120 }
 };
@@ -373,7 +373,7 @@ function novoProtocolo(linhas, agora) {
 const add = (l, h) => { l.historico = l.historico.concat([Object.assign({ texto: '', status: '', prioridade: '', area: '' }, h)]).slice(-MAX_HISTORICO); };
 
 // ---- cancelamento esperto --------------------------------------------------------------------------------------------------------------
-// Em que ponto está o pedido, a partir do rastreio (rastreio.js montarRastreio). Pedido fora do SC9 = nao_achado.
+// Em que ponto está o pedido, a partir do rastreio (rastreio.js montarRastreio). Pedido fora do sistema = nao_achado.
 function etapaDoRastreio(r) {
   if (!r || !r.achado) return r && r.bloqueio ? 'bloqueado' : 'nao_achado'; // bloqueado = está no Protheus, mas com bloqueio de crédito/estoque (não é separado)
   const feita = (cod) => (r.etapas || []).some((e) => e.cod === cod && e.estado === 'feita');

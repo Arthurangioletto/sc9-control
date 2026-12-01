@@ -61,11 +61,11 @@ test('etapa inferida: só a que está feita por dedução da seguinte (sem confi
   assert.equal(require('../solicitacoes-store.js').etapaDoRastreio(r), 'despachado');
 });
 
-test('tela: etapa deduzida mostra "Concluída (deduzida pela etapa seguinte)" com visual próprio e sem texto de servidor em HTML', () => {
+test('tela: etapa deduzida mostra "Concluído (sem horário)" com visual próprio e sem texto de servidor em HTML', () => {
   const v = ler('vendedoras.js'), css = ler('central.css');
-  assert.match(v, /e\.inferida \? 'Concluída \(deduzida pela etapa seguinte\)'/);
-  assert.match(v, /e\.estado \+ \(e\.inferida \? ' inferida' : ''\)/);
-  assert.match(css, /\.orbe\.feita\.inferida/); assert.match(css, /\.tempo li\.feita\.inferida/);
+  assert.match(v, /e\.inferida \? 'Concluído \(sem horário\)'/);
+  assert.match(v, /'ped-passo ' \+ e\.estado \+ \(e\.inferida \? ' inferida' : ''\)/);
+  assert.match(css, /\.orbe\.feita\.inferida/); assert.match(css, /\.ped-passo\.feita\.inferida/);
   assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(/.test(v + ler('vendedoras-auto.js')));
 });
 

@@ -10,11 +10,11 @@
   const gravarLS = (k, v) => { try { root.localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* sem armazenamento: segue sem lembrar */ } };
   const LIMITE_BASE_VELHA_H = 10; // carga do SC9 mais velha que isso fica em destaque
 
-  // Primeira tela: "Início" (entrada única). Um link com ?pedido= abre direto o rastreio, e ?aba= leva aos caminhos antigos (prioridade, avisar, solicitar...).
+  // Primeira tela: "Acompanhar" (uma ação óbvia: digitar o pedido). Um link com ?pedido= abre direto o rastreio; ?aba=inicio abre "Pedir ajuda" e ?aba= leva aos caminhos antigos (prioridade, avisar, solicitar...).
   const ABAS_VALIDAS = ['inicio', 'rastrear', 'prioridade', 'avisar', 'solicitar', 'minhas', 'exportar', 'conta', 'bloqueados'];
-  function telaInicial() { const q = new URLSearchParams(root.location.search), a = q.get('aba'); return ABAS_VALIDAS.includes(a) ? a : q.get('pedido') ? 'rastrear' : 'inicio'; }
+  function telaInicial() { const q = new URLSearchParams(root.location.search), a = q.get('aba'); return ABAS_VALIDAS.includes(a) ? a : 'rastrear'; }
   const estado = {
-    tela: telaInicial(), comoAberto: {}, filtroMinhas: 'abertas', tipoMinhas: '', digitado: '', consulta: null, varios: null, carregando: false, erro: '', atualizadoEm: null, consultadoEm: '', semConexao: false, atualizando: false, etagPedido: { pedido: '', etag: '' },
+    tela: telaInicial(), modal: null, historico: false, comoAberto: {}, filtroMinhas: 'abertas', tipoMinhas: '', digitado: '', consulta: null, varios: null, carregando: false, erro: '', atualizadoEm: null, consultadoEm: '', semConexao: false, atualizando: false, etagPedido: { pedido: '', etag: '' },
     f: { pedido: '', nivel: '', pq: { tipo: '', data: '' }, motivo: '', observacao: '', nome: lerLS(LS.nome, ''), etapa: 'form', previa: null, buscando: false, enviando: false, erro: '', enviada: null },
     prio: null, prioErro: '', visao: 'minhas', aberta: null,
     a: { pedido: '', tipo: '', texto: '', nome: lerLS(LS.nome, ''), previa: null, buscando: false, enviando: false, erro: '', enviado: null },
@@ -46,6 +46,7 @@
     const url = root.URL.createObjectURL(await r.blob()), a = h('a', { href: url, download: nome, style: 'display:none' });
     root.document.body.appendChild(a); a.click(); a.remove(); root.setTimeout(() => root.URL.revokeObjectURL(url), 4000);
   }
+  const focar = (id) => root.setTimeout(() => { const x = root.document.getElementById(id); if (x && x.focus) x.focus(); }, 30);
   const hojeISO = () => C.diaSP(new Date().toISOString());
   const soNumeros = (t) => String(t || '').replace(/\D/g, '').replace(/^0+/, '');
   const idadeBaseH = () => (estado.atualizadoEm ? (Date.now() - new Date(estado.atualizadoEm).getTime()) / 36e5 : 0);
@@ -148,8 +149,8 @@
       h('div', { class: 'card-titulo' }, h('h2', { text: 'Pedidos que você acompanha' }), h('span', { class: 'mudo peq', text: mudaram ? mudaram + (mudaram === 1 ? ' mudou' : ' mudaram') + ' desde a última vez' : 'nada mudou desde a última vez' })),
       h('div', { class: 'seg-lista' }, estado.seguindo.map((s) => { const r = estado.seguindoEstado[s.pedido], mdd = mudou(s.pedido);
         return h('div', { class: 'seg-card tilt ' + tomDe(r) + (mdd ? ' mudou' : '') },
-          h('div', { class: 'l1' }, h('b', { class: 'num', text: 'Pedido ' + s.pedido }), r ? (r.achado ? C.selo(rotuloResumo(r), r.resumo.nivel) : r.bloqueio ? C.selo('Bloqueado', 'alta') : C.selo('Fora do SC9', 'alta')) : C.selo('Carregando…', 'normal'), mdd ? C.selo('Mudou', 'laranja mudou') : null),
-          h('p', { class: 'quem', text: (s.cliente ? s.cliente + ' · ' : '') + (r ? (r.achado ? r.resumo.texto : r.bloqueio ? r.bloqueio.texto : 'Ainda não está no SC9.') : 'Buscando a situação…') }),
+          h('div', { class: 'l1' }, h('b', { class: 'num', text: 'Pedido ' + s.pedido }), r ? (r.achado ? C.selo(rotuloResumo(r), r.resumo.nivel) : r.bloqueio ? C.selo('Bloqueado', 'alta') : C.selo('Fora do sistema', 'alta')) : C.selo('Carregando…', 'normal'), mdd ? C.selo('Mudou', 'laranja mudou') : null),
+          h('p', { class: 'quem', text: (s.cliente ? s.cliente + ' · ' : '') + (r ? (r.achado ? r.resumo.texto : r.bloqueio ? r.bloqueio.texto : 'Ainda não está no sistema.') : 'Buscando a situação…') }),
           r && r.achado && r.riscoHoje ? h('p', { class: 'quem', style: 'color:var(--vermelho);font-weight:700', text: 'Atenção: ' + r.riscoHoje.texto }) : null,
           r && r.achado ? miniProgresso(r) : null,
           h('div', { class: 'acoes' },
@@ -174,19 +175,27 @@
 
   function formBusca(compacto) {
     const recentes = lerLS(LS.recentes, []);
-    return h('div', { class: compacto ? 'busca-compacta' : 'hero' },
-      !compacto ? h('div', { class: 'hero-selo', 'aria-hidden': 'true' }, ic('pacote')) : null,
-      !compacto ? h('h1', { text: 'Acompanhe seus pedidos' }) : null,
-      !compacto ? h('p', { class: 'sub', text: 'Digite o número do pedido e veja cada etapa: o que já aconteceu, onde ele está agora e o que falta.' }) : null,
-      h('form', { class: 'busca', style: compacto ? 'max-width:none;margin-top:0' : null, role: 'search', onsubmit: (ev) => { ev.preventDefault(); consultar(estado.digitado); } },
-        h('label', { class: 'campo-ic', for: 'q-pedido' }, ic('busca'), h('span', { class: 'sr', text: 'Número do pedido' }), h('input', { id: 'q-pedido', type: 'text', inputmode: 'numeric', autocomplete: 'off', placeholder: 'Número do pedido', value: estado.digitado, oninput: (ev) => { estado.digitado = ev.target.value; } })),
-        h('button', { class: 'btn primario' + (estado.carregando ? ' girando' : ''), type: 'submit', disabled: estado.carregando, text: estado.carregando ? 'Consultando…' : 'Consultar pedido' })),
-      !compacto ? h('p', { class: 'dica', text: 'Dica: pode digitar vários números, separados por vírgula.' }) : null,
-      recentes.length ? h('div', { class: 'chips', 'aria-label': 'Consultados por último' }, h('span', { class: 'mudo peq', text: 'Recentes' }), recentes.map((p) => h('button', { class: 'chip', type: 'button', onclick: () => { estado.digitado = p; consultar(p); }, text: p }))) : null);
+    const form = h('form', { class: 'busca', style: compacto ? 'max-width:none;margin-top:0' : null, role: 'search', onsubmit: (ev) => { ev.preventDefault(); consultar(estado.digitado); } },
+      h('label', { class: 'campo-ic', for: 'q-pedido' }, ic('busca'), h('span', { class: 'sr', text: 'Número do pedido' }), h('input', { id: 'q-pedido', type: 'text', inputmode: 'numeric', autocomplete: 'off', placeholder: 'Número do pedido', value: estado.digitado, oninput: (ev) => { estado.digitado = ev.target.value; } })),
+      h('button', { class: 'btn primario' + (estado.carregando ? ' girando' : ''), type: 'submit', disabled: estado.carregando, text: estado.carregando ? 'Consultando…' : 'Consultar pedido' }));
+    const chips = recentes.length ? h('div', { class: 'chips', 'aria-label': 'Consultados por último' }, h('span', { class: 'mudo peq', text: 'Recentes' }), recentes.map((p) => h('button', { class: 'chip', type: 'button', onclick: () => { estado.digitado = p; consultar(p); }, text: p }))) : null;
+    if (compacto) return h('div', { class: 'busca-compacta' }, form, chips);
+    // primeira tela: UMA ação óbvia (digitar o número e consultar); o resto fica abaixo, agrupado
+    return h('section', { class: 'card landing', 'aria-label': 'Acompanhar pedido' }, h('div', { class: 'landing-selo', 'aria-hidden': 'true' }, ic('pacote')), h('h1', { text: 'Acompanhe seu pedido' }),
+      h('p', { class: 'landing-sub', text: 'Digite o número do pedido para acompanhar.' }), form,
+      h('p', { class: 'dica', text: 'Só o número, sem pontos. Para ver vários de uma vez, separe por vírgula.' }), chips);
   }
-  function dicas() {
-    const d = (i, t, s) => h('div', { class: 'passo-dica' }, h('div', { class: 'bola' }, ic(i)), h('div', null, h('b', { text: t }), h('span', { text: s })));
-    return h('div', { class: 'passos' }, d('busca', 'Digite o pedido', 'Só o número, sem pontos.'), d('conferencia', 'Veja cada etapa', 'Com data e hora, quando o sistema registrou.'), d('raio', 'Precisa de pressa?', 'Peça prioridade e acompanhe a resposta.'));
+  // Outros assuntos, sem poluir a primeira tela: poucos atalhos em lista, com nomes simples.
+  function outrosAssuntos() {
+    const nBloq = root.BloqueadosUI ? root.BloqueadosUI.total(ctxBloqueados) : null;
+    const item = (icone, titulo, sub, ir) => h('button', { class: 'lista-atalho', type: 'button', onclick: ir }, h('span', { class: 'bola' }, ic(icone)), h('span', { class: 'txt' }, h('b', { text: titulo }), h('small', { text: sub })), ic('seta'));
+    return h('section', { class: 'card', 'aria-label': 'Precisa de outra coisa?' }, h('div', { class: 'card-titulo' }, h('h2', { text: 'Precisa de outra coisa?' })),
+      h('div', { class: 'lista-atalhos' },
+        item('enviar', 'Pedir ajuda', 'Sair hoje, retirada, cancelar, corrigir, nota fiscal', () => cfgSolic.irPara('inicio')),
+        item('troca', 'Transferência de peças', 'Mover peças entre filiais ou consultar estoque', () => cfgSolic.irPara('solicitar', 'transf')),
+        root.BloqueadosUI ? item('cadeado', 'Pedidos bloqueados' + (nBloq == null ? '' : ' (' + nBloq + ')'), 'Veja o que está parado por crédito ou estoque', () => cfgSolic.irPara('bloqueados')) : null,
+        item('lista', 'Minhas solicitações', 'Veja as respostas aos seus pedidos de ajuda', () => cfgSolic.irPara('minhas'))),
+      !estado.conta ? h('p', { class: 'dica', style: 'margin-top:12px' }, 'Quer ver suas solicitações em qualquer aparelho? ', h('button', { class: 'link-botao', type: 'button', onclick: () => { estado.tela = 'conta'; desenhar(); root.scrollTo(0, 0); } }, 'Criar acesso ou entrar (opcional)')) : null);
   }
 
   // "Atualizado às HH:MM" (hora da última consulta que deu certo) + botão manual; e a faixa de falha (mantém o último resultado na tela).
@@ -198,60 +207,143 @@
   }
   const faixaSemConexao = () => (estado.semConexao ? h('div', { class: 'aviso sem-conexao', role: 'alert' }, ic('alerta'), 'Sem conexão. Mostrando o que foi visto às ' + (estado.consultadoEm ? C.horaBR(estado.consultadoEm) : '—') + '.') : null);
 
+  /* ---------- tela do pedido: como acompanhar uma encomenda (8 passos, mensagem amiga, poucas ações) ---------- */
+  const ICONE_PASSO = { recebido: 'caixaEntrada', aguard_sep: 'relogio', em_sep: 'pacote', aguard_conf: 'relogio', em_conf: 'conferencia', aguard_fat: 'nota', faturado: 'nota', despachado: 'caminhao' };
+  const horaDoPasso = (e) => (e.estado === 'feita' ? (e.inferida ? 'Concluído (sem horário)' : e.quando ? (e.soData ? C.dataBR(e.quando) : C.dataHora(e.quando)) : 'Concluído') : e.estado === 'atual' ? (e.quando ? 'Desde ' + C.dataHora(e.quando) : e.cod === 'despachado' ? 'Aguardando saída' : 'Agora') : 'Ainda não');
+  const notaDoPasso = (r) => { const a = (r.linhaDoTempo || []).find((e) => e.estado === 'atual'); return a && a.nota && !(r.situacaoAmiga && r.situacaoAmiga.texto.includes(a.nota)) ? a.nota : ''; };
+  const textoSituacao = (r) => (r.situacaoAmiga && r.situacaoAmiga.texto) || r.resumo.texto;
+  function linhaTempo(r) {
+    const passos = r.linhaDoTempo || r.etapas || [], atraso = r.resumo.nivel === 'atraso', feitas = passos.filter((e) => e.estado === 'feita').length;
+    return h('section', { class: 'ped-tempo-bloco', 'aria-label': 'Andamento do pedido ' + r.pedido },
+      h('div', { class: 'ped-tempo-tit' }, h('h3', { text: 'Andamento do pedido' }), h('span', { class: 'mudo peq', text: feitas + ' de ' + passos.length + ' etapas concluídas' })),
+      h('ol', { class: 'ped-tempo' + (atraso ? ' atraso' : '') }, passos.map((e) => h('li', { class: 'ped-passo ' + e.estado + (e.inferida ? ' inferida' : ''), 'aria-current': e.estado === 'atual' ? 'step' : null },
+        h('span', { class: 'ped-orbe', 'aria-hidden': 'true' }, ic(ICONE_PASSO[e.cod] || C.ICONE_ETAPA[e.cod] || 'pacote')),
+        h('div', { class: 'ped-passo-corpo' }, h('span', { class: 'sr', text: e.estado === 'feita' ? 'Concluída: ' : e.estado === 'atual' ? 'Etapa atual: ' : 'Ainda não: ' }), h('b', { class: 'ped-passo-t', text: e.titulo }), h('span', { class: 'ped-passo-q', text: horaDoPasso(e) }))))));
+  }
+  function consultarOutro() { estado.consulta = null; estado.varios = null; estado.erro = ''; estado.digitado = ''; estado.historico = false; try { const u = new URL(root.location.href); u.searchParams.delete('pedido'); root.history.replaceState(null, '', u.toString()); } catch (e) { /* sem histórico */ } desenhar(); root.scrollTo(0, 0); focar('q-pedido'); }
   function cartaoResultado(r) {
-    const d = r.detalhes || {}, et = r.etapas || [], nv = r.resumo.nivel;
-    const atual = et.find((e) => e.estado === 'atual');
-    const quando = (e) => (e.estado === 'feita' ? (e.inferida ? 'Concluída (deduzida pela etapa seguinte)' : e.quando ? (e.soData ? C.dataBR(e.quando) : C.dataHora(e.quando)) : 'Horário não registrado') : e.estado === 'atual' ? (e.quando ? (e.nota || 'Desde') + ' ' + C.dataHora(e.quando) : e.nota || 'Etapa atual') : 'Ainda não aconteceu');
+    const d = r.detalhes || {}, nv = r.resumo.nivel, atual = (r.etapas || []).find((e) => e.estado === 'atual');
     const velha = idadeBaseH() > LIMITE_BASE_VELHA_H;
-    const anima = estado.animouRes !== r.pedido; estado.animouRes = r.pedido; // a entrada animada só toca quando chega um pedido novo, não a cada atualização
-    const feitas = et.filter((e) => e.estado === 'feita').length, iAtual = et.findIndex((e) => e.estado === 'atual');
-    const fracao = et.length > 1 ? (iAtual >= 0 ? iAtual : et.length - 1) / (et.length - 1) : 0;
-    const cl = (e) => e.estado + (e.inferida ? ' inferida' : '');
-    const orbe = (e) => (e.estado === 'feita' ? ic('ok') : ic(C.ICONE_ETAPA[e.cod] || 'pacote'));
-    return h('div', { class: anima ? 'anima-res' : '', style: 'display:flex;flex-direction:column;gap:18px' },
+    const sub = [d.cliente, d.armazem].filter(Boolean).join(' · ');
+    return h('div', { class: 'ped', style: 'display:flex;flex-direction:column;gap:14px' },
       faixaSemConexao(),
-      h('section', { class: 'card res-card nv-' + nv, 'aria-label': 'Pedido ' + r.pedido },
-        h('div', { class: 'res-faixa' }, h('div', null, h('p', { class: 'res-numero', text: 'Pedido' }), h('h2', { class: 'num', text: r.pedido })), C.selo(rotuloResumo(r), nv)),
-        h('div', { class: 'res-corpo' },
-          barraAtualizacao(),
-          h('div', { class: 'status-destaque' }, h('div', { class: 'bola' }, ic(iconeResumo(r))),
-            h('div', null, h('b', { text: r.resumo.texto }), atual && r.paradoDesde && nv !== 'concluido' ? h('span', { text: 'Nesta etapa há cerca de ' + C.duracao(r.paradoDesde) + '.' }) : null)),
-          et.length ? h('div', { class: 'trilha-bloco' }, h('div', { class: 'trilha', style: '--p:' + fracao.toFixed(3), 'aria-hidden': 'true' }, h('div', { class: 'fio' }), et.map((e) => h('div', { class: 'orbe ' + cl(e) }, orbe(e)))),
-            h('div', { class: 'trilha-leg' }, h('span', { text: 'Etapas do pedido' }), h('span', { text: feitas + ' de ' + et.length + ' concluídas' }))) : null,
-          h('div', { class: 'fatos' }, C.fato('predio', 'Filial', d.armazem), C.fato('pacote', 'Peças', d.pecas ? String(d.pecas) : ''), C.fato('lista', 'Itens (linhas)', d.linhas ? String(d.linhas) : ''), C.fato('calendario', 'Data de entrada', d.liberadoEm ? C.dataHora(d.liberadoEm) : ''), C.fato('caminhao', 'Transportadora', d.transportadora),
-            C.fato('pessoa', 'Cliente', d.cliente), C.fato('nota', 'Nota fiscal', d.nf || 'ainda não emitida'), C.fato('relogio', 'Dias desde a liberação', d.diasDesdeLiberacao != null ? String(d.diasDesdeLiberacao) : ''), C.fato('okCirculo', 'Despachado em', d.despachadoEm ? C.dataBR(d.despachadoEm) : 'ainda não')),
-          r.retirada && r.retirada.estado === 'pronto' ? h('div', { class: 'ok rx-retirada', role: 'status' }, ic('okCirculo'), h('div', null, h('b', { text: 'Pronto para retirar. ' }), h('span', { text: 'Use "Copiar mensagem para a cliente" abaixo para avisar que já pode buscar.' }))) : null,
-          r.riscoHoje ? h('div', { class: 'aviso rx-aviso-risco', role: 'note' }, ic('relogio'), h('div', null, h('b', { text: 'Atenção ao prazo de hoje. ' }), h('span', { text: r.riscoHoje.texto }))) : null,
-          r.bloqueio ? h('div', { class: 'ocorrencia', role: 'note' }, ic('alerta'), h('div', null, h('b', { text: 'Parte do pedido está bloqueada. ' }), h('span', { style: 'display:block', text: r.bloqueio.texto + ' Só as linhas liberadas aparecem acima; o que está bloqueado não anda até o bloqueio sair.' }))) : null,
-          r.ocorrencia ? h('div', { class: 'ocorrencia', role: 'note' }, ic('alerta'), h('div', null, h('b', { text: 'Ocorrência da expedição: ' + r.ocorrencia.status + (r.ocorrencia.tipoTexto ? ' · ' + r.ocorrencia.tipoTexto : '') }), r.ocorrencia.quem && !r.ocorrencia.resolvida ? h('span', { style: 'display:block', text: r.ocorrencia.quem }) : null, r.ocorrencia.detalhes ? h('span', { text: r.ocorrencia.detalhes }) : null, r.ocorrencia.solucao ? h('span', { style: 'display:block;margin-top:4px', text: 'Solução: ' + r.ocorrencia.solucao + (r.ocorrencia.dataSolucao ? ' (' + C.dataBR(r.ocorrencia.dataSolucao + 'T12:00:00Z') + ')' : '') }) : null)) : null,
+      h('section', { class: 'card ped-card nv-' + nv, 'aria-label': 'Pedido ' + r.pedido },
+        h('div', { class: 'ped-topo' }, h('div', null, h('p', { class: 'ped-rotulo', text: 'Pedido' }), h('h2', { class: 'ped-numero num', text: r.pedido }), sub ? h('p', { class: 'ped-sub', text: sub }) : null), C.selo(rotuloResumo(r), nv)),
+        h('div', { class: 'ped-situacao', role: 'status' }, h('div', { class: 'bola' }, ic(iconeResumo(r))),
+          h('div', null, h('b', { text: textoSituacao(r) }), nv === 'atraso' && r.resumo.dias != null ? h('span', { text: 'Pedido atrasado há ' + r.resumo.dias + (r.resumo.dias === 1 ? ' dia.' : ' dias.') }) : null, notaDoPasso(r) ? h('span', { text: notaDoPasso(r) }) : null, atual && r.paradoDesde && nv !== 'concluido' ? h('span', { text: 'Nesta etapa há cerca de ' + C.duracao(r.paradoDesde) + '.' }) : null)),
+        r.retirada && r.retirada.estado === 'pronto' ? h('div', { class: 'ok rx-retirada', role: 'status' }, ic('okCirculo'), h('div', null, h('b', { text: 'Pronto para retirar. ' }), h('span', { text: 'Para avisar a cliente, abra "Mais opções" e copie a mensagem pronta.' }))) : null,
+        r.riscoHoje ? h('div', { class: 'aviso rx-aviso-risco', role: 'note' }, ic('relogio'), h('div', null, h('b', { text: 'Atenção ao prazo de hoje. ' }), h('span', { text: r.riscoHoje.texto }))) : null,
+        r.bloqueio ? h('div', { class: 'ocorrencia', role: 'note' }, ic('alerta'), h('div', null, h('b', { text: 'Parte do pedido está bloqueada. ' }), h('span', { style: 'display:block', text: (quemResolve(r.bloqueio) ? quemResolve(r.bloqueio) + ' ' : '') + 'O andamento abaixo é só das linhas liberadas: o que está bloqueado não anda até o bloqueio sair.' }))) : null,
+        r.ocorrencia ? h('div', { class: 'ocorrencia', role: 'note' }, ic('alerta'), h('div', null, h('b', { text: 'Ocorrência da expedição: ' + r.ocorrencia.status + (r.ocorrencia.tipoTexto ? ' · ' + r.ocorrencia.tipoTexto : '') }), r.ocorrencia.quem && !r.ocorrencia.resolvida ? h('span', { style: 'display:block', text: r.ocorrencia.quem }) : null, r.ocorrencia.detalhes ? h('span', { text: r.ocorrencia.detalhes }) : null, r.ocorrencia.solucao ? h('span', { style: 'display:block;margin-top:4px', text: 'Solução: ' + r.ocorrencia.solucao + (r.ocorrencia.dataSolucao ? ' (' + C.dataBR(r.ocorrencia.dataSolucao + 'T12:00:00Z') + ')' : '') }) : null)) : null,
+        linhaTempo(r),
+        h('p', { class: 'ped-atualizado' + (velha ? ' velha' : ''), role: 'status' }, ic('atualizar'), 'Última atualização: ' + (r.atualizadoEm ? C.dataHora(r.atualizadoEm) : '—') + '.' + (velha ? ' Faz tempo sem atualizar: o andamento pode estar atrasado.' : '')),
+        h('div', { class: 'ped-acoes' },
+          nv !== 'concluido' ? h('button', { class: 'btn primario ped-prio', type: 'button', onclick: () => abrirPrioridade(r) }, ic('raio'), 'Solicitar prioridade') : null,
+          h('button', { class: 'btn', type: 'button', disabled: estado.atualizando, onclick: atualizarAgora }, ic('atualizar'), estado.atualizando ? 'Atualizando…' : 'Atualizar acompanhamento'),
+          h('button', { class: 'btn', type: 'button', onclick: () => { estado.historico = true; desenhar(); } }, ic('lista'), 'Ver histórico'),
+          h('button', { class: 'btn', type: 'button', onclick: consultarOutro }, ic('busca'), 'Consultar outro pedido')),
+        h('details', { class: 'ped-mais', open: Boolean(estado.comoAberto.maisPedido), ontoggle: (ev) => { estado.comoAberto.maisPedido = ev.target.open; } },
+          h('summary', null, 'Mais opções'),
           h('div', { class: 'acoes' },
-            nv !== 'concluido' ? h('button', { class: 'btn peq primario', type: 'button', onclick: () => irParaPrioridade(r.pedido, r) }, ic('raio'), 'Pedir prioridade') : null,
             h('button', { class: 'btn peq', type: 'button', onclick: () => irParaAviso(r.pedido, r) }, ic('comentario'), 'Avisar a expedição'),
-            r.achado && nv !== 'concluido' ? (seguindoPedido(r.pedido) ? h('button', { class: 'btn peq seguindo', type: 'button', onclick: () => { pararDeSeguir(r.pedido); C.toast('Você parou de acompanhar este pedido.'); desenhar(); } }, ic('ok'), 'Acompanhando (parar)') : h('button', { class: 'btn peq', type: 'button', onclick: () => { seguir(r); C.toast('Pronto. Você vê o que mudou em Acompanhar e em Minhas.'); desenhar(); } }, ic('sino'), 'Acompanhar este pedido')) : null,
+            r.achado && nv !== 'concluido' ? (seguindoPedido(r.pedido) ? h('button', { class: 'btn peq seguindo', type: 'button', onclick: () => { pararDeSeguir(r.pedido); C.toast('Você parou de acompanhar este pedido.'); desenhar(); } }, ic('ok'), 'Acompanhando (parar)') : h('button', { class: 'btn peq', type: 'button', onclick: () => { seguir(r); C.toast('Pronto. Você vê o que mudou em "Meus pedidos" e em "Minhas".'); desenhar(); } }, ic('sino'), 'Acompanhar este pedido')) : null,
             h('button', { class: 'btn peq', type: 'button', onclick: () => C.copiar(textoParaCopiar(r), 'Status copiado. É só colar no WhatsApp.') }, ic('copiar'), 'Copiar status'),
-            h('button', { class: 'btn peq', type: 'button', onclick: () => { const u = new URL(root.location.href); u.searchParams.set('pedido', r.pedido); C.copiar(u.toString(), 'Link copiado.'); } }, ic('link'), 'Copiar link do pedido')))),
-      r.mensagemCliente ? h('section', { class: 'card msg-card', 'aria-label': 'Mensagem para a cliente' }, h('h3', null, ic('comentario'), 'Mensagem para a cliente'), h('p', { class: 'dica', text: 'Texto pronto para colar no WhatsApp. Você pode mudar antes de enviar.' }), h('p', { class: 'balao', text: r.mensagemCliente }),
-        h('button', { class: 'btn primario', type: 'button', onclick: () => C.copiar(r.mensagemCliente, 'Mensagem para a cliente copiada. É só colar no WhatsApp.') }, ic('copiar'), 'Copiar mensagem para a cliente')) : null,
-      h('section', { class: 'card nv-' + nv, 'aria-label': 'Andamento do pedido ' + r.pedido },
-        h('div', { class: 'card-titulo' }, h('h3', { text: 'Andamento do pedido' }), h('span', { class: 'mudo peq', text: feitas + ' de ' + et.length + ' etapas concluídas' })),
-        h('ol', { class: 'tempo' }, et.map((e, i) => h('li', { class: cl(e), style: '--i:' + i, 'aria-current': e.estado === 'atual' ? 'step' : null },
-          h('div', { class: 'marco orbe ' + cl(e) }, orbe(e)),
-          h('div', { class: 'corpo' }, h('span', { class: 'sr', text: e.estado === 'feita' ? (e.inferida ? 'Concluída, deduzida pela etapa seguinte: ' : 'Concluída: ') : e.estado === 'atual' ? 'Etapa atual: ' : 'Ainda não: ' }), h('div', { class: 't', text: e.titulo }), h('div', { class: 'q', text: quando(e) }),
-            e.nota && e.estado === 'feita' && e.nota !== 'Horário não registrado' && !e.inferida ? h('div', { class: 'q fino', text: e.nota }) : null)))),
-        h('p', { class: 'rodape-nota' + (velha ? ' velha' : '') }, ic('atualizar'), 'Base do SC9 atualizada em ' + (r.atualizadoEm ? C.dataHora(r.atualizadoEm) : '—') + (velha ? '. Faz tempo sem atualizar: o andamento pode estar atrasado.' : '. A saída para expedição é em tempo real; o resto atualiza a cada carga do SC9.'))));
+            h('button', { class: 'btn peq', type: 'button', onclick: () => { const u = new URL(root.location.href); u.searchParams.set('pedido', r.pedido); C.copiar(u.toString(), 'Link copiado.'); } }, ic('link'), 'Copiar link do pedido')),
+          r.mensagemCliente ? h('div', { class: 'msg-card ped-msg', 'aria-label': 'Mensagem para a cliente' }, h('h3', null, ic('comentario'), 'Mensagem para a cliente'), h('p', { class: 'dica', text: 'Texto pronto para colar no WhatsApp. Você pode mudar antes de enviar.' }), h('p', { class: 'balao', text: r.mensagemCliente }),
+            h('button', { class: 'btn primario', type: 'button', onclick: () => C.copiar(r.mensagemCliente, 'Mensagem para a cliente copiada. É só colar no WhatsApp.') }, ic('copiar'), 'Copiar mensagem para a cliente')) : null)),
+      estado.historico ? historicoPedido(r) : null);
+  }
+  // Tudo o que aconteceu com o pedido (com horário) + o que ela já pediu sobre ele + os dados do pedido, numa folha que abre por cima.
+  function eventosDoPedido(r) {
+    const rot = { recebido: 'Pedido recebido', aguard_sep: 'Separação iniciada', em_sep: 'Separação concluída', aguard_conf: 'Conferência iniciada', em_conf: 'Conferência concluída', aguard_fat: 'Nota fiscal emitida', despachado: 'Despachado' }, ev = [];
+    (r.linhaDoTempo || []).forEach((e) => { if (e.estado === 'feita' && e.quando && rot[e.cod]) ev.push({ quando: e.quando, soData: e.soData, texto: rot[e.cod] }); });
+    const saida = (r.etapas || []).find((e) => e.cod === 'saida' && e.estado === 'feita' && e.quando);
+    if (saida) ev.push({ quando: saida.quando, texto: 'Saída do estoque para a expedição' });
+    return ev.sort((a, b) => String(a.quando).localeCompare(String(b.quando)));
+  }
+  function pedidosDela(p) {
+    const SV = root.SolicitacoesVend, SC = root.SolComum, lista = [];
+    ((estado.prio && estado.prio.meus) || []).filter((l) => soNumeros(l.pedido) === p).forEach((l) => lista.push({ em: l.criadoEm, nome: 'Prioridade ' + String(C.NIVEL[l.nivel] || '').toLowerCase(), status: C.STATUS[l.status] || '' }));
+    ((estado.avisos && estado.avisos.meus) || []).filter((l) => soNumeros(l.pedido) === p).forEach((l) => lista.push({ em: l.criadoEm, nome: 'Aviso: ' + (C.TIPO_AVISO[l.tipo] || ''), status: C.STATUS_AVISO[l.status] || '' }));
+    (SV && SC ? SV.todas() : []).filter((l) => (l.pedidos && l.pedidos.length ? l.pedidos.some((x) => soNumeros(x.pedido) === p) : soNumeros(l.pedido) === p)).forEach((l) => lista.push({ em: l.criadoEm, nome: SC.tipoDe(l).rotulo, status: SC.statusVend(l.status) }));
+    return lista.sort((a, b) => String(b.em).localeCompare(String(a.em)));
+  }
+  function historicoPedido(r) {
+    const fecha = () => { estado.historico = false; desenhar(); }, d = r.detalhes || {}, ev = eventosDoPedido(r), meus = pedidosDela(r.pedido);
+    return h('div', { class: 'ped-folha' }, h('div', { class: 'gaveta-fundo', onclick: fecha }),
+      h('aside', { class: 'gaveta', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Histórico do pedido ' + r.pedido },
+        h('div', { class: 'gaveta-cab' }, h('div', null, h('p', { class: 'mudo peq', text: 'Pedido ' + r.pedido }), h('h3', { text: 'Histórico do pedido' })), h('button', { class: 'btn peq fantasma', type: 'button', id: 'hist-fechar', 'aria-label': 'Fechar', onclick: fecha }, ic('fechar'))),
+        h('div', { class: 'gaveta-corpo' },
+          h('div', null, h('p', { class: 'bloco-titulo', text: 'O que já aconteceu' }), ev.length ? h('ol', { class: 'hist' }, ev.map((x) => h('li', null, h('span', { class: 'hora', text: x.soData ? C.dataBR(x.quando) : C.dataHora(x.quando) }), ' ', h('b', { text: x.texto })))) : h('p', { class: 'mudo', text: 'Ainda não há registros com horário.' })),
+          h('div', null, h('p', { class: 'bloco-titulo', text: 'O que você já pediu sobre este pedido' }), meus.length ? h('ul', { class: 'ped-hist-meus' }, meus.map((x) => h('li', null, h('b', { text: x.nome }), h('span', { class: 'mudo peq', text: (x.status ? x.status + ' · ' : '') + C.dataHora(x.em) })))) : h('p', { class: 'mudo', text: 'Nada ainda. Se precisar de pressa, use "Solicitar prioridade".' }),
+            h('button', { class: 'btn peq', type: 'button', onclick: () => { estado.historico = false; estado.tela = 'minhas'; if (root.SolicitacoesVend) root.SolicitacoesVend.carregar(true); desenhar(); root.scrollTo(0, 0); } }, ic('lista'), 'Abrir "Minhas solicitações"')),
+          h('div', null, h('p', { class: 'bloco-titulo', text: 'Dados do pedido' }),
+            h('div', { class: 'fatos' }, C.fato('pessoa', 'Cliente', d.cliente), C.fato('predio', 'Filial', d.armazem), C.fato('caminhao', 'Transportadora', d.transportadora), C.fato('pacote', 'Peças', d.pecas ? String(d.pecas) : ''), C.fato('lista', 'Itens (linhas)', d.linhas ? String(d.linhas) : ''), C.fato('calendario', 'Data de entrada', d.liberadoEm ? C.dataHora(d.liberadoEm) : ''), C.fato('nota', 'Nota fiscal', d.nf || 'ainda não emitida'), C.fato('okCirculo', 'Despachado em', d.despachadoEm ? C.dataBR(d.despachadoEm) : 'ainda não')))))); // dados antes soltos no cartão: agora só aqui
   }
 
+  /* ---------- "Solicitar prioridade": janela pequena, pedido já preenchido, não altera a fila sozinha (a equipe decide) ---------- */
+  function abrirPrioridade(r) {
+    const conta = estado.conta;
+    estado.modal = { pedido: r.pedido, previa: r, nivel: '', motivo: '', obs: '', nome: conta ? conta.nome : estado.f.nome || lerLS(LS.nome, ''), enviando: false, erro: '', enviada: null };
+    desenhar(); focar('mp-motivo');
+  }
+  const fecharModal = () => { estado.modal = null; desenhar(); };
+  async function enviarPrioridade() {
+    const m = estado.modal; if (!m || m.enviando) return;
+    m.erro = '';
+    if (!m.motivo) m.erro = 'Escolha o motivo.';
+    else if (!m.nivel) m.erro = 'Escolha o nível: Normal, Alta ou Urgente.';
+    else if (m.motivo === 'outro' && m.obs.trim().length < 5) m.erro = 'Explique o motivo no campo "Observação" (mínimo 5 letras).';
+    else if (!estado.conta && m.nome.trim().length < 2) m.erro = 'Diga seu nome para a equipe saber quem pediu.';
+    if (m.erro) return desenhar();
+    m.enviando = true; desenhar();
+    try {
+      const j = await api('/api/vendedoras/prioridade', { method: 'POST', body: JSON.stringify({ pedido: soNumeros(m.pedido), nivel: m.nivel, motivo: m.motivo, observacao: m.obs, pedidoPor: estado.conta ? estado.conta.nome : m.nome.trim() }) });
+      if (!estado.conta) { gravarLS(LS.nome, m.nome.trim()); estado.f.nome = m.nome.trim(); }
+      if (m.previa && m.previa.achado) seguir(m.previa); // quem pede prioridade passa a acompanhar o pedido
+      gravarLS(LS.meus, [j.linha.id].concat(lerLS(LS.meus, []).filter((x) => x !== j.linha.id)).slice(0, 60));
+      m.enviada = { linha: j.linha, duplicado: j.duplicado, naoAchado: j.naoAchado };
+      carregarPrioridades(true);
+    } catch (e) { m.erro = e.message || 'Não consegui enviar agora. Tente de novo em instantes.'; }
+    m.enviando = false; desenhar(); if (m.enviada) focar('mp-acompanhar');
+  }
+  function modalPrioridade() {
+    const m = estado.modal; if (!m) return null;
+    const campoNome = estado.conta ? h('div', { class: 'sol-quem' }, ic('usuarioCheck'), h('span', null, 'Pedido feito por ', h('b', { text: estado.conta.nome }))) : h('div', null, h('label', { class: 'rotulo', for: 'mp-nome', text: 'Seu nome' }), h('input', { id: 'mp-nome', class: 'entrada', type: 'text', autocomplete: 'name', maxlength: '60', placeholder: 'Ex.: Ana (Vendas)', value: m.nome, oninput: (ev) => { m.nome = ev.target.value; } }));
+    const corpo = m.enviada ? (() => {
+      const l = m.enviada.linha;
+      return h('div', { class: 'gaveta-corpo mp-ok' }, h('div', { class: 'selo-ok' }, ic('ok')), h('h3', { text: m.enviada.duplicado ? 'Pedido reforçado' : 'Solicitação enviada' }),
+        h('p', { class: 'mudo', text: m.enviada.duplicado ? 'Este pedido já estava na fila: reforçamos a solicitação que já existia.' : 'A equipe do estoque vai analisar. Prioridade não passa o pedido na frente sozinha.' }),
+        h('div', { class: 'resumo-lista' }, [['Pedido', l.pedido], ['Prioridade', C.NIVEL[l.nivel]], ['Número para acompanhar', l.protocolo || '—']].map(([t, v]) => h('div', null, h('span', { text: t }), h('b', { text: v })))),
+        m.enviada.naoAchado ? h('div', { class: 'aviso' }, ic('atualizar'), h('div', null, h('b', { text: 'Este pedido ainda não aparece no sistema. ' }), 'A equipe foi avisada para atualizar os dados. Se o número estava errado, fale com a expedição.')) : null,
+        h('div', { class: 'processo compacta forte', role: 'status' }, ic('relogio'), h('p', null, h('b', { text: 'Agora é só aguardar. ' }), 'A resposta aparece em "Minhas solicitações". Não precisa enviar de novo nem cobrar por mensagem.')),
+        h('div', { class: 'acoes' }, h('button', { class: 'btn primario', id: 'mp-acompanhar', type: 'button', onclick: () => { fecharModal(); atualizarAgora(); } }, ic('busca'), 'Acompanhar o andamento do pedido'), h('button', { class: 'btn', type: 'button', onclick: () => { estado.modal = null; estado.tela = 'minhas'; if (root.SolicitacoesVend) root.SolicitacoesVend.carregar(true); desenhar(); root.scrollTo(0, 0); } }, ic('lista'), 'Ver em "Minhas solicitações"')));
+    })() : h('form', { class: 'gaveta-corpo form', novalidate: true, onsubmit: (ev) => { ev.preventDefault(); enviarPrioridade(); } },
+      h('div', { class: 'previa mp-pedido' }, h('span', { class: 'mudo peq', text: 'Pedido' }), h('b', { class: 'num', text: m.pedido }), m.previa && m.previa.resumo ? h('span', { class: 'mudo peq', text: m.previa.resumo.texto }) : null),
+      h('div', null, h('label', { class: 'rotulo', for: 'mp-motivo', text: 'Motivo' }), h('select', { id: 'mp-motivo', class: 'entrada', onchange: (ev) => { m.motivo = ev.target.value; m.erro = ''; desenhar(); } }, h('option', { value: '', text: 'Escolha o motivo', selected: !m.motivo }), Object.keys(C.MOTIVO).map((k) => h('option', { value: k, text: C.MOTIVO[k], selected: m.motivo === k })))),
+      h('div', null, h('span', { class: 'rotulo', text: 'Nível de prioridade' }), h('div', { class: 'niveis tres', role: 'radiogroup', 'aria-label': 'Nível de prioridade' }, ['normal', 'alta', 'urgente'].map((n) => h('label', null, h('input', { type: 'radio', name: 'mp-nivel', value: n, checked: m.nivel === n, onchange: () => { m.nivel = n; m.erro = ''; desenhar(); } }), h('span', { class: 'op' }, C.NIVEL[n], h('small', { text: C.NIVEL_DICA[n] })))))),
+      h('div', null, h('label', { class: 'rotulo', for: 'mp-obs', text: 'Observação (opcional)' }), h('textarea', { id: 'mp-obs', class: 'entrada', rows: '2', maxlength: '300', placeholder: 'Ex.: o cliente retira hoje', oninput: (ev) => { m.obs = ev.target.value; } }, m.obs)),
+      campoNome,
+      h('p', { class: 'dica', text: 'A equipe do estoque analisa e responde em "Minhas solicitações". Pedir prioridade não muda a fila sozinho.' }),
+      m.erro ? h('div', { class: 'erro', role: 'alert' }, ic('alerta'), m.erro) : null,
+      h('div', { class: 'acoes' }, h('button', { class: 'btn primario', type: 'submit', disabled: m.enviando }, ic('enviar'), m.enviando ? 'Enviando…' : 'Enviar solicitação'), h('button', { class: 'btn', type: 'button', onclick: fecharModal }, 'Cancelar')));
+    return h('div', { class: 'ped-folha' }, h('div', { class: 'gaveta-fundo', onclick: fecharModal }),
+      h('aside', { class: 'gaveta gaveta-peq', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Solicitar prioridade do pedido ' + m.pedido },
+        h('div', { class: 'gaveta-cab' }, h('div', null, h('p', { class: 'mudo peq', text: 'Pedido ' + m.pedido }), h('h3', { text: 'Solicitar prioridade' })), h('button', { class: 'btn peq fantasma', type: 'button', 'aria-label': 'Fechar', onclick: fecharModal }, ic('fechar'))), corpo));
+  }
+  root.document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && (estado.modal || estado.historico)) { estado.modal = null; estado.historico = false; desenhar(); } });
+
   /* ---------- aviso: de onde vem o andamento e quem analisa ---------- */
-  // Sempre à vista nas telas de pedido: a base é do SC9, carregada 2 a 3 vezes por dia, e a análise de prioridade é da equipe do SC9.
+  // Sempre à vista nas telas de pedido: a base é do SC9, carregada 2 a 3 vezes por dia, e a análise de prioridade é da equipe da logística.
   function faixaProcesso(modo, compacta) {
     const velha = idadeBaseH() > LIMITE_BASE_VELHA_H;
-    const base = estado.atualizadoEm ? 'Base atualizada em ' + C.dataHora(estado.atualizadoEm) + ' (há ' + C.duracao(estado.atualizadoEm) + ').' : 'Verificando a última carga do SC9…';
+    const base = estado.atualizadoEm ? 'Dados atualizados em ' + C.dataHora(estado.atualizadoEm) + ' (há ' + C.duracao(estado.atualizadoEm) + ').' : 'Verificando a última atualização dos dados…';
     const itens = [
-      h('li', null, h('b', { text: 'O andamento vem do SC9, que a expedição carrega 2 a 3 vezes por dia. ' }), h('span', { class: velha ? 'velha' : '', text: base + ' Pedido novo ou mudança recente pode demorar a aparecer: aguarde a próxima carga.' }))
+      h('li', null, h('b', { text: 'O andamento vem do sistema da logística, que a expedição atualiza 2 a 3 vezes por dia. ' }), h('span', { class: velha ? 'velha' : '', text: base + ' Pedido novo ou mudança recente pode demorar a aparecer: aguarde a próxima carga.' }))
     ];
     if (modo === 'avisar') itens.push(h('li', null, h('b', { text: 'O aviso vai para a equipe da expedição, que trata e responde: não é na hora. ' }), 'Acompanhe em "Minhas solicitações" → "Avisos à expedição". Não precisa mandar de novo nem cobrar por mensagem.'));
-    if (modo === 'prioridade' || modo === 'minhas') itens.push(h('li', null, h('b', { text: 'A análise é feita pela equipe do SC9, não é na hora. ' }), 'Depois de enviar, aguarde a resposta aqui em "Minhas solicitações". Não precisa mandar de novo nem cobrar por mensagem.'));
-    if (compacta) return h('div', { class: 'processo compacta', role: 'note' }, ic('info'), h('p', null, h('b', { text: modo === 'rastrear' ? 'Andamento do SC9. ' : 'Aguarde a análise do SC9. ' }), base));
+    if (modo === 'prioridade' || modo === 'minhas') itens.push(h('li', null, h('b', { text: 'A análise é feita pela equipe da logística, não é na hora. ' }), 'Depois de enviar, aguarde a resposta aqui em "Minhas solicitações". Não precisa mandar de novo nem cobrar por mensagem.'));
+    if (compacta) return h('div', { class: 'processo compacta', role: 'note' }, ic('info'), h('p', null, h('b', { text: modo === 'rastrear' ? 'Andamento do pedido. ' : 'Aguarde a análise da equipe. ' }), base));
     if (modo === 'solicitar') itens.push(h('li', null, h('b', { text: 'A logística responde dentro do prazo de cada assunto. ' }), 'O prazo aparece em cada formulário. A resposta fica em "Minhas solicitações": não precisa mandar de novo nem cobrar por mensagem.'));
     const resumoTxt = modo === 'rastrear' ? 'Atualizado às ' + (estado.atualizadoEm ? C.horaBR(estado.atualizadoEm) : '—') + '. Pedido novo pode levar algumas horas para aparecer.' : base;
     // recolhida por padrão (as vendedoras já sabem como funciona); abre e fecha sem perder o estado nos redesenhos
@@ -295,7 +387,7 @@
     const c = estado.cf, cab = C.cabecalho(estado.conta ? 'usuarioCheck' : 'usuario', estado.conta ? 'Seu acesso' : 'Criar acesso ou entrar', 'Opcional. Sem acesso tudo continua funcionando; com ele, suas solicitações ficam ligadas ao seu login e aparecem em qualquer aparelho.');
     if (estado.conta) return [cab, h('section', { class: 'card' }, h('div', { class: 'resumo-lista', style: 'margin-top:0' }, [['Nome', estado.conta.nome], ['Login', estado.conta.login]].map(([t, v]) => h('div', null, h('span', { text: t }), h('b', { text: v })))),
         h('p', { class: 'dica', style: 'margin-top:10px', text: 'As solicitações que você enviar daqui para frente ficam no seu nome, e a logística vê quem pediu.' }),
-        h('div', { class: 'processo compacta', style: 'margin-top:12px', role: 'note' }, ic('info'), h('p', null, h('b', { text: 'Fica registrado: ' }), 'com o acesso, os pedidos que você consulta (número, data, hora e a situação na hora) ficam gravados no seu login. Só você e a administração do SC9 veem. Nenhuma outra vendedora vê o que é seu.')),
+        h('div', { class: 'processo compacta', style: 'margin-top:12px', role: 'note' }, ic('info'), h('p', null, h('b', { text: 'Fica registrado: ' }), 'com o acesso, os pedidos que você consulta (número, data, hora e a situação na hora) ficam gravados no seu login. Só você e a administração do sistema veem. Nenhuma outra vendedora vê o que é seu.')),
         h('div', { class: 'acoes' }, h('button', { class: 'btn primario', type: 'button', onclick: () => { estado.tela = 'minhas'; desenhar(); } }, ic('lista'), 'Minhas solicitações'), h('button', { class: 'btn', type: 'button', onclick: () => { estado.tela = 'exportar'; desenhar(); } }, ic('baixar'), 'Exportar'), h('button', { class: 'btn', type: 'button', onclick: sairDaConta }, ic('sair'), 'Sair deste aparelho'))),
       h('section', { class: 'card' }, h('div', { class: 'card-titulo' }, h('h2', { text: 'Trocar meu código' })),
         h('form', { class: 'form', onsubmit: (ev) => { ev.preventDefault(); trocarCodigo(); } },
@@ -303,7 +395,7 @@
           h('button', { class: 'btn', type: 'submit', disabled: c.trocando, text: c.trocando ? 'Trocando…' : 'Trocar código' }),
           c.erroTroca ? h('div', { class: 'erro', role: 'alert' }, ic('alerta'), c.erroTroca) : null, c.okTroca ? h('div', { class: 'ok', role: 'status' }, ic('ok'), c.okTroca) : null))];
     const criar = c.modo === 'criar';
-    return [cab, criar ? h('div', { class: 'processo compacta', role: 'note' }, ic('info'), h('p', null, h('b', { text: 'Fica registrado: ' }), 'com o acesso, as solicitações e os pedidos que você consulta ficam gravados no seu login. Só você e a administração do SC9 veem.')) : null, h('section', { class: 'card' },
+    return [cab, criar ? h('div', { class: 'processo compacta', role: 'note' }, ic('info'), h('p', null, h('b', { text: 'Fica registrado: ' }), 'com o acesso, as solicitações e os pedidos que você consulta ficam gravados no seu login. Só você e a administração do sistema veem.')) : null, h('section', { class: 'card' },
       h('div', { class: 'abas-pequenas', role: 'group', 'aria-label': 'Criar acesso ou entrar', style: 'margin-bottom:14px' }, h('button', { type: 'button', 'aria-pressed': String(criar), onclick: () => { c.modo = 'criar'; c.erro = ''; desenhar(); }, text: 'Criar meu acesso' }), h('button', { type: 'button', 'aria-pressed': String(!criar), onclick: () => { c.modo = 'entrar'; c.erro = ''; desenhar(); }, text: 'Já tenho acesso' })),
       h('form', { class: 'form', onsubmit: (ev) => { ev.preventDefault(); enviarConta(c.modo); } },
         criar ? campoTexto('c-nome', 'Seu nome', 'nome', c, { autocomplete: 'name', maxlength: '60', placeholder: 'Ex.: Ana (Vendas)' }) : null,
@@ -358,21 +450,20 @@
   function telaRastrear() {
     const blocos = [];
     const temResultado = estado.carregando || estado.consulta || estado.varios || estado.erro;
-    blocos.push(faixaProcesso('rastrear', Boolean(temResultado && !estado.erro)));
-    blocos.push(temResultado ? h('section', { class: 'card' }, formBusca(true)) : formBusca(false));
-    if (!temResultado) blocos.push(atalhoBloqueados());
+    const achado = Boolean(estado.consulta && (estado.consulta.achado || estado.consulta.bloqueio) && !estado.varios && !estado.erro && !estado.carregando);
+    blocos.push(temResultado ? (achado ? null : h('section', { class: 'card' }, formBusca(true))) : formBusca(false));
     if (estado.carregando) blocos.push(h('p', { class: 'buscando' }, 'Buscando o andamento do pedido…'), C.esqueleto(3));
     else if (estado.erro) blocos.push(h('div', { class: 'erro erro-bloco', role: 'alert' }, h('div', { class: 'linha-erro' }, ic('alerta'), estado.erro), soNumeros(estado.digitado).length >= 4 ? h('button', { class: 'btn peq', type: 'button', onclick: () => consultar(estado.digitado) }, ic('atualizar'), 'Tentar de novo') : null));
     else if (estado.varios) blocos.push(h('section', { class: 'card' }, h('div', { class: 'card-titulo' }, h('h2', { text: 'Seus pedidos' }), h('span', { class: 'mudo peq', text: estado.varios.length + ' consultados' })),
       estado.varios.map((r) => h('button', { class: 'cartao-lista ' + (r.achado ? (r.resumo.nivel === 'atraso' ? 'nv-urgente' : r.resumo.nivel === 'andamento' ? 'nv-media' : 'st-resolvido') : 'nv-alta') + (r.achado ? ' ' + tomDe(r) : ''), type: 'button', disabled: !r.achado, onclick: () => { estado.digitado = r.pedido; consultar(r.pedido); } },
-        h('div', { class: 'l1' }, h('b', { class: 'num', text: 'Pedido ' + r.pedido }), r.achado ? C.selo(rotuloResumo(r), r.resumo.nivel) : r.bloqueio ? C.selo('Bloqueado', 'alta') : C.selo('Fora do SC9', 'alta')),
-        h('div', { class: 'l2' }, h('span', { text: r.achado ? r.resumo.texto : (r.bloqueio ? r.bloqueio.texto : r.erro || 'Ainda não está no SC9. Se o número está certo, peça prioridade: a equipe é avisada para recarregar.') })), r.achado ? h('div', { style: 'margin-top:10px' }, miniProgresso(r)) : null))));
+        h('div', { class: 'l1' }, h('b', { class: 'num', text: 'Pedido ' + r.pedido }), r.achado ? C.selo(rotuloResumo(r), r.resumo.nivel) : r.bloqueio ? C.selo('Bloqueado', 'alta') : C.selo('Fora do sistema', 'alta')),
+        h('div', { class: 'l2' }, h('span', { text: r.achado ? r.resumo.texto : (r.bloqueio ? r.bloqueio.texto : r.erro || 'Ainda não está no sistema. Se o número está certo, peça prioridade: a equipe é avisada para atualizar os dados.') })), r.achado ? h('div', { style: 'margin-top:10px' }, miniProgresso(r)) : null))));
     else if (estado.consulta && estado.consulta.achado) blocos.push(cartaoResultado(estado.consulta));
     else if (estado.consulta && estado.consulta.bloqueio) blocos.push(cartaoBloqueado(estado.consulta));
-    else if (estado.consulta) blocos.push(h('section', { class: 'card' }, C.vazio('atualizar', 'O pedido ' + estado.consulta.pedido + ' ainda não está no SC9', 'Confira o número. Se o pedido é de hoje, ele pode ainda não ter chegado: a base só atualiza a cada carga do SC9. Se o número está certo, peça prioridade mesmo assim: a equipe é avisada para recarregar o SC9.' + (estado.consulta.atualizadoEm ? ' Última atualização: ' + C.dataHora(estado.consulta.atualizadoEm) + '.' : '')),
-      h('div', { class: 'acoes', style: 'justify-content:center' }, h('button', { class: 'btn peq primario', type: 'button', onclick: () => { estado.consulta = null; estado.digitado = ''; desenhar(); const e = root.document.getElementById('q-pedido'); if (e) e.focus(); } }, ic('busca'), 'Digitar outro número'), h('button', { class: 'btn peq', type: 'button', onclick: () => consultar(estado.digitado) }, ic('atualizar'), 'Tentar de novo'), h('button', { class: 'btn peq', type: 'button', onclick: () => irParaAviso(estado.consulta.pedido) }, ic('comentario'), 'Avisar a expedição'), h('button', { class: 'btn peq', type: 'button', onclick: () => irParaPrioridade(estado.consulta.pedido) }, ic('raio'), 'Pedir prioridade mesmo assim'))));
-    else { if (estado.seguindo.length) blocos.push(cartaoSeguindo()); blocos.push(dicas()); }
-    return blocos;
+    else if (estado.consulta) blocos.push(h('section', { class: 'card' }, C.vazio('atualizar', 'O pedido ' + estado.consulta.pedido + ' ainda não está no sistema', 'Confira o número. Se o pedido é de hoje, ele pode ainda não ter chegado: os dados atualizam algumas vezes ao dia. Se o número está certo, você pode pedir prioridade mesmo assim.' + (estado.consulta.atualizadoEm ? ' Última atualização: ' + C.dataHora(estado.consulta.atualizadoEm) + '.' : '')),
+      h('div', { class: 'acoes', style: 'justify-content:center' }, h('button', { class: 'btn peq primario', type: 'button', onclick: () => { estado.consulta = null; estado.digitado = ''; desenhar(); const e = root.document.getElementById('q-pedido'); if (e) e.focus(); } }, ic('busca'), 'Digitar outro número'), h('button', { class: 'btn peq', type: 'button', onclick: () => consultar(estado.digitado) }, ic('atualizar'), 'Tentar de novo'), h('button', { class: 'btn peq', type: 'button', onclick: () => irParaAviso(estado.consulta.pedido) }, ic('comentario'), 'Avisar a expedição'), h('button', { class: 'btn peq', type: 'button', onclick: () => irParaPrioridade(estado.consulta.pedido) }, ic('raio'), 'Solicitar prioridade mesmo assim'))));
+    else { if (estado.seguindo.length) blocos.push(cartaoSeguindo()); blocos.push(outrosAssuntos(), faixaProcesso('rastrear'), root.VendVideo ? root.VendVideo.cartao() : null); }
+    return blocos.filter(Boolean);
   }
 
   /* ---------- solicitar prioridade ---------- */
@@ -417,20 +508,26 @@
   const campoNivel = () => h('div', null, h('span', { class: 'rotulo', text: '2. Nível de prioridade' }), h('div', { class: 'niveis', role: 'radiogroup', 'aria-label': 'Nível de prioridade' },
     ['normal', 'media', 'alta', 'urgente'].map((n) => h('label', null, h('input', { type: 'radio', name: 'nivel', value: n, checked: estado.f.nivel === n, onchange: () => { estado.f.nivel = n; } }), h('span', { class: 'op' }, C.NIVEL[n], h('small', { text: C.NIVEL_DICA[n] }))))));
   // pedido que está no Protheus mas bloqueado (as linhas bloqueadas não entram no SC9 analisado): mostra por quê, sem prometer andamento
+  const quemResolve = (b) => [b.credito && b.credito.length ? 'Crédito: fale com o financeiro.' : '', b.estoque && b.estoque.length ? 'Estoque: fale com o estoque.' : ''].filter(Boolean).join(' ');
+  const codigosBloqueio = (b) => [b.credito && b.credito.length ? 'crédito ' + b.credito.join(', ') : '', b.estoque && b.estoque.length ? 'estoque ' + b.estoque.join(', ') : ''].filter(Boolean).join(' · ');
   function cartaoBloqueado(r) {
-    const b = r.bloqueio;
-    return h('div', { style: 'display:flex;flex-direction:column;gap:18px' }, faixaSemConexao(), h('section', { class: 'card res-card nv-atraso', 'aria-label': 'Pedido ' + r.pedido },
-      h('div', { class: 'res-faixa' }, h('div', null, h('p', { class: 'res-numero', text: 'Pedido' }), h('h2', { class: 'num', text: r.pedido })), C.selo('Bloqueado', 'atraso')),
-      h('div', { class: 'res-corpo' },
-        barraAtualizacao(),
-        h('div', { class: 'status-destaque' }, h('div', { class: 'bola' }, ic('alerta')), h('div', null, h('b', { text: b.texto }), h('span', { text: 'Pedido bloqueado: a logística não consegue separar até o bloqueio sair. Crédito: fale com o financeiro. Estoque: fale com o estoque. Os códigos são os do Protheus.' }))),
-        h('div', { class: 'fatos' }, C.fato('pacote', 'Linhas bloqueadas', String(b.linhas || '')), C.fato('relogio', 'Base atualizada em', r.atualizadoEm ? C.dataHora(r.atualizadoEm) : '')),
-        h('div', { class: 'acoes' }, h('button', { class: 'btn peq primario', type: 'button', onclick: () => irParaAviso(r.pedido) }, ic('comentario'), 'Avisar a expedição'), h('button', { class: 'btn peq', type: 'button', onclick: () => { estado.consulta = null; estado.digitado = ''; desenhar(); } }, ic('busca'), 'Digitar outro número')))));
+    const b = r.bloqueio, velha = idadeBaseH() > LIMITE_BASE_VELHA_H;
+    return h('div', { class: 'ped', style: 'display:flex;flex-direction:column;gap:14px' }, faixaSemConexao(),
+      h('section', { class: 'card ped-card nv-atraso', 'aria-label': 'Pedido ' + r.pedido },
+        h('div', { class: 'ped-topo' }, h('div', null, h('p', { class: 'ped-rotulo', text: 'Pedido' }), h('h2', { class: 'ped-numero num', text: r.pedido })), C.selo('Bloqueado', 'atraso')),
+        h('div', { class: 'ped-situacao', role: 'status' }, h('div', { class: 'bola' }, ic('alerta')), h('div', null, h('b', { text: 'Este pedido está bloqueado e ainda não pode ser separado.' }), h('span', { text: quemResolve(b) || 'A logística avisa quem precisa liberar.' }), h('span', { class: 'mudo', text: 'Assim que o bloqueio sair, o pedido volta a andar.' }))),
+        h('div', { class: 'fatos' }, C.fato('pacote', 'Linhas bloqueadas', String(b.linhas || '')), C.fato('info', 'Código do bloqueio', codigosBloqueio(b))),
+        h('p', { class: 'ped-atualizado' + (velha ? ' velha' : ''), role: 'status' }, ic('atualizar'), 'Última atualização: ' + (r.atualizadoEm ? C.dataHora(r.atualizadoEm) : '—') + '.'),
+        h('div', { class: 'ped-acoes' },
+          h('button', { class: 'btn primario ped-prio', type: 'button', onclick: () => irParaAviso(r.pedido) }, ic('comentario'), 'Avisar a expedição'),
+          h('button', { class: 'btn', type: 'button', disabled: estado.atualizando, onclick: atualizarAgora }, ic('atualizar'), estado.atualizando ? 'Atualizando…' : 'Atualizar acompanhamento'),
+          h('button', { class: 'btn', type: 'button', onclick: () => cfgSolic.irPara('bloqueados') }, ic('cadeado'), 'Ver todos os bloqueados'),
+          h('button', { class: 'btn', type: 'button', onclick: consultarOutro }, ic('busca'), 'Consultar outro pedido'))));
   }
   function previaPedido(r) {
     const d = r.detalhes || {};
     if (!r.achado && r.bloqueio) return h('div', { class: 'aviso' }, ic('alerta'), h('div', null, h('b', { text: 'O pedido ' + r.pedido + ' está bloqueado. ' }), r.bloqueio.texto + ' Pedir prioridade não adianta até o bloqueio sair.'));
-    if (!r.achado) return h('div', { class: 'aviso' }, ic('alerta'), h('div', null, h('b', { text: 'O pedido ' + r.pedido + ' ainda não está no SC9. ' }), 'Ele (a base só atualiza a cada carga). Se o número está certo, você pode enviar a solicitação mesmo assim: a equipe é avisada para recarregar o SC9 e mostrar as informações.'));
+    if (!r.achado) return h('div', { class: 'aviso' }, ic('alerta'), h('div', null, h('b', { text: 'O pedido ' + r.pedido + ' ainda não está no sistema. ' }), 'Ele (a base só atualiza a cada carga). Se o número está certo, você pode enviar a solicitação mesmo assim: a equipe é avisada para atualizar os dados e mostrar as informações.'));
     return h('div', { class: 'previa', role: 'group', 'aria-label': 'Dados do pedido ' + r.pedido },
       r.resumo.nivel === 'pronto' ? h('div', { class: 'aviso', style: 'margin-bottom:10px' }, ic('caminhao'), h('div', null, h('b', { text: 'Este pedido já está pronto para despacho. ' }), 'Ele sai na coleta (após as 18h). Peça prioridade só se ele precisa sair antes.')) : null,
       h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap' }, h('b', { class: 'num', style: 'font-size:18px', text: 'Pedido ' + r.pedido }), C.selo(rotuloResumo(r), r.resumo.nivel)), h('p', { class: 'mudo', style: 'margin-top:4px', text: r.resumo.texto }),
@@ -441,17 +538,17 @@
     if (f.etapa === 'enviada' && f.enviada) {
       const l = f.enviada.linha;
       return [h('section', { class: 'card' }, h('div', { class: 'protocolo-ok' }, h('div', { class: 'selo-ok' }, ic('ok')), h('h2', { text: f.enviada.duplicado ? 'Pedido reforçado' : 'Solicitação enviada' }), h('p', { class: 'mudo', text: f.enviada.duplicado ? 'Este pedido já estava na fila. Reforçamos a solicitação existente.' : 'Prioridade não passa o pedido na frente sozinha.' }),
-        h('div', { class: 'processo compacta forte', role: 'status' }, ic('relogio'), h('p', null, h('b', { text: 'Agora é só aguardar. ' }), 'A equipe do SC9 vai analisar e a resposta aparece em "Minhas solicitações". Não precisa enviar de novo nem cobrar por mensagem.')),
+        h('div', { class: 'processo compacta forte', role: 'status' }, ic('relogio'), h('p', null, h('b', { text: 'Agora é só aguardar. ' }), 'A equipe da logística vai analisar e a resposta aparece em "Minhas solicitações". Não precisa enviar de novo nem cobrar por mensagem.')),
         h('div', { class: 'codigo', text: l.protocolo || '' }),
         h('div', { class: 'resumo-lista' }, [['Pedido', l.pedido], ['Prioridade', C.NIVEL[l.nivel]], l.paraQuando ? ['Para quando', root.SolComum.paraQuandoTxt(l.paraQuando)] : null, ['Data e horário', C.dataHora(l.criadoEm)], ['Status', C.STATUS[l.status]]].filter(Boolean).map(([t, v]) => h('div', null, h('span', { text: t }), h('b', { text: v })))),
-        f.enviada.naoAchado ? h('div', { class: 'aviso', style: 'width:100%' }, ic('atualizar'), h('div', null, h('b', { text: 'Este pedido ainda não está no SC9. ' }), 'A equipe foi avisada para recarregar o SC9. Assim que ele entrar, o andamento aparece em "Acompanhar pedidos". Se o número estava errado, fale com a expedição.')) : null,
+        f.enviada.naoAchado ? h('div', { class: 'aviso', style: 'width:100%' }, ic('atualizar'), h('div', null, h('b', { text: 'Este pedido ainda não está no sistema. ' }), 'A equipe foi avisada para atualizar os dados. Assim que ele entrar, o andamento aparece em "Acompanhar pedidos". Se o número estava errado, fale com a expedição.')) : null,
         h('div', { class: 'acoes', style: 'justify-content:center' }, h('button', { class: 'btn primario', type: 'button', onclick: () => { estado.tela = 'minhas'; estado.visao = 'minhas'; desenhar(); root.scrollTo(0, 0); } }, ic('lista'), 'Ver minhas solicitações'), h('button', { class: 'btn', type: 'button', onclick: () => { f.etapa = 'form'; f.enviada = null; desenhar(); } }, 'Nova solicitação'))))];
     }
     const cab = h('div', { style: 'display:flex;flex-direction:column;gap:14px' }, C.cabecalho('raio', 'Precisa de prioridade no pedido?', 'Informe o pedido, explique a necessidade e acompanhe a análise da logística.'), faixaProcesso('prioridade'));
     if (f.etapa === 'revisar' && f.previa) {
       return [cab, h('section', { class: 'card' }, h('div', { class: 'card-titulo' }, h('h2', { text: 'Confirme a solicitação' })), previaPedido(f.previa),
         h('div', { class: 'resumo-lista', style: 'margin-top:12px' }, [['Prioridade', C.NIVEL[f.nivel]], ['Motivo', C.MOTIVO[f.motivo]], ['Para quando', root.SolComum.paraQuandoTxt(root.SolComum.corpoParaQuando(f.pq) ? { tipo: f.pq.tipo, data: f.pq.data } : null) || 'Não informado'], ['Solicitante', f.nome.trim()], ['Observação', f.observacao.trim() || '—']].map(([t, v]) => h('div', null, h('span', { text: t }), h('b', { text: v })))),
-        h('div', { class: 'processo compacta forte', style: 'margin-top:12px', role: 'note' }, ic('relogio'), h('p', null, h('b', { text: 'Depois de enviar, aguarde. ' }), 'A análise é feita pela equipe do SC9 e não é na hora. Você recebe um protocolo e acompanha a resposta aqui.')),
+        h('div', { class: 'processo compacta forte', style: 'margin-top:12px', role: 'note' }, ic('relogio'), h('p', null, h('b', { text: 'Depois de enviar, aguarde. ' }), 'A análise é feita pela equipe da logística e não é na hora. Você recebe um número de acompanhamento e acompanha a resposta aqui.')),
         f.erro ? h('div', { class: 'erro', role: 'alert', style: 'margin-top:12px' }, ic('alerta'), f.erro) : null,
         h('div', { class: 'acoes' }, h('button', { class: 'btn primario', type: 'button', disabled: f.enviando, onclick: enviar }, ic('enviar'), f.enviando ? 'Enviando…' : 'Enviar solicitação'), h('button', { class: 'btn', type: 'button', disabled: f.enviando, onclick: () => { f.etapa = 'form'; f.erro = ''; desenhar(); } }, 'Voltar e corrigir')))];
     }
@@ -505,7 +602,7 @@
         h('div', { class: 'codigo', text: l.protocolo || '' }),
         h('div', { class: 'resumo-lista' }, [['Pedido', l.pedido], ['Tipo', C.TIPO_AVISO[l.tipo]], ['Enviado em', C.dataHora(l.criadoEm)], ['Status', C.STATUS_AVISO[l.status]]].map(([t, v]) => h('div', null, h('span', { text: t }), h('b', { text: v })))),
         h('div', { class: 'processo compacta forte', role: 'status' }, ic('relogio'), h('p', null, h('b', { text: 'Agora é só aguardar. ' }), 'A equipe da expedição vai ver, tratar e responder. A resposta aparece em "Minhas solicitações" → "Avisos à expedição".')),
-        a.enviado.naoAchado ? h('div', { class: 'aviso', style: 'width:100%' }, ic('atualizar'), h('div', null, h('b', { text: 'Este pedido ainda não está no SC9. ' }), 'A equipe também foi avisada para recarregar o SC9. Se o número estava errado, fale com a expedição.')) : null,
+        a.enviado.naoAchado ? h('div', { class: 'aviso', style: 'width:100%' }, ic('atualizar'), h('div', null, h('b', { text: 'Este pedido ainda não está no sistema. ' }), 'A equipe também foi avisada para atualizar os dados. Se o número estava errado, fale com a expedição.')) : null,
         h('div', { class: 'acoes', style: 'justify-content:center' }, h('button', { class: 'btn primario', type: 'button', onclick: () => { estado.tela = 'minhas'; estado.sub = 'avisos'; desenhar(); root.scrollTo(0, 0); } }, ic('lista'), 'Ver meus avisos'), h('button', { class: 'btn', type: 'button', onclick: () => { a.enviado = null; desenhar(); } }, 'Novo aviso'))))];
     }
     const cab = h('div', { style: 'display:flex;flex-direction:column;gap:14px' }, C.cabecalho('comentario', 'Avisar a expedição', 'Tem uma informação ou ocorrência sobre um pedido (endereço, retirada, transportadora...)? Conte aqui para a equipe tratar.'), faixaProcesso('avisar'));
@@ -529,7 +626,7 @@
   const cartaoAviso = (l) => h('button', { class: 'cartao-lista st-' + l.status, type: 'button', onclick: () => { estado.abertoAviso = l.id; desenhar(); } },
     h('div', { class: 'l1' }, h('b', { class: 'num', text: 'Pedido ' + l.pedido }), C.selo(C.TIPO_AVISO[l.tipo], 'normal', true), C.selo(C.STATUS_AVISO[l.status], l.status), h('span', { class: 'mudo peq', style: 'margin-left:auto', text: l.protocolo || '' })),
     h('div', { class: 'l2' }, h('span', { text: 'Enviado em ' + C.dataHora(l.criadoEm) }), h('span', { text: 'Atualizado há ' + C.duracao(l.atualizadoEm || l.criadoEm) }), l.resposta ? h('span', { style: 'color:var(--tinta-2)', text: 'Expedição: ' + l.resposta }) : null,
-      l.foraDoSc9 ? h('span', { class: 'aguarde', text: 'Este pedido ainda não está no SC9: a equipe foi avisada para recarregar.' }) : null, l.status === 'recebido' ? h('span', { class: 'aguarde', text: 'Aguarde: a expedição ainda vai ver este aviso.' }) : null));
+      l.foraDoSc9 ? h('span', { class: 'aguarde', text: 'Este pedido ainda não está no sistema: a equipe foi avisada para atualizar os dados.' }) : null, l.status === 'recebido' ? h('span', { class: 'aguarde', text: 'Aguarde: a expedição ainda vai ver este aviso.' }) : null));
   function gavetaAviso(l) {
     const fecha = () => { estado.abertoAviso = null; estado.gavAnim = null; desenhar(); };
     const abre = estado.gavAnim !== l.id ? ' abre' : ''; estado.gavAnim = l.id;
@@ -537,7 +634,7 @@
       h('aside', { class: 'gaveta' + abre, role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Aviso ' + (l.protocolo || l.pedido) },
         h('div', { class: 'gaveta-cab' }, h('div', null, h('p', { class: 'mudo peq', text: l.protocolo || 'Aviso' }), h('h3', { class: 'num', text: 'Pedido ' + l.pedido }), h('div', { style: 'display:flex;gap:6px;margin-top:8px;flex-wrap:wrap' }, C.selo(C.TIPO_AVISO[l.tipo], 'normal', true), C.selo(C.STATUS_AVISO[l.status], l.status))), h('button', { class: 'btn peq fantasma', type: 'button', 'aria-label': 'Fechar', onclick: fecha }, ic('fechar'))),
         h('div', { class: 'gaveta-corpo' },
-          l.foraDoSc9 ? h('div', { class: 'aviso' }, ic('atualizar'), h('div', null, h('b', { text: 'Este pedido ainda não está no SC9. ' }), 'A equipe foi avisada para recarregar o SC9.')) : null,
+          l.foraDoSc9 ? h('div', { class: 'aviso' }, ic('atualizar'), h('div', null, h('b', { text: 'Este pedido ainda não está no sistema. ' }), 'A equipe foi avisada para atualizar os dados.')) : null,
           h('div', { class: 'resumo-lista', style: 'margin-top:0' }, [['O que você informou', l.texto], ['Enviado em', C.dataHora(l.criadoEm)], ['Última atualização', C.dataHora(l.atualizadoEm)]].map(([t, v]) => h('div', null, h('span', { text: t }), h('b', { text: v || '—' })))),
           l.resposta ? h('div', { class: 'ok', style: 'background:var(--azul-claro);border-color:var(--azul-borda);color:var(--azul-escuro)' }, ic('comentario'), h('div', null, h('b', { style: 'display:block', text: 'Resposta da expedição' }), l.resposta)) : null,
           h('div', null, h('p', { class: 'bloco-titulo', text: 'Histórico' }), h('ol', { class: 'hist', 'aria-label': 'Histórico do aviso' }, (l.historico || []).slice().reverse().map((x) => h('li', null, h('span', { class: 'hora', text: C.dataHora(x.em) }), ' ', h('b', { text: x.status ? C.STATUS_AVISO[x.status] || x.status : '' }), x.texto ? (x.status ? ' · ' : '') + x.texto : ''))))))];
@@ -568,7 +665,7 @@
   }
   const cartaoSolicitacao = (l) => h('button', { class: 'cartao-lista nv-' + l.nivel, type: 'button', onclick: () => { estado.aberta = l.id; desenhar(); } },
     h('div', { class: 'l1' }, h('b', { class: 'num', text: 'Pedido ' + l.pedido }), C.selo(C.NIVEL[l.nivel], l.nivel), C.selo(C.STATUS[l.status], l.status), l.reforco ? C.selo('Você reforçou', 'normal', true) : null, h('span', { class: 'mudo peq', style: 'margin-left:auto', text: l.protocolo || '' })),
-    h('div', { class: 'l2' }, h('span', { text: 'Pedida em ' + C.dataHora(l.criadoEm) }), h('span', { text: 'Atualizada há ' + C.duracao(l.atualizadoEm || l.criadoEm) }), l.resposta ? h('span', { style: 'color:var(--tinta-2)', text: 'Equipe: ' + l.resposta }) : null, l.foraDoSc9 ? h('span', { class: 'aguarde', text: 'Este pedido ainda não está no SC9: a equipe foi avisada para recarregar.' }) : null, ['recebida', 'em_analise'].includes(l.status) ? h('span', { class: 'aguarde', text: 'Aguarde: a equipe do SC9 ainda vai analisar.' }) : null));
+    h('div', { class: 'l2' }, h('span', { text: 'Pedida em ' + C.dataHora(l.criadoEm) }), h('span', { text: 'Atualizada há ' + C.duracao(l.atualizadoEm || l.criadoEm) }), l.resposta ? h('span', { style: 'color:var(--tinta-2)', text: 'Equipe: ' + l.resposta }) : null, l.foraDoSc9 ? h('span', { class: 'aguarde', text: 'Este pedido ainda não está no sistema: a equipe foi avisada para atualizar os dados.' }) : null, ['recebida', 'em_analise'].includes(l.status) ? h('span', { class: 'aguarde', text: 'Aguarde: a equipe da logística ainda vai analisar.' }) : null));
   function gavetaSolicitacao(l) {
     const fecha = () => { estado.aberta = null; estado.gavAnim = null; desenhar(); };
     const abre = estado.gavAnim !== l.id ? ' abre' : ''; estado.gavAnim = l.id;
@@ -576,7 +673,7 @@
       h('aside', { class: 'gaveta' + abre, role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Solicitação ' + (l.protocolo || l.pedido) },
         h('div', { class: 'gaveta-cab' }, h('div', null, h('p', { class: 'mudo peq', text: l.protocolo || 'Solicitação' }), h('h3', { class: 'num', text: 'Pedido ' + l.pedido }), h('div', { style: 'display:flex;gap:6px;margin-top:8px;flex-wrap:wrap' }, C.selo(C.NIVEL[l.nivel], l.nivel), C.selo(C.STATUS[l.status], l.status))), h('button', { class: 'btn peq fantasma', type: 'button', 'aria-label': 'Fechar', onclick: fecha }, ic('fechar'))),
         h('div', { class: 'gaveta-corpo' },
-          l.foraDoSc9 ? h('div', { class: 'aviso' }, ic('atualizar'), h('div', null, h('b', { text: 'Este pedido ainda não está no SC9. ' }), 'A equipe foi avisada para recarregar o SC9. Quando ele entrar, o andamento aparece em "Acompanhar pedidos".')) : null,
+          l.foraDoSc9 ? h('div', { class: 'aviso' }, ic('atualizar'), h('div', null, h('b', { text: 'Este pedido ainda não está no sistema. ' }), 'A equipe foi avisada para atualizar os dados. Quando ele entrar, o andamento aparece em "Acompanhar pedidos".')) : null,
           h('div', { class: 'resumo-lista', style: 'margin-top:0' }, [['Motivo', C.MOTIVO[l.motivo] || '—'], ['Para quando', root.SolComum.paraQuandoTxt(l.paraQuando) || 'Não informado'], ['Pedida em', C.dataHora(l.criadoEm)], ['Observação', l.observacao || '—'], ['Última atualização', C.dataHora(l.atualizadoEm)]].map(([t, v]) => h('div', null, h('span', { text: t }), h('b', { text: v })))),
           l.resposta ? h('div', { class: 'ok', style: 'background:var(--azul-claro);border-color:var(--azul-borda);color:var(--azul-escuro)' }, ic('comentario'), h('div', null, h('b', { style: 'display:block', text: 'Resposta da logística' }), l.resposta)) : null,
           h('div', null, h('p', { class: 'bloco-titulo', text: 'Histórico' }), h('ol', { class: 'hist', 'aria-label': 'Histórico da solicitação' }, (l.historico || []).slice().reverse().map((x) => h('li', null, h('span', { class: 'hora', text: C.dataHora(x.em) }), ' ', h('b', { text: x.status ? C.STATUS[x.status] || x.status : '' }), x.texto ? (x.status ? ' · ' : '') + x.texto : ''))))))];
@@ -664,7 +761,7 @@
     else {
       const lista = f === 'concluidas' ? fechadas : abertas;
       blocos.push(h('section', { class: 'card', 'aria-label': f === 'concluidas' ? 'Concluídas' : 'Abertas' }, lista.length ? lista.map((x) => x.no)
-        : C.vazio('lista', f === 'concluidas' ? 'Nada concluído ainda' : 'Nada em aberto', todos.length ? 'Troque o filtro acima para ver o resto.' : 'Quando você pedir prioridade, avisar a expedição ou pedir algo à logística, aparece aqui com o protocolo e a resposta.'),
+        : C.vazio('lista', f === 'concluidas' ? 'Nada concluído ainda' : 'Nada em aberto', todos.length ? 'Troque o filtro acima para ver o resto.' : 'Quando você pedir prioridade, avisar a expedição ou pedir algo à logística, aparece aqui com o número de acompanhamento e a resposta.'),
         h('p', { class: 'dica', style: 'margin-top:12px', text: (estado.conta ? 'Lista do seu login, em qualquer aparelho.' : 'Esta lista é deste aparelho. Crie seu acesso para vê-la em qualquer aparelho.') + ' Atualiza sozinha a cada minuto.' })));
     }
     const pAberta = estado.aberta && ((estado.prio && estado.prio.meus) || []).find((x) => x.id === estado.aberta), aAberto = estado.abertoAviso && ((estado.avisos && estado.avisos.meus) || []).find((x) => x.id === estado.abertoAviso);
@@ -698,19 +795,19 @@
   }
   function telaBloqueados() {
     if (!root.BloqueadosUI) return [h('div', { class: 'erro', role: 'alert' }, ic('alerta'), 'Não consegui carregar esta tela. Recarregue a página.')];
-    return [h('div', { class: 'acoes', style: 'margin:0' }, h('button', { class: 'btn peq', type: 'button', onclick: () => cfgSolic.irPara('inicio') }, ic('voltar'), 'Voltar ao início')),
-      C.cabecalho('cadeado', 'Pedidos bloqueados', 'Pedidos parados no Protheus por crédito ou estoque. Toque num pedido para ver o andamento.'),
+    return [h('div', { class: 'acoes', style: 'margin:0' }, h('button', { class: 'btn peq', type: 'button', onclick: () => cfgSolic.irPara('inicio') }, ic('voltar'), 'Voltar')),
+      C.cabecalho('cadeado', 'Pedidos bloqueados', 'Pedidos parados por crédito ou estoque. Toque num pedido para ver o andamento.'),
       ...root.BloqueadosUI.tela(ctxBloqueados)];
   }
   function telaSolicitar() {
     if (!root.SolicitacoesVend) return [h('div', { class: 'erro', role: 'alert' }, ic('alerta'), 'Não consegui carregar esta aba. Recarregue a página.')];
     root.SolicitacoesVend.ligar(cfgSolic);
-    return root.SolicitacoesVend.tela();
+    return [h('div', { class: 'acoes', style: 'margin:0' }, h('button', { class: 'btn peq', type: 'button', onclick: () => cfgSolic.irPara('inicio') }, ic('voltar'), 'Voltar')), ...root.SolicitacoesVend.tela()];
   }
 
   /* ---------- tela ---------- */
-  const NAV = [['inicio', 'enviar', 'O que você precisa?', 'Início'], ['rastrear', 'busca', 'Acompanhar pedidos', 'Acompanhar'], ['minhas', 'lista', 'Minhas solicitações', 'Minhas'], ['exportar', 'baixar', 'Exportar', 'Exportar']];
-  const DO_INICIO = ['inicio', 'prioridade', 'avisar', 'solicitar', 'bloqueados']; // os formulários antigos contam como "Início" na barra
+  const NAV = [['rastrear', 'busca', 'Acompanhar pedido', 'Acompanhar'], ['inicio', 'enviar', 'Pedir ajuda', 'Pedir ajuda'], ['minhas', 'lista', 'Minhas solicitações', 'Minhas'], ['exportar', 'baixar', 'Exportar planilhas', 'Exportar']];
+  const DO_INICIO = ['inicio', 'prioridade', 'avisar', 'solicitar', 'bloqueados']; // os formulários antigos contam como "Pedir ajuda" na barra
   // Tirar da tela um campo que está sendo digitado dispara o "change" dele NO MEIO do redesenho, que pedia outro redesenho por dentro
   // (e pausava o vídeo). O segundo pedido agora espera o primeiro terminar.
   let desenhando = false;
@@ -728,14 +825,14 @@
     const gav = root.document.querySelector('.gaveta-corpo'), gavY = gav ? gav.scrollTop : 0, gavNome = gav ? gav.parentNode.getAttribute('aria-label') : '';
     const topo = h('header', { class: 'topo' }, h('div', { class: 'topo-in' }, C.marca('Acompanhamento de pedidos'),
       chaveLink ? h('nav', { class: 'nav', 'aria-label': 'Principal' }, NAV.map(([id, i, nome, curto]) => h('button', { type: 'button', 'aria-label': nome, 'aria-current': (id === 'inicio' ? DO_INICIO.includes(estado.tela) : estado.tela === id) ? 'page' : null, onclick: () => { estado.tela = id; estado.aberta = null; if (root.SolicitacoesVend) root.SolicitacoesVend.fechar(); if ((id === 'minhas' || id === 'exportar') && !estado.prio) carregarPrioridades(); if (id === 'minhas' || id === 'exportar') { carregarAvisos(true); if (root.SolicitacoesVend) root.SolicitacoesVend.carregar(true); } desenhar(); root.scrollTo(0, 0); } }, ic(i), h('span', { class: 'longo', text: nome }), h('span', { class: 'curto', text: curto }), id === 'minhas' ? h('span', { class: 'selo-nav', id: 'selo-minhas', hidden: !novosMinhas().length, role: 'status', 'aria-label': 'respostas novas', text: String(novosMinhas().length) }) : null))) : null,
-      chaveLink ? h('div', { class: 'topo-lado' }, estado.atualizadoEm ? h('span', { class: 'atualizado' + (idadeBaseH() > LIMITE_BASE_VELHA_H ? ' velha' : ''), title: 'Base do SC9 atualizada em ' + C.dataHora(estado.atualizadoEm) }, h('i', { class: 'ponto' }), h('span', { class: 'rotulo-hora', text: 'Atualizado às ' }), C.horaBR(estado.atualizadoEm)) : null,
+      chaveLink ? h('div', { class: 'topo-lado' }, estado.atualizadoEm ? h('span', { class: 'atualizado' + (idadeBaseH() > LIMITE_BASE_VELHA_H ? ' velha' : ''), title: 'Dados atualizados em ' + C.dataHora(estado.atualizadoEm) }, h('i', { class: 'ponto' }), h('span', { class: 'rotulo-hora', text: 'Atualizado às ' }), C.horaBR(estado.atualizadoEm)) : null,
         h('button', { class: 'btn peq conta-botao' + (estado.tela === 'conta' ? ' ativo' : ''), type: 'button', 'aria-label': estado.conta ? 'Seu acesso: ' + estado.conta.nome : 'Criar acesso ou entrar', onclick: () => { estado.tela = 'conta'; estado.aberta = null; desenhar(); root.scrollTo(0, 0); } }, ic(estado.conta ? 'usuarioCheck' : 'usuario'), h('span', { class: 'conta-nome', text: estado.conta ? estado.conta.nome.split(' ')[0] : 'Entrar' }))) : null));
     let corpo;
-    if (!chaveLink) corpo = [h('div', { class: 'erro', role: 'alert' }, ic('alerta'), 'Este link está incompleto. Peça o link das vendedoras ao administrador do SC9.')];
+    if (!chaveLink) corpo = [h('div', { class: 'erro', role: 'alert' }, ic('alerta'), 'Este link está incompleto. Peça o link das vendedoras à logística.')];
     else corpo = estado.tela === 'inicio' && root.VendInicio ? [root.VendInicio.tela()] : estado.tela === 'solicitar' ? telaSolicitar() : estado.tela === 'avisar' ? telaAvisar() : estado.tela === 'prioridade' ? telaPrioridade() : estado.tela === 'minhas' ? telaMinhas() : estado.tela === 'exportar' ? telaExportar() : estado.tela === 'conta' ? telaConta() : estado.tela === 'bloqueados' ? telaBloqueados() : telaRastrear();
     const velha = chaveLink && estado.atualizadoEm && idadeBaseH() > LIMITE_BASE_VELHA_H;
     $raiz.replaceChildren(topo, h('main', { class: 'pagina estreita' + (estado.animada !== estado.tela ? ' anima' : '') },
-      velha ? h('div', { class: 'aviso', role: 'status' }, ic('relogio'), 'A base do SC9 foi atualizada em ' + C.dataHora(estado.atualizadoEm) + ' (há ' + C.duracao(estado.atualizadoEm) + '). O andamento pode estar atrasado.') : null, ...corpo));
+      velha ? h('div', { class: 'aviso', role: 'status' }, ic('relogio'), 'Os dados foram atualizados em ' + C.dataHora(estado.atualizadoEm) + ' (há ' + C.duracao(estado.atualizadoEm) + '). O andamento pode estar atrasado.') : null, ...corpo), ...(estado.modal ? [modalPrioridade()] : []));
     estado.animada = estado.tela;
     auto.garantir(); // voltou para o pedido aberto: garante o relógio da atualização automática (não reinicia o que já corre)
     root.document.title = (novosMinhas().length ? '(' + novosMinhas().length + ') ' : '') + ({ inicio: 'O que você precisa?', bloqueados: 'Pedidos bloqueados', solicitar: 'Solicitar à logística', prioridade: 'Solicitar prioridade', avisar: 'Avisar a expedição', minhas: 'Minhas solicitações', exportar: 'Exportar', conta: 'Seu acesso' }[estado.tela] || 'Acompanhe seus pedidos') + ' · ' + C.NOME;

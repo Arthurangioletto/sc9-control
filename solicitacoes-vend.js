@@ -74,9 +74,9 @@
     const r = i.r, etapa = r.etapa || '', tom = !r.achado ? 'info' : etapa === 'nao_separado' ? 'ok' : 'tarde';
     const det = r.detalhes || {};
     return h('div', { class: 'sol-etapa ' + (r.achado ? tom : 'info'), role: 'status' }, ic(!r.achado ? 'info' : tom === 'ok' ? 'okCirculo' : 'alerta'),
-      h('div', null, h('b', { text: !r.achado ? 'O pedido ' + p + ' ainda não está no SC9' : (S.ETAPA[etapa] || 'Situação do pedido') + (det.cliente ? ' · ' + det.cliente : '') }),
+      h('div', null, h('b', { text: !r.achado ? 'O pedido ' + p + ' ainda não está no sistema' : (S.ETAPA[etapa] || 'Situação do pedido') + (det.cliente ? ' · ' + det.cliente : '') }),
         r.achado && r.resumo ? h('span', { class: 'sol-etapa-nome', text: r.resumo.texto }) : null,
-        h('p', { text: !r.achado ? 'Confira o número. Se estiver certo, você pode enviar: a equipe é avisada para recarregar o SC9.' : (r.avisoEtapa || '') }),
+        h('p', { text: !r.achado ? 'Confira o número. Se estiver certo, você pode enviar: a equipe é avisada para atualizar os dados.' : (r.avisoEtapa || '') }),
         h('button', { class: 'btn peq fantasma', type: 'button', onclick: () => consultarPedido(p) }, ic('atualizar'), 'Conferir de novo')));
   }
   const ativas = () => (e.lista && e.lista.ativas) || [];
@@ -421,14 +421,14 @@
   /* ---------- protocolo ---------- */
   function telaEnviado() {
     const l = e.enviado, t = S.tipoDe(l), pedidoDoTipo = l.tipo === 'cancelar_pedido' || l.tipo === 'segurar_pedido', tom = S.etapaTom(l), d = l.dados || {};
-    return h('section', { class: 'card' }, h('div', { class: 'protocolo-ok' }, h('div', { class: 'selo-ok' }, ic('ok')), h('h2', { text: 'Solicitação enviada' }), h('p', { class: 'mudo', text: 'Guarde o protocolo:' }),
+    return h('section', { class: 'card' }, h('div', { class: 'protocolo-ok' }, h('div', { class: 'selo-ok' }, ic('ok')), h('h2', { text: 'Solicitação enviada' }), h('p', { class: 'mudo', text: 'Guarde este número para acompanhar:' }),
       h('div', { class: 'codigo', text: l.protocolo || '' }),
       pedidoDoTipo && (l.etapa || l.aviso) ? h('div', { class: 'sol-etapa ' + tom, role: 'status' }, ic(tom === 'ok' ? 'okCirculo' : tom === 'info' ? 'info' : 'alerta'),
-        h('div', null, h('b', { text: tom === 'ok' ? 'Ainda dá tempo' : tom === 'info' ? 'Pedido não encontrado no SC9' : 'A logística vai avaliar' }), l.etapa ? h('span', { class: 'sol-etapa-nome', text: 'Situação do pedido agora: ' + (S.ETAPA[l.etapa] || l.etapa) }) : null, l.aviso ? h('p', { text: l.aviso }) : null)) : null,
+        h('div', null, h('b', { text: tom === 'ok' ? 'Ainda dá tempo' : tom === 'info' ? 'Pedido não encontrado no sistema' : 'A logística vai avaliar' }), l.etapa ? h('span', { class: 'sol-etapa-nome', text: 'Situação do pedido agora: ' + (S.ETAPA[l.etapa] || l.etapa) }) : null, l.aviso ? h('p', { text: l.aviso }) : null)) : null,
       l.tipo === 'transferencia_peca' && d.itens ? h('div', { class: 'sol-enviado-transf' }, S.rotaTransf(d), S.tabelaItens(d, { saldo: true }), d.acimaDoSaldo ? h('div', { class: 'aviso' }, ic('alerta'), h('div', null, h('b', { text: 'Algum produto passa do saldo. ' }), 'A logística vai conferir e avisar se não der para atender tudo.')) : null) : null,
       h('div', { class: 'resumo-lista' }, [['Assunto', t.rotulo], l.pedido ? ['Pedido', l.pedido] : null, l.paraQuando ? ['Para quando', S.paraQuandoTxt(l.paraQuando)] : null, ['Enviada em', C.dataHora(l.criadoEm)], ['Status', S.statusVend(l.status)]].filter(Boolean).map(([a, v]) => h('div', null, h('span', { text: a }), h('b', { text: v })))),
       h('div', { class: 'processo compacta forte', role: 'status' }, ic('relogio'), h('p', null, h('b', { text: 'Agora é só aguardar. ' }), prazoTxt(t) + '. A resposta aparece em "Minhas solicitações".')),
-      l.foraDoSc9 ? h('div', { class: 'aviso', style: 'width:100%' }, ic('atualizar'), h('div', null, h('b', { text: 'Este pedido ainda não está no SC9. ' }), 'A equipe também foi avisada. Se o número estava errado, fale com a logística.')) : null,
+      l.foraDoSc9 ? h('div', { class: 'aviso', style: 'width:100%' }, ic('atualizar'), h('div', null, h('b', { text: 'Este pedido ainda não está no sistema. ' }), 'A equipe também foi avisada. Se o número estava errado, fale com a logística.')) : null,
       h('div', { class: 'acoes', style: 'justify-content:center' }, e.lista && e.lista.anexosAtivos === false ? null : h('button', { class: 'btn', type: 'button', onclick: () => { e.sub = 'minhas'; e.aberta = l.id; e.gavAnim = null; e.enviado = null; carregar(true); redesenhar(); root.scrollTo(0, 0); } }, ic('nota'), 'Anexar arquivo'), h('button', { class: 'btn primario', type: 'button', onclick: () => { e.sub = 'minhas'; e.enviado = null; redesenhar(); root.scrollTo(0, 0); } }, ic('lista'), 'Ver minhas solicitações'), h('button', { class: 'btn', type: 'button', onclick: () => { e.enviado = null; redesenhar(); } }, 'Fazer outra solicitação'))));
   }
 
@@ -444,7 +444,7 @@
         (l.anexos || []).length ? h('span', { text: (l.anexos.length === 1 ? '1 anexo' : l.anexos.length + ' anexos') }) : null,
         S.ultimaDe(l) === 'equipe' && l.status !== 'aguardando_vendedora' ? h('span', { class: 'sol-resposta-previa', text: 'Mensagem da logística: ' + l.mensagens[l.mensagens.length - 1].texto }) : null,
         ativa && !l.resposta && !(l.mensagens || []).length && l.status !== 'aguardando_vendedora' ? h('span', { class: 'aguarde', text: l.status === 'recebida' ? 'Aguarde: a logística ainda vai ver.' : l.status === 'aguardando_aprovacao' ? 'Aguardando a aprovação da equipe.' : 'Em andamento: a logística está cuidando.' }) : null,
-        l.foraDoSc9 ? h('span', { class: 'aguarde', text: 'Pedido ainda fora do SC9: a equipe foi avisada.' }) : null));
+        l.foraDoSc9 ? h('span', { class: 'aguarde', text: 'Pedido ainda fora do sistema: a equipe foi avisada.' }) : null));
   }
   function gaveta(l) {
     const t = S.tipoDe(l), fecha = () => { e.aberta = null; e.gavAnim = null; redesenhar(); };
@@ -455,9 +455,9 @@
         h('div', { class: 'gaveta-cab' }, h('div', null, h('p', { class: 'mudo peq', text: l.protocolo || 'Solicitação' }), h('h3', { text: t.rotulo }), h('div', { class: 'sol-selos' }, l.pedido ? C.selo('Pedido ' + l.pedido, 'normal', true) : null, C.selo(S.statusVend(l.status), l.status))), h('button', { class: 'btn peq fantasma', type: 'button', 'aria-label': 'Fechar', onclick: fecha }, ic('fechar'))),
         h('div', { class: 'gaveta-corpo' },
           pedidoDoTipo && (l.etapa || l.aviso) ? h('div', { class: 'sol-etapa ' + tom }, ic(tom === 'ok' ? 'okCirculo' : tom === 'info' ? 'info' : 'alerta'), h('div', null, l.etapa ? h('b', { text: 'Pedido: ' + (S.ETAPA[l.etapa] || l.etapa) }) : null, l.aviso ? h('p', { text: l.aviso }) : null)) : null,
-          l.foraDoSc9 ? h('div', { class: 'aviso' }, ic('atualizar'), h('div', null, h('b', { text: 'Este pedido ainda não está no SC9. ' }), 'A equipe foi avisada para recarregar.')) : null,
+          l.foraDoSc9 ? h('div', { class: 'aviso' }, ic('atualizar'), h('div', null, h('b', { text: 'Este pedido ainda não está no sistema. ' }), 'A equipe foi avisada para atualizar os dados.')) : null,
           l.tipo === 'transferencia_peca' && d.itens ? [S.rotaTransf(d), S.tabelaItens(d, { saldo: true }), d.prazo || d.motivo ? h('div', { class: 'resumo-lista', style: 'margin-top:0' }, [d.prazo ? ['Prazo', S.dataCurtaISO(d.prazo)] : null, d.motivo ? ['Motivo', d.motivo] : null].filter(Boolean).map(([a, v]) => h('div', null, h('span', { text: a }), h('b', { text: v })))) : null] : null,
-          l.pedidos && l.pedidos.length > 1 ? h('div', null, h('p', { class: 'bloco-titulo', text: 'Pedidos desta solicitação (' + S.progressoLote(l) + ')' }), h('ul', { class: 'sol-lote-lista' }, l.pedidos.map((x) => h('li', { class: x.concluido ? 'feito' : '' }, h('b', { class: 'num', text: x.pedido }), h('span', { class: 'mudo', text: x.concluido ? 'Atendido' : x.naoAchado ? 'Ainda fora do SC9' : x.etapa ? S.ETAPA[x.etapa] || '' : 'Em andamento' }))))) : null,
+          l.pedidos && l.pedidos.length > 1 ? h('div', null, h('p', { class: 'bloco-titulo', text: 'Pedidos desta solicitação (' + S.progressoLote(l) + ')' }), h('ul', { class: 'sol-lote-lista' }, l.pedidos.map((x) => h('li', { class: x.concluido ? 'feito' : '' }, h('b', { class: 'num', text: x.pedido }), h('span', { class: 'mudo', text: x.concluido ? 'Atendido' : x.naoAchado ? 'Ainda fora do sistema' : x.etapa ? S.ETAPA[x.etapa] || '' : 'Em andamento' }))))) : null,
           l.tipo === 'falta_item' && d.itens ? S.tabelaItens(d, { semLote: true }) : null,
           dados.length || l.paraQuando ? h('div', { class: 'resumo-lista', style: 'margin-top:0' }, (l.paraQuando ? [['Para quando', S.paraQuandoTxt(l.paraQuando)]] : []).concat(dados).map(([a, v]) => h('div', null, h('span', { text: a }), h('b', { text: v })))) : null,
           l.status === 'aguardando_vendedora' ? h('div', { class: 'aviso', role: 'status' }, ic('comentario'), h('div', null, h('b', { text: 'Aguardando você. ' }), 'A logística fez uma pergunta. Responda na conversa abaixo para o pedido andar.')) : null,
@@ -472,7 +472,7 @@
     if (e.listaErro) blocos.push(h('div', { class: 'erro', role: 'alert' }, ic('alerta'), e.listaErro));
     if (!e.lista && !e.listaErro) blocos.push(C.esqueleto(2));
     else if (e.lista) {
-      if (!a.length && !r.length) blocos.push(h('section', { class: 'card' }, C.vazio('caixaEntrada', 'Nenhuma solicitação ainda', 'Quando você pedir algo para a logística, aparece aqui com o protocolo e a resposta.'), h('div', { class: 'acoes', style: 'justify-content:center' }, h('button', { class: 'btn primario peq', type: 'button', onclick: () => { e.sub = 'transf'; redesenhar(); } }, ic('enviar'), 'Fazer uma solicitação'))));
+      if (!a.length && !r.length) blocos.push(h('section', { class: 'card' }, C.vazio('caixaEntrada', 'Nenhuma solicitação ainda', 'Quando você pedir algo para a logística, aparece aqui com o número de acompanhamento e a resposta.'), h('div', { class: 'acoes', style: 'justify-content:center' }, h('button', { class: 'btn primario peq', type: 'button', onclick: () => { e.sub = 'transf'; redesenhar(); } }, ic('enviar'), 'Fazer uma solicitação'))));
       else {
         if (a.length) blocos.push(h('section', { class: 'card', 'aria-label': 'Em andamento' }, h('div', { class: 'card-titulo' }, h('h2', { text: 'Em andamento' }), h('span', { class: 'mudo peq', text: a.length + (a.length === 1 ? ' solicitação' : ' solicitações') })), a.map(cartaoMinha)));
         if (r.length) blocos.push(h('section', { class: 'card', 'aria-label': 'Respondidas' }, h('div', { class: 'card-titulo' }, h('h2', { text: 'Respondidas e concluídas' })), r.map(cartaoMinha)));

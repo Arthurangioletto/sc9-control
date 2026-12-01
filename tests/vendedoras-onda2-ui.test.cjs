@@ -46,15 +46,15 @@ test('cada cartão leva a um tipo que o servidor conhece, com regra e campos; o 
   for (const [tipo, [campo, lista]] of Object.entries(enums)) { const c = T.CAMPOS[tipo].find((x) => x.id === campo), valores = plano(win.SolComum.ENUMS[lista]).map((x) => x[0]); assert.deepEqual(plano(c.op).map((x) => x[0]), valores); }
 });
 
-test('navegação: Início · Acompanhar · Minhas · Exportar; formulários antigos e ?aba= continuam acessíveis', () => {
+test('navegação: Acompanhar · Pedir ajuda · Minhas · Exportar; formulários antigos e ?aba= continuam acessíveis', () => {
   const v = ler('vendedoras.js'), h = ler('vendedoras.html');
-  assert.match(v, /const NAV = \[\['inicio'.*\['rastrear'.*\['minhas'.*\['exportar'[^\]]*\]\];/);
+  assert.match(v, /const NAV = \[\['rastrear'.*\['inicio'.*\['minhas'.*\['exportar'[^\]]*\]\];/);
   assert.ok(!/const NAV = .*'prioridade'/.test(v.split('\n').find((l) => l.includes('const NAV ='))), 'prioridade/avisar/solicitar saíram da barra');
   assert.match(v, /ABAS_VALIDAS = \['inicio', 'rastrear', 'prioridade', 'avisar', 'solicitar', 'minhas', 'exportar', 'conta', 'bloqueados'\]/);
   for (const [id] of [['prioridade'], ['avisar'], ['solicitar']]) assert.ok(ler('vendedoras-inicio.js').includes("['" + id + "'"), 'link "Outros caminhos" para ' + id);
   assert.ok(h.indexOf('/solicitacoes-vend.js') < h.indexOf('/vendedoras-inicio.js') && h.indexOf('/vendedoras-inicio.js') < h.indexOf('/vendedoras.js'));
   assert.match(ler('server.js'), /SERVABLE\.add\("vendedoras-inicio\.js"\)/);
-  assert.match(v, /telaInicial\(\)/); assert.match(v, /q\.get\('pedido'\) \? 'rastrear' : 'inicio'/, 'link com ?pedido= continua abrindo o rastreio');
+  assert.match(v, /telaInicial\(\)/); assert.match(v, /ABAS_VALIDAS\.includes\(a\) \? a : 'rastrear'/, 'a primeira tela é Acompanhar (uma ação só); ?pedido= abre o rastreio e ?aba=inicio abre Pedir ajuda');
 });
 
 test('respostas novas: selo em Minhas, título da aba e atualização de 1 minuto também fora da aba Minhas; modelos e "Pedir de novo" ligados', () => {
