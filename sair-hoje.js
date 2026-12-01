@@ -8,7 +8,8 @@
 'use strict';
 const FUSO = 'America/Sao_Paulo';
 const AMOSTRA_MINIMA = 10;
-const diaSP = (v) => { const t = typeof v === 'number' ? v : Date.parse(v); return Number.isNaN(t) ? '' : new Date(t).toLocaleDateString('sv-SE', { timeZone: FUSO }); };
+const FMT_DIA = new Intl.DateTimeFormat('sv-SE', { timeZone: FUSO, year: 'numeric', month: '2-digit', day: '2-digit' }); // um formatador só (milhares de pedidos)
+const diaSP = (v) => { const t = typeof v === 'number' ? v : Date.parse(v); return Number.isNaN(t) ? '' : FMT_DIA.format(new Date(t)); };
 const normalizar = (x) => { const d = String(x == null ? '' : x).replace(/\.0+$/, '').replace(/\D/g, '').replace(/^0+/, ''); return d.length >= 4 && d.length <= 10 ? d : ''; };
 const somaDias = (dia, n) => { const d = new Date(dia + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const mapa = (v) => (!v ? [] : v instanceof Map ? [...v] : Array.isArray(v) ? v : []);

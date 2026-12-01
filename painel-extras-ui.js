@@ -1,47 +1,76 @@
 /* Painel da logística · acréscimos da pesquisa: aba "Em risco hoje", faixas de "Saúde das cargas" e de risco (em todas as abas) e o resumo
  * "o que mudou desde a última carga" no topo da aba Bloqueados. Plugado em prioridades.js por ganchos (PainelExtras.*).
- * Custo: uma consulta pequena por minuto, só com a aba do navegador visível, e condicional (ETag: o servidor responde "não mudou" sem corpo).
+ * Custo: uma consulta pequena a cada 2 minutos, só com a aba do navegador visível, e condicional (ETag: o servidor responde "não mudou" sem corpo; o corpo
+ * não leva hora nem minutos, então só muda quando a lista muda de verdade). Os minutos ("faltam X min") são recalculados aqui, sem rede, a cada 30 s.
+ * A tela só é redesenhada quando algo mudou e nunca com um campo de texto em foco (fica pendente para o próximo ciclo).
  * JavaScript puro; tudo que vem do servidor entra como textContent. */
 (function (root) {
   'use strict';
   const C = root.Central, h = C.h, ic = C.icone;
-  const CADA_MS = 60 * 1000;
-  const e = { ctx: null, risco: null, assinatura: '', erro: '', em: 0, carregando: false, bloq: null, bloqErro: '', bloqEm: 0, bloqCarregando: false, timer: null };
+  const CADA_MS = 120 * 1000, TEMPOS_MS = 30 * 1000;
+  const e = { ctx: null, risco: null, assinatura: '', erro: '', em: 0, carregando: false, pendente: false, desloc: 0, bloq: null, bloqAss: '', bloqErro: '', bloqEm: 0, bloqCarregando: false, bloqAbriu: false, timer: null, tempos: null };
 
-  async function pedirJson(url) {
+  async function pedirJson(url, comRelogio) {
     const r = await root.fetch(url, { credentials: 'same-origin', headers: { 'X-SC9-App': '1' } }); // sem "no-store": o navegador revalida com ETag (304 sem corpo)
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || 'Não consegui falar com o servidor.');
+    if (comRelogio) { const t = Date.parse((r.headers && r.headers.get && r.headers.get('date')) || ''); if (Number.isFinite(t) && Math.abs(t - Date.now()) < 24 * 36e5) e.desloc = t - Date.now(); } // relógio do servidor (o do aparelho pode estar errado)
     return j;
   }
   const visivel = () => !root.document.hidden;
-  async function carregarRisco() {
+  const campoEmFoco = () => { const a = root.document.activeElement; return Boolean(a && /^(TEXTAREA|INPUT|SELECT)$/.test(a.tagName)); };
+  // Redesenha só se algo mudou (pendente) e não há campo de texto em foco; senão fica pendente para o próximo ciclo (mesma regra de carregar(true) do painel).
+  function liberar() { if (e.pendente && e.ctx && !campoEmFoco()) { e.pendente = false; e.ctx.redesenhar(); } }
+  // Assinatura sem o que muda a cada minuto (o servidor já não manda, mas aqui garante com servidor antigo).
+  const assinar = (j) => JSON.stringify(j, (k, v) => (k === 'geradoEm' || k === 'minutos' || k === 'paradoHoras' || k === 'texto' ? undefined : v));
+  async function carregarRisco(forcar) {
     if (e.carregando || !e.ctx || !e.ctx.pode()) return;
     e.carregando = true;
     try {
-      const j = await pedirJson('/api/risco-hoje'), ass = JSON.stringify(j);
+      const j = await pedirJson('/api/risco-hoje', true), ass = assinar(j);
+      if (e.erro) e.pendente = true; // some o aviso de erro
       e.erro = ''; e.em = Date.now();
-      if (ass !== e.assinatura) { e.risco = j; e.assinatura = ass; e.carregando = false; e.ctx.redesenhar(); return; }
-    } catch (x) { e.erro = x.message || 'Não consegui carregar.'; }
+      if (forcar || ass !== e.assinatura) { e.risco = j; e.assinatura = ass; e.pendente = true; }
+    } catch (x) { const novo = x.message || 'Não consegui carregar.'; if (novo !== e.erro) e.pendente = true; e.erro = novo; }
     e.carregando = false;
+    liberar();
   }
-  async function carregarBloq() {
+  async function carregarBloq(forcar) {
     if (e.bloqCarregando || !e.ctx || !e.ctx.pode()) return;
     e.bloqCarregando = true;
-    try { e.bloq = await pedirJson('/api/bloqueados/mudancas'); e.bloqErro = ''; } catch (x) { e.bloqErro = x.message || 'Não consegui carregar.'; }
-    e.bloqCarregando = false; e.bloqEm = Date.now(); e.ctx.redesenhar();
+    try {
+      const j = await pedirJson('/api/bloqueados/mudancas'), ass = JSON.stringify(j);
+      if (e.bloqErro) e.pendente = true;
+      e.bloqErro = '';
+      if (forcar || ass !== e.bloqAss) { e.bloq = j; e.bloqAss = ass; e.pendente = true; }
+    } catch (x) { const novo = x.message || 'Não consegui carregar.'; if (novo !== e.bloqErro) e.pendente = true; e.bloqErro = novo; }
+    e.bloqCarregando = false; e.bloqEm = Date.now();
+    liberar();
   }
   // Liga a rotina na primeira vez que o painel desenha; depois só consulta com a aba do navegador à vista.
   function iniciar(ctx) {
     e.ctx = ctx;
     if (e.timer) return;
-    e.timer = root.setInterval(() => { if (visivel()) carregarRisco(); }, CADA_MS);
+    e.timer = root.setInterval(() => { if (!visivel()) return; carregarRisco(); if (e.bloqErro && ctx.aba() === 'bloqueados') carregarBloq(); }, CADA_MS); // falha na aba Bloqueados: tenta de novo no próximo ciclo
+    e.tempos = root.setInterval(() => { if (visivel() && e.ctx && e.ctx.aba() === 'risco') atualizarTempos(); }, TEMPOS_MS);
     root.document.addEventListener('visibilitychange', () => { if (visivel() && Date.now() - e.em > CADA_MS) carregarRisco(); });
     carregarRisco();
   }
 
+  // Hora do servidor agora (relógio do aparelho corrigido pelo cabeçalho Date da última resposta).
+  const agoraMs = () => Date.now() + e.desloc;
+  // Minutos até o corte, como o servidor conta (minuto cheio): a partir do horário fixo `corteEm`; servidor antigo mandava `minutos` pronto.
+  const minutosDe = (x) => (x.corteEm ? Math.round((Date.parse(x.corteEm) - Math.floor(agoraMs() / 60000) * 60000) / 60000) : x.minutos);
+  const paradoTxt = (x) => {
+    const hrs = x.desdeEm ? Math.max(0, (agoraMs() - Date.parse(x.desdeEm)) / 36e5) : x.paradoHoras;
+    return typeof hrs !== 'number' || Number.isNaN(hrs) ? '' : 'nesta etapa há ' + (hrs < 1 ? 'menos de 1 h' : Math.round(hrs) + ' h');
+  };
+  function atualizarTempos() {
+    for (const n of root.document.querySelectorAll('[data-corte]')) n.textContent = restante({ corteEm: n.getAttribute('data-corte') });
+    for (const n of root.document.querySelectorAll('[data-desde]')) n.textContent = paradoTxt({ desdeEm: n.getAttribute('data-desde') });
+  }
   const minTxt = (m) => (m >= 60 ? Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + String(m % 60).padStart(2, '0') + ' min' : '') : m + ' min');
-  const restante = (x) => (x.minutos < 0 ? 'passou há ' + minTxt(-x.minutos) : 'faltam ' + minTxt(x.minutos));
+  const restante = (x) => { const m = minutosDe(x); return m < 0 ? 'passou há ' + minTxt(-m) : 'faltam ' + minTxt(m); };
   const TOM = { perdeu: 'vermelho', urgente: 'vermelho', atencao: 'laranja' };
   const ROTULO = { perdeu: 'Perdeu o corte', urgente: 'Urgente', atencao: 'Atenção' };
   const dh = (iso) => C.dataHora(iso);
@@ -51,6 +80,7 @@
   /* ---------- faixas (todas as abas): saúde das cargas e pedidos em risco ---------- */
   function faixas(ctx) {
     iniciar(ctx);
+    if (ctx.aba() !== 'bloqueados') e.bloqAbriu = false;
     const d = e.risco; if (!d) return null;
     const saude = d.saude && d.saude.alertas && d.saude.alertas.length ? d.saude : null, nRisco = contagemRisco();
     const blocos = [];
@@ -77,8 +107,8 @@
     const r = d.resumo;
     const regras = (d.regras || []).map((x) => x.nome + ' até ' + x.limite + 'h').join(' · ');
     const topo = h('section', { class: 'card' }, h('div', { class: 'card-titulo' }, h('div', null, h('h2', { text: 'Pedidos que podem não sair hoje' }),
-      h('p', { class: 'mudo peq', text: 'Só Cambuci, pedidos liberados hoje e no dia útil anterior que ainda não saíram p/ Expedição. Corte: ' + regras + ' (dias úteis, Brasília). Calculado às ' + C.horaBR(d.geradoEm) + '; atualiza sozinho a cada minuto com a tela aberta.' })),
-      h('button', { class: 'btn peq', type: 'button', onclick: () => { e.em = 0; carregarRisco(); } }, ic('atualizar'), 'Atualizar agora')),
+      h('p', { class: 'mudo peq', text: 'Só Cambuci, pedidos liberados hoje e no dia útil anterior que ainda não saíram p/ Expedição. Corte: ' + regras + ' (dias úteis, Brasília). Os minutos se atualizam sozinhos; a lista é conferida a cada 2 minutos com a tela aberta.' })),
+      h('button', { class: 'btn peq', type: 'button', onclick: () => { e.em = 0; carregarRisco(true); } }, ic('atualizar'), 'Atualizar agora')),
       !d.diaUtil ? h('div', { class: 'aviso', role: 'status' }, ic('info'), 'Hoje não é dia útil: os cortes só valem de segunda a sexta, então não há pedido em risco.') : null,
       e.erro ? h('div', { class: 'erro', role: 'alert' }, ic('alerta'), e.erro + ' Mostrando o último resultado.') : null,
       h('div', { class: 'sol-kpis rx-k6', role: 'group', 'aria-label': 'Resumo' },
@@ -89,8 +119,8 @@
         h('div', { class: 'tabela-rolagem' }, h('table', { class: 'tabela' }, h('thead', null, h('tr', null, ['Pedido', 'Cliente', 'Transportadora', 'Corte', 'Tempo', 'Causa provável'].map((t) => h('th', { scope: 'col', text: t })))),
           h('tbody', null, d.itens.map((x) => h('tr', { class: 'linha ' + (x.nivel === 'atencao' ? '' : 'urgente') },
             h('td', null, h('span', { class: 'pedido', text: x.pedido })), h('td', { text: x.cliente || '—' }), h('td', { text: x.transportadora }), h('td', { text: x.limite + 'h' }),
-            h('td', null, C.selo(ROTULO[x.nivel], TOM[x.nivel]), h('span', { class: 'sub', text: restante(x) })),
-            h('td', null, x.causa, x.paradoHoras != null ? h('span', { class: 'sub', text: 'nesta etapa há ' + (x.paradoHoras < 1 ? 'menos de 1 h' : Math.round(x.paradoHoras) + ' h') }) : null)))))),
+            h('td', null, C.selo(ROTULO[x.nivel], TOM[x.nivel]), h('span', { class: 'sub', 'data-corte': x.corteEm || null, text: restante(x) })),
+            h('td', null, x.causa, paradoTxt(x) ? h('span', { class: 'sub', 'data-desde': x.desdeEm || null, text: paradoTxt(x) }) : null)))))),
         d.maisItens ? h('p', { class: 'dica', text: 'Mais ' + d.maisItens + ' pedido(s) em risco além destes. Resolva os primeiros e a lista se renova.' }) : null)
       : h('section', { class: 'card' }, C.vazio('okCirculo', d.diaUtil ? 'Nenhum pedido em risco agora' : 'Sem pedidos em risco', d.diaUtil ? 'Todos os pedidos com regra de corte estão no prazo ou já saíram p/ Expedição.' : 'Volte em um dia útil.'));
     const sem = d.semRegra && d.semRegra.length
@@ -104,16 +134,22 @@
 
   /* ---------- aba Bloqueados: o que mudou desde a última carga ---------- */
   function resumoBloqueios() {
-    if (!e.bloq && !e.bloqCarregando && !e.bloqErro) carregarBloq();
-    else if (e.bloq && !e.bloqCarregando && Date.now() - e.bloqEm > CADA_MS && visivel()) carregarBloq();
+    const reabriu = !e.bloqAbriu; e.bloqAbriu = true; // `faixas` zera isto ao sair da aba: reabrir a aba depois de uma falha tenta de novo
+    if (!e.bloqCarregando) {
+      if (!e.bloq && !e.bloqErro) carregarBloq();
+      else if (e.bloqErro ? (reabriu || Date.now() - e.bloqEm > CADA_MS) : (Date.now() - e.bloqEm > CADA_MS && visivel())) carregarBloq();
+    }
     const d = e.bloq;
-    if (!d) return e.bloqErro ? h('div', { class: 'erro', role: 'alert' }, ic('alerta'), e.bloqErro) : null;
-    if (d.semBase) return null; // a própria lista já explica que falta carregar o SC9
+    const falha = e.bloqErro ? h('div', { class: 'erro', role: 'alert' }, ic('alerta'), h('span', { text: e.bloqErro + (d ? ' Mostrando a última comparação.' : '') }), ' ',
+      h('button', { class: 'btn peq', type: 'button', disabled: e.bloqCarregando, onclick: () => carregarBloq(true) }, ic('atualizar'), e.bloqCarregando ? 'Tentando…' : 'Tentar de novo')) : null;
+    if (!d) return falha;
+    if (d.semBase) return falha; // a própria lista já explica que falta carregar o SC9
+    const parcial = d.incompleto ? h('div', { class: 'aviso', role: 'status' }, ic('info'), 'Lista muito grande: comparação parcial. Só parte dos pedidos bloqueados entrou na conta, então os números de novos e liberados podem estar incompletos.') : null;
     const cab = h('div', { class: 'card-titulo' }, h('div', null, h('h2', { text: 'O que mudou desde a última carga' }),
       h('p', { class: 'mudo peq', text: d.semComparacao ? d.motivoSem : 'SC9 de ' + dh(d.atualizadoEm) + ' comparado com o de ' + dh(d.anteriorEm) + '.' })));
-    if (d.semComparacao) return h('section', { class: 'card rx-mudou', 'aria-label': 'O que mudou desde a última carga' }, cab, h('div', { class: 'sol-kpis rx-k3' }, kp('Bloqueados agora', d.total)), maisAntigos(d));
+    if (d.semComparacao) return h('section', { class: 'card rx-mudou', 'aria-label': 'O que mudou desde a última carga' }, cab, falha, parcial, h('div', { class: 'sol-kpis rx-k3' }, kp('Bloqueados agora', d.total)), maisAntigos(d));
     const lib = (d.liberadosLista || []).length ? h('p', { class: 'dica', text: 'Liberados (saíram da lista): ' + d.liberadosLista.join(', ') + (d.liberados > d.liberadosLista.length ? ' e mais ' + (d.liberados - d.liberadosLista.length) + '.' : '.') }) : null;
-    return h('section', { class: 'card rx-mudou', 'aria-label': 'O que mudou desde a última carga' }, cab,
+    return h('section', { class: 'card rx-mudou', 'aria-label': 'O que mudou desde a última carga' }, cab, falha, parcial,
       h('div', { class: 'sol-kpis rx-k3' }, kp('Bloqueados agora', d.total), kp('Novos', d.novos, 'não estavam na carga anterior', d.novos ? 'ruim' : ''), kp('Liberados', d.liberados, 'estavam bloqueados e saíram', d.liberados ? 'bom' : '')),
       (d.novosLista || []).length ? h('div', null, h('h3', { class: 'rx-sub', text: 'Novos bloqueios' + (d.novos > d.novosLista.length ? ' (' + d.novosLista.length + ' de ' + d.novos + ')' : '') }), tabelaPedidos(d.novosLista)) : null, lib, maisAntigos(d));
   }
@@ -122,5 +158,5 @@
     h('tbody', null, lista.map((x) => h('tr', null, h('td', null, h('span', { class: 'pedido', text: x.pedido })), h('td', { text: x.cliente || '—' }), h('td', { text: x.filial || '—' }), h('td', { text: MOTIVO[x.motivo] || x.motivo }), h('td', { text: x.dias == null ? 'sem data' : x.dias === 0 ? 'desde hoje' : x.dias + (x.dias === 1 ? ' dia' : ' dias') }))))));
   const maisAntigos = (d) => ((d.maisAntigos || []).length ? h('details', { class: 'sol-detalhes' }, h('summary', { class: 'resumo-como', text: 'Os ' + d.maisAntigos.length + ' bloqueios mais antigos' }), tabelaPedidos(d.maisAntigos)) : null);
 
-  root.PainelExtras = { iniciar, faixas, telaRisco, resumoBloqueios, contagemRisco, _teste: { restante, minTxt } };
+  root.PainelExtras = { iniciar, faixas, telaRisco, resumoBloqueios, contagemRisco, _teste: { restante, minTxt, assinar, paradoTxt } };
 })(window);

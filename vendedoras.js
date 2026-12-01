@@ -81,7 +81,7 @@
   const chaveDe = (r) => {
     if (!r || !r.achado) return 'fora';
     const atual = (r.etapas || []).find((e) => e.estado === 'atual');
-    return [atual ? atual.cod : 'fim', r.resumo.nivel, r.ocorrencia ? (r.ocorrencia.resolvida ? 'oc-res' : 'oc-' + (r.ocorrencia.tipo || 'x')) : ''].concat(r.riscoHoje ? ['risco-' + r.riscoHoje.nivel] : [], r.retirada ? ['ret-' + r.retirada.estado] : []).join('|'); // aviso de corte e retirada pronta também contam como "mudou"
+    return [atual ? atual.cod : 'fim', r.resumo.nivel, r.ocorrencia ? (r.ocorrencia.resolvida ? 'oc-res' : 'oc-' + (r.ocorrencia.tipo || 'x')) : ''].concat(r.riscoHoje ? ['risco-' + r.riscoHoje.nivel + (r.riscoHoje.nivel !== 'perdeu' && typeof r.riscoHoje.minutos === 'number' ? '-' + Math.floor(r.riscoHoje.minutos / 5) * 5 : '')] : [], r.retirada ? ['ret-' + r.retirada.estado] : []).join('|'); // aviso de corte (com os minutos em blocos de 5, para o "faltam X min" não ficar velho) e retirada pronta também contam como "mudou"
   };
   const seguindoPedido = (p) => estado.seguindo.find((x) => x.pedido === p);
   function salvarSeguindo() { gravarLS(LS.seguindo, estado.seguindo); }

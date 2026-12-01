@@ -4,16 +4,23 @@
  * Custo: cada resultado é calculado UMA vez e servido igual a todos (cache em memória; muda quando chega SC9 novo, bipe novo ou a cada minuto) com ETag/304. */
 'use strict';
 const crypto = require('node:crypto');
+const PF = require('./pedidos-fixados.js');
 
 module.exports = function criar(ctx) {
   const RH = require('./risco-hoje.js'), SC = require('./saude-cargas.js'), BM = require('./bloqueados-mudancas.js'), SH = require('./sair-hoje.js');
   const META = 'cargas-meta.json', TTL_META_MS = 60 * 1000;
-  let metaCache = null, riscoCache = null, bloqCache = null;
+  let metaCache = null, riscoCache = null, bloqCache = null, avisouQuebrado = false;
+  // JSON quebrado (arquivo cortado/corrompido), diferente de falha de rede/armazenamento: só esse caso pode ser consertado por aqui.
+  const jsonQuebrado = (e) => Boolean(e) && (e instanceof SyntaxError || /^Z_/.test(String(e.code || '')) || /JSON|Unexpected token|incorrect header check/i.test(String(e.message || '')));
+  const avisarQuebrado = (e) => { if (!avisouQuebrado) { avisouQuebrado = true; console.error('Registro das cargas (' + META + ') corrompido; será guardado como .bak e recomeçado na próxima carga:', e && e.message); } };
 
   async function carregarMeta() {
     if (metaCache && Date.now() - metaCache.at < TTL_META_MS) return metaCache.data;
     try { const d = await ctx.objLoad(META, { fresh: true }); metaCache = { at: Date.now(), data: d && typeof d === 'object' ? d : null }; }
-    catch (e) { console.error('Erro ao ler o registro das cargas:', e); if (!metaCache) return null; }
+    catch (e) {
+      if (jsonQuebrado(e)) { avisarQuebrado(e); metaCache = { at: Date.now(), data: null }; } // arquivo ruim: trata como vazio (sem repetir o erro a cada pedido)
+      else { console.error('Erro ao ler o registro das cargas:', e); if (!metaCache) return null; }
+    }
     return metaCache.data;
   }
 
@@ -22,7 +29,12 @@ module.exports = function criar(ctx) {
   async function aoSalvar(payload, antes) {
     try {
       await ctx.comFila(META, async () => {
-        const atual = await ctx.objLoadParaGravar(META); // falha de leitura sobe: nada é gravado por cima
+        let atual;
+        try { atual = await ctx.objLoadParaGravar(META); } // falha de leitura (rede, armazenamento) sobe: nada é gravado por cima
+        catch (e) {
+          if (!jsonQuebrado(e) || typeof ctx.objMoverParaBak !== 'function') throw e;
+          avisarQuebrado(e); await ctx.objMoverParaBak(META); atual = null; avisouQuebrado = false; // guarda o arquivo ruim como .bak e recomeça (um log por corrupção)
+        }
         const meta = atual && typeof atual === 'object' ? atual : {};
         const novo = { bases: SC.registrarCarga(meta, payload, payload.savedAt), bloqueios: BM.registrarCarga(meta, payload, antes), atualizadoEm: payload.savedAt };
         await ctx.objSave(META, novo);
@@ -46,9 +58,17 @@ module.exports = function criar(ctx) {
     return { sig: versoes.join(','), map };
   }
   const nomeTransp = (sc5) => (o) => {
-    const cod = sc5.get(String(o.pedido)), cru = String(o.transportadora == null ? '' : o.transportadora).replace(/\.0$/, '').trim();
+    const bruto = String(o.pedido == null ? '' : o.pedido).trim(), cod = sc5.has(bruto) ? sc5.get(bruto) : sc5.get(PF.numero(o.pedido)), cru = String(o.transportadora == null ? '' : o.transportadora).replace(/\.0$/, '').trim();
     return cod ? (ctx.TRANSP_NOMES[cod] || 'Código ' + cod) : cru ? (ctx.TRANSP_NOMES[cru] || cru) : 'Sem transportadora definida';
   };
+
+  // Corpo ESTÁVEL (o que vai ao cliente e ao ETag): sem hora de geração e sem contagens que mudam a cada minuto. O cliente calcula "faltam X min" e
+  // "parado há X h" a partir de `corteEm`/`desdeEm` (horários fixos) e do relógio (cabeçalho Date da resposta). Assim o 304 ocorre quando nada mudou de fato.
+  function estavel(corpo) {
+    const { geradoEm, itens, saude, ...resto } = corpo; // eslint-disable-line no-unused-vars
+    const s = saude && typeof saude === 'object' ? (({ geradoEm: g, bases, ...r }) => Object.assign(r, { bases: (bases || []).map((b) => Object.assign({}, b, { idadeHoras: b.idadeHoras == null ? null : Math.floor(b.idadeHoras), idadeUtilHoras: b.idadeUtilHoras == null ? null : Math.floor(b.idadeUtilHoras) })) }))(saude) : saude;
+    return Object.assign(resto, { itens: (itens || []).map(({ minutos, paradoHoras, texto, ...i }) => i), saude: s }); // eslint-disable-line no-unused-vars
+  }
 
   async function risco(agora) {
     const base = await ctx.dashboardOrdersCarregar().catch(() => null), snap = await ctx.loadSnapshot().catch(() => null), meta = await carregarMeta();
@@ -57,9 +77,10 @@ module.exports = function criar(ctx) {
     const sig = [base && base.savedAt, snap && snap.savedAt, meta && meta.atualizadoEm, versoes.join(','), Math.floor(agora.getTime() / 60000)].join('|');
     if (riscoCache && riscoCache.sig === sig) return riscoCache.corpo;
     const b = await bipes().catch(() => ({ map: new Map() }));
-    const sc5 = new Map(((base && base.sc5PorPedido) || []).map(([k, v]) => [String(k), String(v).replace(/\.0$/, '')]));
+    const sc5 = new Map(); // chaves como vêm e também sem zeros à esquerda (mesma regra do rastreio)
+    for (const [k, v] of ((base && base.sc5PorPedido) || [])) { const val = String(v).replace(/\.0$/, ''), bruto = String(k).trim(), n = PF.numero(k); if (!sc5.has(bruto)) sc5.set(bruto, val); if (n && !sc5.has(n)) sc5.set(n, val); }
     const lista = RH.calcular({ orders: (base && base.orders) || [], saidas: b.map, nomeTransportadora: nomeTransp(sc5), agora, sla: { separarH: ctx.SLA.separarH, conferirH: ctx.SLA.conferirH, expedicaoH: ctx.SLA.expedicaoH } });
-    const corpo = Object.assign(lista, { semBase: !base, baseEm: base && base.savedAt ? new Date(base.savedAt).toISOString() : null, saude: SC.avaliar({ meta, snapshot: snap, agora }) });
+    const corpo = estavel(Object.assign(lista, { semBase: !base, baseEm: base && base.savedAt ? new Date(base.savedAt).toISOString() : null, saude: SC.avaliar({ meta, snapshot: snap, agora }) }));
     riscoCache = { sig, corpo };
     return corpo;
   }

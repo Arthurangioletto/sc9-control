@@ -20,7 +20,8 @@ const ESTADO_PESO = { nunca: 3, atrasada: 3, atencao: 2, ok: 1 };
 
 const iso = (v) => { if (!v) return ''; const d = v instanceof Date ? v : new Date(v); return Number.isNaN(d.getTime()) ? '' : d.toISOString(); };
 const somaDias = (dia, n) => { const d = new Date(dia + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
-const diaSP = (ms) => new Date(ms).toLocaleDateString('sv-SE', { timeZone: FUSO });
+const FMT_DIA = new Intl.DateTimeFormat('sv-SE', { timeZone: FUSO, year: 'numeric', month: '2-digit', day: '2-digit' });
+const diaSP = (ms) => FMT_DIA.format(new Date(ms));
 const hh = (n) => String(n).padStart(2, '0');
 
 // Horas úteis entre dois instantes (seg a sex, JANELA_UTIL, Brasília = UTC-3 o ano todo desde 2019).
@@ -37,6 +38,9 @@ function horasUteis(deMs, ateMs) {
   return total / 36e5;
 }
 const duracaoTxt = (h) => (h < 1 ? 'menos de 1 h' : h < 48 ? Math.round(h) + ' h' : Math.round(h / 24) + ' dias');
+// Texto pelo MESMO relógio do estado (horas úteis); só acrescenta o tempo corrido quando a diferença é grande (noite e fim de semana).
+const duracaoUtilTxt = (util) => (util < 1 ? 'menos de 1 h útil' : util < 24 ? Math.round(util) + (Math.round(util) === 1 ? ' h útil' : ' h úteis') : Math.round(util / (JANELA_UTIL.fimH - JANELA_UTIL.inicioH)) + ' dias úteis');
+const idadeTxt = (util, corrida) => duracaoUtilTxt(util) + (corrida >= util + 2 ? ' (' + duracaoTxt(corrida) + ' no relógio)' : '');
 
 // O que a base atual (snapshot) contém, por base.
 function presenteNoSnapshot(snap) {
@@ -60,7 +64,7 @@ function avaliar({ meta, snapshot, agora } = {}) {
     const ms = Date.parse(em), idade = Math.max(0, (quando.getTime() - ms) / 36e5), util = horasUteis(ms, quando.getTime());
     const estado = util >= b.atrasadaH ? 'atrasada' : util >= b.atencaoH ? 'atencao' : 'ok';
     return { id: b.id, nome: b.nome, em, idadeHoras: Math.round(idade * 10) / 10, idadeUtilHoras: Math.round(util * 10) / 10, estado, estimado,
-      texto: estado === 'ok' ? 'Em dia.' : b.nome.split(' (')[0] + ' sem carga há ' + duracaoTxt(idade) + '. Pode afetar: ' + b.impacto + '.' };
+      texto: estado === 'ok' ? 'Em dia.' : b.nome.split(' (')[0] + ' sem carga há ' + idadeTxt(util, idade) + '. Pode afetar: ' + b.impacto + '.' };
   });
   // base que nunca foi carregada (ex.: a equipe não usa SF2 ou saldo) não gera alerta eterno; só a falta do próprio SC9 conta
   const conta = (b) => b.estado !== 'ok' && (b.estado !== 'nunca' || b.id === 'sc9');

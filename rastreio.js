@@ -10,6 +10,14 @@
   const HORA_COLETA = 18; // a transportadora coleta depois das 18h: pedido que já desceu para a expedição, com nota, sai nessa coleta
   const LIMITE_ATRASO_DIAS = 5;
 
+  // Acréscimos opcionais (retirada pronta, aviso de corte): carregados UMA vez; se faltarem ou falharem, o rastreio segue como era e o erro é registrado uma única vez.
+  let extras, avisouExtras = false;
+  const avisarExtras = (e) => { if (!avisouExtras) { avisouExtras = true; if (typeof console !== 'undefined') console.error('Acréscimos do rastreio indisponíveis (rastreio-extras.js):', e && e.message); } };
+  function acrescimos() {
+    if (extras === undefined) { extras = null; try { if (typeof require === 'function') extras = require('./rastreio-extras.js'); } catch (e) { avisarExtras(e); } }
+    return extras;
+  }
+
   // Número do pedido: só dígitos, sem zeros à esquerda (4 a 10 dígitos), igual ao do servidor.
   function normalizarPedido(x) {
     const d = String(x == null ? '' : x).replace(/\.0+$/, '').replace(/\D/g, '').replace(/^0+/, '');
@@ -185,7 +193,8 @@
     };
     resultado.mensagemCliente = mensagemParaCliente(resultado);
     // acréscimos (retirada pronta e aviso de corte do dia): só somam campos; se falharem, o rastreio segue como era
-    try { if (typeof require === 'function') require('./rastreio-extras.js').decorar(resultado, { agora, enviado: linhas.every((o) => o.status === 'Enviado') }); } catch (e) { /* sem os acréscimos */ }
+    const x = acrescimos();
+    if (x) { try { x.decorar(resultado, { agora, enviado: linhas.every((o) => o.status === 'Enviado') }); } catch (e) { avisarExtras(e); } }
     return resultado;
   }
 

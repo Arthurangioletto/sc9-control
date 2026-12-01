@@ -27,7 +27,7 @@ test('estados: ok, atenção e atrasada pelos limiares; noite não gera alerta; 
   assert.equal(av('09:00').pior, 'ok');
   const a = av('13:00'); // 5 h úteis desde as 8h
   assert.deepEqual(a.bases.filter((b) => b.estado === 'atencao').map((b) => b.id), ['sc9', 'sc5', 'sf2', 'entrega']);
-  assert.match(a.alertas[0].texto, /^SC9 sem carga há 5 h\. Pode afetar: etapas, atrasos e saída dos pedidos\.$/);
+  assert.match(a.alertas[0].texto, /^SC9 sem carga há 5 h úteis\. Pode afetar: etapas, atrasos e saída dos pedidos\.$/);
   assert.equal(av('18:30').pior, 'atrasada');
   assert.equal(av('07:30', '2026-12-02').pior, 'atrasada', 'carga de terça 8h vista na quarta 7h30: 11 h úteis sem carga nova');
   assert.equal(av('09:00').alertas.length, 0, 'base que nunca foi carregada (saldo) não gera alerta'); assert.equal(av('09:00').pior, 'ok');

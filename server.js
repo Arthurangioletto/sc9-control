@@ -1102,6 +1102,20 @@ async function objDelete(name) {
   if (fs.existsSync(file)) fs.unlinkSync(file);
 }
 
+// Arquivo com JSON quebrado: guarda uma cópia ".bak" (nada se perde) e libera o nome para recomeçar. Hoje só o registro das cargas (servidor-pesquisa.js) usa.
+async function objMoverParaBak(name) {
+  if (SB_URL && SB_KEY) {
+    const lido = await fetch(objUrl(name) + "?cacheNonce=" + crypto.randomUUID(), { headers: { Authorization: `Bearer ${SB_KEY}`, apikey: SB_KEY } });
+    if (lido.ok) {
+      const up = await fetch(objUrl(name + ".bak") + "?upsert=true", { method: "POST", headers: { Authorization: `Bearer ${SB_KEY}`, apikey: SB_KEY, "Content-Type": "application/json", "x-upsert": "true" }, body: Buffer.from(await lido.arrayBuffer()) });
+      if (!up.ok) throw new Error(`Supabase Storage (cópia .bak de ${name}) falhou (${up.status})`);
+    }
+    return objDelete(name);
+  }
+  const file = path.join(LOCAL_DIR, name);
+  if (fs.existsSync(file)) fs.renameSync(file, file + ".bak");
+}
+
 // Índice dos dias que têm bipe guardado (a gente mesmo mantém) + quais já foram EXPORTADOS.
 // Regra combinada: passou de 30 dias -> o administrador EXPORTA e só então APAGA. Nada é apagado sozinho,
 // e o servidor só apaga um dia que já foi exportado (e que não mudou depois da exportação).
@@ -1690,7 +1704,7 @@ setInterval(() => { // limpeza periódica, senão o mapa cresce pra sempre
 let pesquisaMod = null;
 const ROTAS_PESQUISA = new Set(["/api/risco-hoje", "/api/saude-cargas", "/api/bloqueados/mudancas"]);
 const pesquisa = () => pesquisaMod || (pesquisaMod = (() => {
-  try { return require("./servidor-pesquisa.js")({ exigir, exigirPerfis, sendJson, erroPublico, loadSnapshot, objLoad, objSave, objLoadParaGravar, comFila, dashboardOrdersCarregar, saidaDiasCarregar, saidaCarregar, TRANSP_NOMES, limite: limiteVendedoras, SLA: { separarH: SLA_SEPARAR_H, conferirH: SLA_CONFERIR_H, expedicaoH: SLA_EXPEDICAO_H } }); }
+  try { return require("./servidor-pesquisa.js")({ exigir, exigirPerfis, sendJson, erroPublico, loadSnapshot, objLoad, objSave, objLoadParaGravar, comFila, objMoverParaBak, dashboardOrdersCarregar, saidaDiasCarregar, saidaCarregar, TRANSP_NOMES, limite: limiteVendedoras, SLA: { separarH: SLA_SEPARAR_H, conferirH: SLA_CONFERIR_H, expedicaoH: SLA_EXPEDICAO_H } }); }
   catch (e) { console.error("Funções da pesquisa indisponíveis (arquivo ausente?):", e.message); return { tratar: async () => false, capturar: async () => null, aoSalvar: async () => {}, sairHoje: async () => null }; } // o resto do servidor segue funcionando
 })());
 

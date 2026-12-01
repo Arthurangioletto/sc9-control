@@ -27,7 +27,8 @@ const faltam = (m) => (m >= 60 ? Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + Str
 const somaDias = (dia, n) => { const d = new Date(dia + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const ehUtil = (dia) => { const w = new Date(dia + 'T12:00:00Z').getUTCDay(); return w !== 0 && w !== 6; };
 function diaUtilAnterior(dia) { let d = somaDias(dia, -1); while (!ehUtil(d)) d = somaDias(d, -1); return d; }
-const diaSP = (v) => { const r = PF.relogio(v); return r ? r.dia : ''; };
+const FMT_DIA = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }); // um formatador só para todos os pedidos
+const diaSP = (v) => { const d = v instanceof Date ? v : new Date(v); return Number.isNaN(d.getTime()) ? '' : FMT_DIA.format(d); };
 
 // Etapa do pedido para o corte (a mesma ideia de classificarEtapa do servidor). null = já cumpriu (saiu p/ Expedição ou despachado).
 function etapaDaOrdem(o, saidaIso) {
@@ -63,7 +64,8 @@ function avaliarEtapa({ etapa, desde, transportadora, agora, sla } = {}) {
   return base;
 }
 
-const dentroDoEscopo = (liberadoDia, hoje) => Boolean(liberadoDia) && (liberadoDia === hoje || liberadoDia === diaUtilAnterior(hoje));
+// Escopo: liberado de ontem útil em diante (inclui o fim de semana quando hoje é segunda: pedido de sexta, sábado ou domingo) e até hoje.
+const dentroDoEscopo = (liberadoDia, hoje) => Boolean(liberadoDia) && Boolean(hoje) && liberadoDia >= diaUtilAnterior(hoje) && liberadoDia <= hoje;
 
 /* Lista do painel. orders = pedidos do Cambuci (base do dashboard); saidas = Map/objeto pedido -> ISO do 1º registro na Saída p/ Expedição;
  * nomeTransportadora(o) -> nome. Devolve contagens, os de maior risco (até MAX_ITENS) e quantos pedidos não têm regra de corte. */
@@ -86,7 +88,7 @@ function calcular({ orders, saidas, nomeTransportadora, agora, sla, max } = {}) 
     if (a.situacao === 'sem_regra') { resumo.semRegra++; semRegra.set(nome, (semRegra.get(nome) || 0) + 1); continue; }
     if (a.situacao === 'fim_de_semana') continue;
     resumo.total++; resumo[a.situacao]++;
-    if (a.situacao !== 'ok') itens.push({ pedido, cliente: texto(o.nome, 60), transportadora: nome, limite: a.limite, minutos: a.minutos, nivel: a.situacao, etapa: a.etapa, causa: a.causa, paradoHoras: a.paradoHoras, texto: a.texto, liberadoEm: iso(o.dtLiberacaoHora || o.dt) });
+    if (a.situacao !== 'ok') itens.push({ pedido, cliente: texto(o.nome, 60), transportadora: nome, limite: a.limite, minutos: a.minutos, nivel: a.situacao, etapa: a.etapa, causa: a.causa, paradoHoras: a.paradoHoras, texto: a.texto, liberadoEm: iso(o.dtLiberacaoHora || o.dt), desdeEm: desdeDaEtapa(cod, o), corteEm: new Date(Math.floor(quando.getTime() / 60000) * 60000 + a.minutos * 60000).toISOString() });
   }
   itens.sort((x, y) => (PESO[x.nivel] - PESO[y.nivel]) || (x.minutos - y.minutos) || (x.pedido < y.pedido ? -1 : 1));
   const limiteLista = Math.max(1, Math.min(MAX_ITENS, Math.floor(Number(max)) || MAX_ITENS));

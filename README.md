@@ -638,6 +638,20 @@ As rotas ficam em `servidor-pesquisa.js` (só GET, mesmas permissões do painel:
 - Se Retira 01 também é retirada na loja.
 - Escopo do risco (hoje + dia útil anterior).
 
+### Correções da revisão independente (PR #162)
+
+- **Em risco hoje, fim de semana:** o escopo agora é "do dia útil anterior até hoje" (`>=` dia útil anterior e `<=` hoje): na segunda entram os pedidos liberados na sexta, no sábado e no domingo (antes sábado e domingo caíam em "antigos").
+- **Menos banda, 304 de verdade:** o corpo de `/api/risco-hoje` e `/api/saude-cargas` não leva mais `geradoEm`, `minutos`, `paradoHoras` nem `texto` (mudavam todo minuto). Cada item leva `corteEm` e `desdeEm` (horários fixos) e a tela calcula "faltam X min" e "nesta etapa há X h" sozinha, a cada 30 s, sem rede (relógio corrigido pelo cabeçalho `Date`). A consulta passou para **120 s** (só com a aba visível) e o servidor responde 304 enquanto a lista não muda.
+- **Tela sem pulos:** a aba só é redesenhada quando a lista mudou e nunca com campo de texto em foco (fica pendente para o próximo ciclo, como o `carregar(true)` do painel).
+- **Bloqueados:** aviso "Lista muito grande: comparação parcial" quando a lista foi cortada em 3000; se a consulta falha há mensagem com botão "Tentar de novo", e a aba tenta de novo ao reabrir e no próximo ciclo.
+- **Saúde das cargas:** o texto usa as horas úteis do próprio estado ("sem carga há 5 h úteis (3 dias no relógio)"), não mais a idade corrida.
+- **Desempenho:** um `Intl.DateTimeFormat` único por módulo (`pedidos-fixados.js`, `risco-hoje.js`, `sair-hoje.js`, `saude-cargas.js`); 6000 pedidos no "em risco" caem de ~680 ms para ~80 ms, sem mudar nenhum resultado (o rastreio também ganha).
+- **`cargas-meta.json` corrompido:** se for erro de JSON (não de rede), o arquivo é guardado como `.bak` e o registro recomeça na próxima carga (um log só); falha de leitura de rede continua sem gravar nada por cima.
+- **SC5:** o código de transportadora do "em risco" é achado também com zeros à esquerda, como no rastreio.
+- **Rastreio:** o gancho de `rastreio-extras.js` carrega o módulo uma vez e registra erro uma vez só (sem log por chamada); sem o arquivo, o rastreio segue como era.
+- **Vendedoras:** a assinatura "mudou" do cartão de risco inclui os minutos em blocos de 5 (sem minutos quando já passou do corte). Efeito: um pedido seguido em risco aparece como "mudou" a cada 5 min.
+- Testes: `tests/pesquisa-correcoes.test.cjs`. Decisões mantidas: definição de "cumprido" do sair hoje e feriados fora da conta.
+
 ## Próximos passos
 
 Revisão de 01/12/2026 (telas das vendedoras e do painel em 390×844 e 1440×900, mais o que as revisões de segurança deixaram para depois). Nada aqui está feito. Esforço: **P** (horas), **M** (1 a 2 dias), **G** (mais que isso). Risco é o de mexer.
