@@ -138,12 +138,22 @@
   let caixaToasts = null;
   function toast(texto, tipo) {
     if (!caixaToasts) { caixaToasts = h('div', { class: 'toasts', role: 'status', 'aria-live': 'polite' }); root.document.body.appendChild(caixaToasts); }
-    const t = h('div', { class: 'toast ' + (tipo === 'erro' ? 'erro' : '') }, icone(tipo === 'erro' ? 'alerta' : 'okCirculo'), h('span', { text: texto }));
+    // Dispensável também pelo teclado (Tab até o aviso; Enter, Espaço ou Esc fecham e o foco volta ao que estava antes). Com o foco ou o mouse em cima, o aviso não some sozinho.
+    let timer = null, anterior = null;
+    const duracao = tipo === 'erro' ? 5000 : 3000;
+    const parar = () => { if (timer) { root.clearTimeout(timer); timer = null; } };
+    const agendar = () => { parar(); timer = root.setTimeout(() => t.remove(), duracao); };
+    const fechar = () => { const volta = anterior; parar(); t.remove(); if (volta && volta.isConnected && volta.focus) volta.focus({ preventScroll: true }); };
+    const t = h('div', {
+      class: 'toast ' + (tipo === 'erro' ? 'erro' : ''), role: 'button', tabindex: '0', title: 'Toque, Enter ou Esc para dispensar', onclick: () => t.remove(),
+      onkeydown: (ev) => { if (ev.key === 'Enter' || ev.key === ' ' || ev.key === 'Escape' || ev.key === 'Esc') { ev.preventDefault(); fechar(); } },
+      onfocus: (ev) => { if (!anterior && ev.relatedTarget) anterior = ev.relatedTarget; parar(); }, onblur: () => agendar(), onmouseenter: parar, onmouseleave: () => { if (root.document.activeElement !== t) agendar(); }
+    }, icone(tipo === 'erro' ? 'alerta' : 'okCirculo'), h('span', { text: texto }));
     // no celular a pilha cobria os botões: sem texto repetido e no máximo 2 de uma vez
     Array.from(caixaToasts.children).filter((x) => x.textContent === t.textContent).forEach((x) => x.remove());
     caixaToasts.appendChild(t);
     while (caixaToasts.children.length > 2) caixaToasts.firstChild.remove();
-    root.setTimeout(() => t.remove(), tipo === 'erro' ? 5000 : 3000);
+    agendar();
   }
   async function copiar(texto, aviso) {
     try { await root.navigator.clipboard.writeText(texto); toast(aviso || 'Copiado.'); } catch (e) { toast('Não consegui copiar. Selecione o texto e copie.', 'erro'); }

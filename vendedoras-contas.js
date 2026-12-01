@@ -41,16 +41,17 @@ async function conferirCodigo(conta, codigo) {
 }
 const codigoTemporario = () => Array.from(crypto.randomBytes(8), (b) => ALFABETO_TEMP[b % ALFABETO_TEMP.length]).join('');
 
-// E-mail corporativo: só vale quem tem "implacil" no domínio (depois do @), por exemplo nome@implacil.com.br.
+// E-mail corporativo: só vale o domínio da Implacil (depois do @): implacil.com.br, implacil.com e as variantes .ind.br, .net.br, .net e .br, com subdomínio opcional (mail.implacil.com.br).
+// Sem sufixo livre: "implacilfoo.com" e "a.implacil-x.com.br" NÃO valem. Contas que já existem continuam valendo (a regra só vale para criar acesso novo).
 // O SC9 não confirma que a pessoa é dona do e-mail (não manda mensagem): é uma barreira de cadastro, não uma verificação.
 // o nome "implacil" tem de ser o do próprio domínio (implacil.com.br, mail.implacil.com), não um pedaço de outro (implacil.outro.com)
-const dominioImplacil = (d) => /(^|\.)implacil[a-z0-9-]*\.(com\.br|com|ind\.br|net\.br|net|br)$/.test(String(d || '').toLowerCase());
+const dominioImplacil = (d) => /(^|\.)implacil\.(com\.br|com|ind\.br|net\.br|net|br)$/.test(String(d || '').toLowerCase());
 function normalizarEmail(v) { return String(v == null ? '' : v).trim().toLowerCase().slice(0, 120); }
 function validarEmailCorporativo(v) {
   const e = normalizarEmail(v);
   if (!e) return 'Informe seu e-mail corporativo da Implacil (ex.: nome@implacil.com.br).';
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) return 'Esse e-mail não parece válido. Use o e-mail corporativo da Implacil (ex.: nome@implacil.com.br).';
-  if (!dominioImplacil(e.slice(e.indexOf('@') + 1))) return 'Só e-mail corporativo da Implacil libera o acesso (o endereço precisa ter "implacil", ex.: nome@implacil.com.br).';
+  if (!dominioImplacil(e.slice(e.indexOf('@') + 1))) return 'Só e-mail corporativo da Implacil libera o acesso (o endereço termina em implacil.com.br, ex.: nome@implacil.com.br).';
   return '';
 }
 function normalizarConta(x) {

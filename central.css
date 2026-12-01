@@ -246,6 +246,8 @@ ol.tempo li.feita::before { background: linear-gradient(180deg, #16a56a, #0d7f4e
 .toasts { position: fixed; right: 16px; bottom: 16px; z-index: 60; display: flex; flex-direction: column; gap: 8px; max-width: calc(100vw - 32px); }
 .toast { display: flex; gap: 10px; align-items: center; padding: 11px 18px 11px 12px; border-radius: 16px; background: linear-gradient(180deg, #1c2c52, #0f1b33); color: #fff; box-shadow: 0 16px 36px -10px rgba(8, 16, 40, .55), inset 0 1px 0 rgba(255, 255, 255, .12); font-weight: 600; font-size: 14px; animation: sobe .32s cubic-bezier(.2, .9, .3, 1.2) both; }
 @keyframes sobe { from { opacity: 0; transform: translateY(14px) scale(.96); } }
+@keyframes desce { from { opacity: 0; transform: translateY(-14px) scale(.96); } }
+.toasts { pointer-events: none; } .toast { pointer-events: auto; cursor: pointer; }
 .toast .ic { width: 28px; height: 28px; padding: 5px; border-radius: 50%; background: rgba(126, 226, 176, .18); color: #7ee2b0; }
 .toast.erro { background: linear-gradient(180deg, #a4291d, #86190f); border: 0; color: #fff; } .toast.erro .ic { background: rgba(255, 255, 255, .16); color: #ffd2cc; }
 
@@ -323,7 +325,21 @@ table.tabela { width: 100%; border-collapse: separate; border-spacing: 0; font-s
 .link-botao { border: 0; background: none; padding: 0; color: var(--azul); font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
 .cx-abas { display: flex; gap: 6px; margin-bottom: 4px; flex-wrap: wrap; }
 .cx-abas button { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 8px 16px; border: 1px solid var(--linha); border-radius: 999px; background: #fff; color: var(--tinta-2); font-weight: 700; font-size: 14px; cursor: pointer; box-shadow: 0 1px 2px rgba(16, 32, 80, .06); }
-.cx-abas button[aria-pressed="true"] { background: var(--azul-claro); border-color: var(--azul-borda); color: var(--azul); }
+.cx-abas button[aria-pressed="true"], .cx-abas button[aria-current="page"] { background: var(--azul-claro); border-color: var(--azul-borda); color: var(--azul); }
+.cx-abas-moldura { position: relative; } .cx-abas-sombra { display: none; }
+/* celular: uma barra só, que rola de lado; a aba ativa fica sempre à vista e a sombra na ponta mostra que há mais abas */
+@media (max-width: 900px) {
+  .cx-abas { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; -webkit-overflow-scrolling: touch; scroll-padding: 0 28px; margin: 0 -12px; padding: 4px 12px 6px; }
+  .cx-abas::-webkit-scrollbar { display: none; }
+  .cx-abas button { flex: 0 0 auto; white-space: nowrap; }
+  .cx-abas button:focus-visible { outline-offset: 2px; }
+  .cx-abas-sombra { display: block; position: absolute; top: 0; bottom: 2px; width: 34px; pointer-events: none; opacity: 0; transition: opacity .15s; z-index: 1; }
+  .cx-abas-sombra.esq { left: -12px; background: linear-gradient(90deg, var(--fundo) 30%, rgba(245, 247, 251, 0)); }
+  .cx-abas-sombra.dir { right: -12px; background: linear-gradient(270deg, var(--fundo) 30%, rgba(245, 247, 251, 0)); }
+  .cx-abas-sombra::after { content: ""; position: absolute; top: 50%; width: 8px; height: 8px; margin-top: -5px; border: solid var(--tinta-2); border-width: 0 2.5px 2.5px 0; }
+  .cx-abas-sombra.dir::after { right: 12px; transform: rotate(-45deg); } .cx-abas-sombra.esq::after { left: 12px; transform: rotate(135deg); }
+  .rola-esq > .cx-abas-sombra.esq, .rola-dir > .cx-abas-sombra.dir { opacity: 1; }
+}
 .cx-codigo { font: 700 22px/1.2 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: .08em; padding: 12px 14px; background: var(--suave); border-radius: 12px; user-select: all; }
 @media (max-width: 640px) {
   .processo { padding: 14px; gap: 10px; } .processo .bola { width: 34px; height: 34px; font-size: 18px; } .processo ul { font-size: 13.5px; }
@@ -349,7 +365,9 @@ table.tabela { width: 100%; border-collapse: separate; border-spacing: 0; font-s
   .vend .nav button .ic { display: block; width: 23px; height: 23px; transition: transform .2s cubic-bezier(.2, 1.4, .4, 1); }
   .vend .nav button[aria-current="page"] { background: var(--azul-claro); color: var(--azul); box-shadow: inset 0 0 0 1.5px var(--azul-borda); }
   .vend .nav button[aria-current="page"] .ic { transform: translateY(-1px) scale(1.12); stroke-width: 2.4; }
-  .vend .toasts { bottom: calc(92px + env(safe-area-inset-bottom)); }
+  /* avisos de confirmação no celular: no alto da tela (não cobrem botões nem a barra de baixo) e somem ao toque */
+  .toasts, .vend .toasts, .embed .toasts { top: calc(8px + env(safe-area-inset-top)); bottom: auto; left: 12px; right: 12px; }
+  .toast { animation-name: desce; }
   .vend .nav + .topo-lado { margin-left: auto; }
 }
 @media (max-width: 420px) { .vend .nav button { font-size: 10.5px; letter-spacing: -.01em; } }
@@ -360,3 +378,16 @@ table.tabela { width: 100%; border-collapse: separate; border-spacing: 0; font-s
 }
 @media (min-width: 901px) { .vend .seg-lista { grid-template-columns: repeat(2, 1fr); } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* ---------- pesquisa: em risco hoje, saúde das cargas, o que mudou nos bloqueios, retirada e sair hoje ---------- */
+.rx-vermelha { background: var(--vermelho-claro); border-color: var(--vermelho); color: #8d1d13; } .rx-vermelha .bola { color: var(--vermelho); }
+.rx-faixa { margin-bottom: 0; }
+.rx-sem { list-style: none; margin: 10px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+.rx-sem li { display: flex; justify-content: space-between; gap: 8px; padding: 9px 12px; background: var(--suave); border: 1px solid var(--linha); border-radius: var(--raio-sm); font-size: 14px; }
+.rx-sem li span { color: var(--mudo); white-space: nowrap; }
+.sol-kpis.rx-k3 { grid-template-columns: repeat(3, 1fr); margin: 4px 0 12px; } .sol-kpis.rx-k6 { grid-template-columns: repeat(3, 1fr); }
+.rx-sub { font-size: 14px; font-weight: 800; margin: 14px 0 6px; }
+.rx-mudou .sol-detalhes { margin-top: 12px; }
+.rx-aviso-risco { margin-top: 10px; }
+.rx-retirada { background: #dcf5ee; border: 1px solid #a8dcc2; color: #0a6354; }
+@media (max-width: 640px) { .sol-kpis.rx-k3, .sol-kpis.rx-k6 { grid-template-columns: repeat(2, 1fr); } .rx-k3 .sol-kpi:first-child { grid-column: 1 / -1; } }

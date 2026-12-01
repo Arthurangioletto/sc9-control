@@ -683,9 +683,56 @@ Na tela **Separadores** (Produtividade), o painel "Produção por dia de separa�
 ### Taxa de atraso no geral (Histórico de Atraso)
 Bloco "Atraso no geral: taxa sobre o volume" no painel do Histórico de Atraso: pedidos que entraram em atraso ÷ pedidos despachados, por dia, semana (segunda a domingo) ou mês, somando os dias (não média de porcentagens). Dia sem despacho ou sem posição anterior fica fora da conta. Com filtro de transportadora não há volume, então a taxa não é mostrada. Hora-homem e número de separadores ainda não ficam no histórico. Cálculo em `taxaAtraso` (atraso-painel.js).
 
+## Cinco funções da pesquisa de painéis (em risco hoje, pronto p/ retirar, bloqueios, saúde das cargas, sair hoje)
+
+Tudo é **só leitura**: nada muda contas, análises do SC9 nem o formato do que já está guardado. Pedido bloqueado continua fora de tudo. Cada cálculo roda **uma vez no servidor**, fica em memória (invalida quando entra um SC9 novo, ou a cada minuto no caso do risco) e responde com `ETag`/304. As telas só consultam com a aba visível.
+
+| Função | Onde aparece | Rota / campo | Módulo |
+|---|---|---|---|
+| Em risco hoje | Central de pedidos: aba "Em risco hoje" + faixa no topo; aviso nos pedidos da vendedora | `GET /api/risco-hoje`; campo `riscoHoje` no rastreio | `risco-hoje.js` |
+| Pronto para retirar | Rastreio das vendedoras (selo verde, etapa e mensagem p/ copiar) | campo `retirada` no rastreio | `rastreio-extras.js` |
+| Bloqueios: o que mudou | Aba Bloqueados (novos, liberados, mais antigos) | `GET /api/bloqueados/mudancas` (`?contar=1` = só números) | `bloqueados-mudancas.js` |
+| Saúde das cargas | Faixa âmbar/vermelha no topo da Central | `GET /api/saude-cargas` | `saude-cargas.js` |
+| Cumprimento do "sair hoje" | Dashboard de solicitações | campo `sairHoje` em `/api/solicitacoes/dashboard` | `sair-hoje.js` |
+
+As rotas ficam em `servidor-pesquisa.js` (só GET, mesmas permissões do painel: admin, geral ou ocorrências; limite 240/min por usuário). O `server.js` só "pendura" as rotas e chama `capturar`/`aoSalvar` no `/api/save`. Se o módulo faltar, o servidor segue normal (a pesquisa vira um no-op).
+
+**Guardado novo:** `cargas-meta.json` = `{ bases, bloqueios, atualizadoEm }`: a hora da última carga de cada base e **só a lista de números dos pedidos bloqueados** da carga atual e da anterior. O snapshot (`latest.json`) não cresce.
+
+**Em risco hoje.** Usa só as regras de corte que já existem (`limiteDaTransportadora`): Retira 02, 03 e 04 até **16h**; Brasil e São Paulo até **17h**. As demais (TCS, Emergência, Retira 01 etc.) aparecem como "sem regra de corte", sem inventar horário. Escopo: Cambuci, não enviado, ainda sem Saída p/ Expedição, liberado hoje ou no dia útil anterior (mais antigos só entram na contagem "antigos"). Níveis: perdeu o corte, urgente (até 30 min), atenção (até 2 h, ou etapa parada acima do SLA: separar 4 h, conferir 2 h, expedição 1 h, mesmas variáveis `SLA_*_HORAS`), no prazo. A causa provável é a etapa parada. Fim de semana: sem risco.
+
+**Pronto para retirar.** Só para Retira 02, 03 e 04 (Cambuci), com Saída p/ Expedição e nota emitida e sem ocorrência aberta. Antes da nota, o rastreio mostra "aguardando nota". A mensagem p/ o cliente segue o padrão das outras. Retira 01 **não** entra (um teste antigo espera o comportamento atual).
+
+**Bloqueios.** Compara os bloqueados da carga atual com os da anterior. Reaproveita `Bloqueados.listar`. Na primeira carga depois de subir a versão, a comparação nasce do snapshot anterior. Gravar de novo a mesma carga não desloca a comparação. O contador leve (`?contar=1`) devolve só números; o contador do Início ainda baixa a lista inteira até o `?contar=1` do PR #161 entrar (não mexi em `bloqueados-ui.js` para evitar conflito).
+
+**Saúde das cargas.** Bases: SC9, SC5, SF2, Entrega e Saldo (SB8). A idade conta em **horas úteis** (seg a sex, 7h às 19h, Brasília; feriados não são tratados). Limiares como constantes em `saude-cargas.js` (`BASES`): 4 h amarelo / 8 h vermelho para SC9, SC5, SF2 e Entrega; 24 h / 48 h para Saldo. Base nunca carregada não alerta (exceto SC9). Sem registro ainda (primeiro uso), vale a hora da carga atual e aparece como "estimado".
+
+**Cumprimento do "sair hoje".** Pedidos de solicitações do tipo "sair hoje" (Central), só agregado, nada por pessoa. **Suposição a confirmar:** cumprido = o pedido foi despachado (data na planilha de Entrega) **no mesmo dia da solicitação**. Despacho depois do dia = não cumprido; já despachado antes do pedido = fora da conta; ainda sem despacho em dia passado = não cumprido, no dia de hoje = aguardando. Só Cambuci; conta também as negadas. Sem a base de Entrega, mostra "sem base". Com menos de 10 pedidos, avisa "amostra pequena". Também está escrito na tela.
+
+**Decisões que dependem do Arthur**
+- Horários de corte de TCS, Emergência, Retira 01 e outras. Hoje só estão no código as regras acima. Tabela editável pela equipe **não foi feita** (decidir antes de incluir; é só acrescentar a regra em `limiteDaTransportadora`).
+- Janelas e limiares da saúde das cargas (4/8 h úteis; Saldo 24/48 h): são provisórios.
+- Definição de "cumprido" no sair hoje (acima).
+- Se Retira 01 também é retirada na loja.
+- Escopo do risco (hoje + dia útil anterior).
+
+### Correções da revisão independente (PR #162)
+
+- **Em risco hoje, fim de semana:** o escopo agora é "do dia útil anterior até hoje" (`>=` dia útil anterior e `<=` hoje): na segunda entram os pedidos liberados na sexta, no sábado e no domingo (antes sábado e domingo caíam em "antigos").
+- **Menos banda, 304 de verdade:** o corpo de `/api/risco-hoje` e `/api/saude-cargas` não leva mais `geradoEm`, `minutos`, `paradoHoras` nem `texto` (mudavam todo minuto). Cada item leva `corteEm` e `desdeEm` (horários fixos) e a tela calcula "faltam X min" e "nesta etapa há X h" sozinha, a cada 30 s, sem rede (relógio corrigido pelo cabeçalho `Date`). A consulta passou para **120 s** (só com a aba visível) e o servidor responde 304 enquanto a lista não muda.
+- **Tela sem pulos:** a aba só é redesenhada quando a lista mudou e nunca com campo de texto em foco (fica pendente para o próximo ciclo, como o `carregar(true)` do painel).
+- **Bloqueados:** aviso "Lista muito grande: comparação parcial" quando a lista foi cortada em 3000; se a consulta falha há mensagem com botão "Tentar de novo", e a aba tenta de novo ao reabrir e no próximo ciclo.
+- **Saúde das cargas:** o texto usa as horas úteis do próprio estado ("sem carga há 5 h úteis (3 dias no relógio)"), não mais a idade corrida.
+- **Desempenho:** um `Intl.DateTimeFormat` único por módulo (`pedidos-fixados.js`, `risco-hoje.js`, `sair-hoje.js`, `saude-cargas.js`); 6000 pedidos no "em risco" caem de ~680 ms para ~80 ms, sem mudar nenhum resultado (o rastreio também ganha).
+- **`cargas-meta.json` corrompido:** se for erro de JSON (não de rede), o arquivo é guardado como `.bak` e o registro recomeça na próxima carga (um log só); falha de leitura de rede continua sem gravar nada por cima.
+- **SC5:** o código de transportadora do "em risco" é achado também com zeros à esquerda, como no rastreio.
+- **Rastreio:** o gancho de `rastreio-extras.js` carrega o módulo uma vez e registra erro uma vez só (sem log por chamada); sem o arquivo, o rastreio segue como era.
+- **Vendedoras:** a assinatura "mudou" do cartão de risco inclui os minutos em blocos de 5 (sem minutos quando já passou do corte). Efeito: um pedido seguido em risco aparece como "mudou" a cada 5 min.
+- Testes: `tests/pesquisa-correcoes.test.cjs`. Decisões mantidas: definição de "cumprido" do sair hoje e feriados fora da conta.
+
 ## Próximos passos
 
-Revisão de 01/12/2026 (telas das vendedoras e do painel em 390×844 e 1440×900, mais o que as revisões de segurança deixaram para depois). Nada aqui está feito. Esforço: **P** (horas), **M** (1 a 2 dias), **G** (mais que isso). Risco é o de mexer.
+Revisão de 01/12/2026 (telas das vendedoras e do painel em 390×844 e 1440×900, mais o que as revisões de segurança deixaram para depois). Nada aqui está feito, exceto as linhas marcadas com **Feito** (detalhes na subseção "Feito em 01/12/2026", no fim desta seção). Esforço: **P** (horas), **M** (1 a 2 dias), **G** (mais que isso). Risco é o de mexer.
 
 **Dependem de uma decisão ou informação do Arthur**
 
@@ -702,17 +749,17 @@ Revisão de 01/12/2026 (telas das vendedoras e do painel em 390×844 e 1440×900
 | Item | Esforço | Risco |
 |---|---|---|
 | A lista inclui linhas que a análise descartaria de qualquer forma (produtos IP*, armazéns fora do filtro); no arquivo de Tamboré, o rótulo é "Tambore" mesmo para outro armazém. | M | Médio: é no leitor do SC9 |
-| Pedido bloqueado em mais de uma filial mostra só a primeira. | P | Baixo |
-| O número no cartão "Pedidos bloqueados (N)" baixa a lista inteira só para contar. | P | Baixo |
-| Foco do teclado ao filtrar e consulta repetida em toques rápidos. | P | Baixo |
+| Pedido bloqueado em mais de uma filial mostra só a primeira. **Feito em 01/12/2026** (ver "Feito em 01/12/2026", abaixo). | P | Baixo |
+| O número no cartão "Pedidos bloqueados (N)" baixa a lista inteira só para contar. **Feito em 01/12/2026** (ver "Feito em 01/12/2026", abaixo). | P | Baixo |
+| Foco do teclado ao filtrar e consulta repetida em toques rápidos. **Feito em 01/12/2026** (ver "Feito em 01/12/2026", abaixo). | P | Baixo |
 
 **Solicitações, conversa e anexos**
 
 | Item | Esforço | Risco |
 |---|---|---|
-| Os tetos gerais do dia (anexos e mensagens) podem ser gastos por quem tem o link; reservar uma parte para quem tem login. | M | Baixo |
+| Os tetos gerais do dia (anexos e mensagens) podem ser gastos por quem tem o link; reservar uma parte para quem tem login. **Feito em 01/12/2026** (ver "Feito em 01/12/2026", abaixo). | M | Baixo |
 | Quem tem o link e várias solicitações pode ocupar as vagas de envio; leitores lentos ocupam as de download. | M | Médio |
-| Envio em internet muito lenta é cortado aos 90 s (estimativa para PDF de 5 MB: abaixo de uns 0,6 Mbps). | P | Baixo |
+| Envio em internet muito lenta é cortado aos 90 s (estimativa para PDF de 5 MB: abaixo de uns 0,6 Mbps). **Feito em 01/12/2026** (ver "Feito em 01/12/2026", abaixo). | P | Baixo |
 | A lista da equipe traz todas as conversas inteiras; com o tempo, carregar a conversa só ao abrir e arquivar as antigas. | M | Médio |
 | Uma queda no meio da gravação pode deixar arquivo de anexo sem registro; falta uma varredura de órfãos. | M | Médio: apaga arquivo |
 | Reabertura: a resposta antiga continua aparecendo; o prazo de 1ª resposta, as marcas do lote e o dashboard não consideram a reabertura. | M | Médio: muda indicador |
@@ -723,6 +770,36 @@ Revisão de 01/12/2026 (telas das vendedoras e do painel em 390×844 e 1440×900
 
 | Item | Esforço | Risco |
 |---|---|---|
-| No celular, as 8 abas do painel e o topo ocupam quase a primeira tela inteira; trocar por uma barra que rola de lado ou um menu. | M | Baixo |
-| No celular, os avisos de confirmação ainda passam por cima de botões por alguns segundos (agora no máximo 2). | P | Baixo |
+| No celular, as 8 abas do painel e o topo ocupam quase a primeira tela inteira; trocar por uma barra que rola de lado ou um menu. **Feito em 01/12/2026** (ver "Feito em 01/12/2026", abaixo). | M | Baixo |
+| No celular, os avisos de confirmação ainda passam por cima de botões por alguns segundos (agora no máximo 2). **Feito em 01/12/2026** (ver "Feito em 01/12/2026", abaixo). | P | Baixo |
 | "Minhas solicitações" ainda oferece o "formato antigo (abas separadas)"; decidir quando tirar. | P | Baixo |
+
+### Feito em 01/12/2026
+
+Só o que era seguro e não depende de decisão do Arthur. Nenhuma conta ou análise do SC9 mudou: as linhas bloqueadas continuam fora de tudo.
+
+**Pedidos bloqueados**
+- **Todas as filiais.** O leitor do SC9 (`tn`, no `bundle.js`) agora guarda, no registro de bloqueio de cada pedido, a lista `fil` com todas as filiais que têm linha bloqueada (até 5, sem repetir); `arm` continua sendo a primeira, então bases salvas antes disso seguem valendo (a tela cai em `arm`). Na junção do arquivo de Tamboré as listas são somadas. A lista mostra "Filiais: Cambuci, Tambore", o filtro por filial acha o pedido em qualquer uma delas e o CSV traz todas. As linhas aceitas pelo leitor ficam **idênticas** (testado campo a campo em `tests/sc9-bloqueio.test.cjs`; em `tests/expedicao-3abas-server.test.cjs` o trecho novo foi atualizado na lista de trocas e o hash do bundle antigo continua o mesmo). Quem já tinha base salva só vê várias filiais depois de carregar o SC9 de novo.
+- **Contagem leve.** `GET /api/bloqueados?contar=1` e `GET /api/vendedoras/bloqueados?contar=1` devolvem só `{ atualizadoEm, resumo: { total }, semBase }`. O cartão "Pedidos bloqueados (N)" do Início usa isso em vez de baixar a lista inteira. Mesma permissão e mesmos limites das rotas completas.
+- **Teclado e toques rápidos.** Ao filtrar, o foco volta ao campo, ao motivo, à filial, ao cartão de motivo ou ao "Mostrar mais" (que leva o foco ao primeiro pedido novo). Cada consulta nova cancela a anterior (`AbortController`), a mesma consulta já a caminho não é repetida e resposta velha que chegue atrasada é ignorada. O miolo da lista marca `aria-busy` enquanto carrega.
+
+**Solicitações**
+- **Parte dos tetos reservada a quem tem login** (solicitação com `conta`): mensagens, no máximo 400 das 600 do dia sem login (`LIMITE_MENSAGENS_DIA_SEM_LOGIN`; a logística esperando resposta continua podendo ser respondida); anexos, no máximo 40 MB dos 60 MB do dia (`MAX_BYTES_SEM_LOGIN_DIA`), 240 MB dos 300 MB guardados (`MAX_TOTAL_SEM_LOGIN`) e 40 dos 60 envios por hora (`MAX_ENVIOS_SEM_LOGIN_HORA`). Os tetos gerais continuam valendo para todos.
+- **Envio lento de anexo.** O prazo agora é 90 s + o tempo estimado a 0,3 Mbps pelo `Content-Length` declarado, com teto de 5 min (`prazoDoEnvioMs`; um PDF de 5 MB tem cerca de 4 min 30 s). Quem fica 45 s sem mandar nenhum byte é cortado, e a vaga é solta em qualquer corte. Sem `Content-Length` vale só o piso de 90 s. Para isso o `server.requestTimeout` subiu de 180 s para 300 s e as demais rotas com corpo ganharam o mesmo corte de 180 s por conta própria (`PRAZO_CORPO_PADRAO_MS`), então nada mais ficou mais folgado. O prazo do download de anexo continua 90 s.
+
+**Telas**
+- **Abas do painel no celular** (até 900 px): uma barra só, que rola de lado, com sombra e seta na ponta que tem mais abas, a aba ativa sempre à vista (também depois de redesenhar), `aria-current="page"` na ativa (antes `aria-pressed`), setas/Home/End movendo o foco entre as abas. No computador as abas continuam todas à vista.
+- **Avisos (toasts) no celular** (até 900 px): ficam no alto da tela (não cobrem botões nem a barra de baixo das vendedoras) e somem ao toque, em qualquer tamanho de tela. A regra `.embed .toasts` do Painel da Expedição só vale agora no computador.
+
+#### Correções da revisão independente do PR #161
+
+- **Envio lento (slowloris).** Além do corte por silêncio (45 s sem byte), o envio de anexo tem **vazão mínima**: depois de 20 s de tolerância, o recebido precisa acompanhar 4 KB/s (`recebido >= (tempo - 20 s) x 4 KB/s`, conferido a cada poucos segundos; `vazaoInsuficiente`). Quem goteja 1 byte de vez em quando é cortado e solta a vaga. Um PDF de 5 MB a ~0,6 Mbps (~75 KB/s) e as fotos pequenas passam folgados. Além do limite de 1 envio por solicitação e de 3 no servidor, cada IP tem no máximo **2 envios ao mesmo tempo** (`MAX_ENVIOS_POR_IP`): 3 conexões de um IP não ocupam mais todas as vagas.
+- **Cotas reservadas a quem tem login.** O domínio do e-mail corporativo agora é só o da Implacil: `implacil.com.br`, `.com`, `.ind.br`, `.net.br`, `.net` e `.br`, com subdomínio opcional (`mail.implacil.com.br`). Sem sufixo livre: `x@implacilfoo.com` e `x@a.implacil-x.com.br` não valem. **Contas que já existem continuam valendo** (a regra só vale ao criar acesso novo). Conta **desativada ou apagada não conta como "com login"** nas cotas de mensagens, bytes do dia e espaço guardado (`comLogin`, com a lista de logins ativos).
+- **O que a reserva protege e o que não protege.** Ela protege contra quem usa **só o link** (que não esgota tudo). Ela **não** prova que a pessoa é dona do e-mail: o SC9 não manda mensagem, então quem digita um e-mail `@implacil.com.br` qualquer ainda cria acesso. **Próximo passo, não implementado:** confirmação de e-mail ou aprovação da conta pela logística antes de valer como "com login".
+- **Cotas dentro da fila.** Os tetos de bytes do dia e de espaço guardado são conferidos de novo dentro da gravação (`comFila`), com a lista atual: dois envios ao mesmo tempo não passam juntos pela mesma folga.
+- **Bloqueados.** Consulta idêntica em andamento há mais de 15 s deixa de bloquear a repetição e é abortada ("A consulta demorou demais"). Na tela da vendedora (itens `div`), o "Mostrar mais" leva o foco ao primeiro item novo (`tabindex="-1"`).
+- **Avisos (toasts) por teclado.** O aviso tem `role="button"` e `tabindex="0"`: Enter, Espaço ou Esc o dispensam e o foco volta ao que estava antes; com o foco ou o mouse em cima ele não some sozinho. O corte de 180 s de corpo lento (`setTimeout`) agora usa `.unref()`.
+
+Testes novos: `tests/pendencias-seguras.test.cjs` (cotas reservadas, prazo, corte de envio parado e telas) e acréscimos em `tests/bloqueados.test.cjs` e `tests/sc9-bloqueio.test.cjs`.
+
+Ficou de fora de propósito (segue na lista acima): "coloca valor"; significado dos códigos de bloqueio e dos armazéns 30/20/25/T; login na lista de bloqueados; endereço ZZ2 do TDC; varredura que apaga anexos órfãos; indicadores de reabertura; EXIF/antivírus; arquivar conversas; "formato antigo" de Minhas. Também não foram mexidos: linhas IP* e armazéns fora do filtro na lista de bloqueados e o rótulo "Tambore" (é no leitor do SC9) e as vagas de envio/download por quem tem o link (risco médio). O topo do painel (links "Fechamento do dia", "Painel da Expedição" etc.) ainda ocupa três linhas no celular.
