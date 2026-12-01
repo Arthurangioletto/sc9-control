@@ -420,9 +420,9 @@ table.tabela { width: 100%; border-collapse: separate; border-spacing: 0; font-s
 .lista-atalho > .ic { color: var(--mudo); flex: 0 0 auto; }
 
 .ped-card { padding: 20px 18px 18px; display: flex; flex-direction: column; gap: 16px; }
-.ped-topo { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.ped-topo { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 8px 12px; }
 .ped-rotulo { font-size: 13px; font-weight: 700; color: var(--mudo); text-transform: uppercase; letter-spacing: .06em; }
-h2.ped-numero { font-size: clamp(40px, 12vw, 56px); font-weight: 800; letter-spacing: -.03em; line-height: 1.02; color: var(--tinta); overflow-wrap: anywhere; }
+h2.ped-numero { font-size: clamp(40px, 12vw, 56px); font-weight: 800; letter-spacing: -.03em; line-height: 1.02; color: var(--tinta); overflow-wrap: normal; white-space: nowrap; } /* o número nunca quebra em duas linhas; o selo desce para baixo quando não cabe ao lado */
 .ped-sub { margin-top: 4px; font-size: 14px; color: var(--mudo); }
 .ped-situacao { display: flex; gap: 14px; align-items: center; padding: 14px 16px; border-radius: var(--raio-md); background: var(--tom-claro); color: var(--tom-texto); }
 .ped-situacao .bola { width: 46px; height: 46px; border-radius: 14px; background: #fff; color: var(--tom); display: grid; place-items: center; font-size: 22px; flex: 0 0 auto; }
