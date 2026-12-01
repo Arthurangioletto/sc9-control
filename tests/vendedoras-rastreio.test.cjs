@@ -16,7 +16,7 @@ test('rastreio: etapas na ordem real, com horário, atual destacada e só campos
   const s = snap([linha({ pickStart: '2026-11-18T13:00:00.000Z', pickEnd: '2026-11-18T15:00:00.000Z', confStart: '2026-11-19T10:00:00.000Z', conferente: '' })]);
   const r = R.montarRastreio(s, '355386', { agora: AGORA });
   assert.equal(r.achado, true);
-  assert.deepEqual(titulos(r), ['Pedido liberado:feita', 'Separação:feita', 'Em conferência:atual', 'Faturado (nota fiscal):pendente', 'Saída para expedição:pendente', 'Despachado para a transportadora:pendente']);
+  assert.deepEqual(titulos(r), ['Pedido recebido:feita', 'Separação:feita', 'Em conferência:atual', 'Faturado:pendente', 'Saída para expedição:pendente', 'Despachado para a transportadora:pendente']);
   assert.equal(r.etapas[1].quando, '2026-11-18T15:00:00.000Z');
   assert.equal(r.resumo.nivel, 'atraso'); assert.equal(r.resumo.dias, 6);
   const json = JSON.stringify(r);
@@ -26,10 +26,10 @@ test('rastreio: etapas na ordem real, com horário, atual destacada e só campos
   assert.equal(R.montarRastreio(s, 'abc', { agora: AGORA }).achado, false);
 });
 
-test('rastreio: saída antes da nota deixa "aguardando nota fiscal"; despachado fecha tudo; etapa sem horário não inventa hora', () => {
+test('rastreio: saída antes da nota deixa "aguardando faturamento"; despachado fecha tudo; etapa sem horário não inventa hora', () => {
   const base = { pickEnd: '2026-11-18T15:00:00.000Z', confEnd: '2026-11-19T11:00:00.000Z' };
   let r = R.montarRastreio(snap([linha(base)]), '355386', { saidaIso: '2026-11-21T13:00:00.000Z', agora: AGORA });
-  assert.deepEqual(titulos(r).slice(3), ['Saída para expedição:feita', 'Aguardando nota fiscal:atual', 'Despachado para a transportadora:pendente']);
+  assert.deepEqual(titulos(r).slice(3), ['Saída para expedição:feita', 'Aguardando faturamento:atual', 'Despachado para a transportadora:pendente']);
   r = R.montarRastreio(snap([linha(Object.assign({ nf: '885234', status: 'Enviado' }, base))], { faturamento: [['885234', '2026-11-20T18:00:00.000Z']], entregaInfo: [['0355386', { data: '2026-11-22T03:00:00.000Z' }]] }), '355386', { saidaIso: '2026-11-21T13:00:00.000Z', agora: AGORA });
   assert.ok(r.etapas.every((e) => e.estado === 'feita'));
   assert.equal(r.resumo.nivel, 'concluido'); assert.match(r.resumo.texto, /^Despachado em 22\/11/);
@@ -56,7 +56,7 @@ test('rastreio: já desceu para a expedição + nota emitida e ainda não despac
   // de manhã/tarde: provável saída hoje na coleta
   let r = R.montarRastreio(s, '355386', { saidaIso: saida, agora: new Date('2026-11-24T15:00:00.000Z') });
   assert.equal(r.resumo.nivel, 'pronto'); assert.equal(r.resumo.texto, 'Pronto para despacho. Provável saída hoje, na coleta (após as 18h).');
-  assert.deepEqual(titulos(r).slice(3), ['Faturado (nota fiscal):feita', 'Saída para expedição:feita', 'Pronto para despacho:atual']);
+  assert.deepEqual(titulos(r).slice(3), ['Faturado:feita', 'Saída para expedição:feita', 'Pronto para despacho:atual']);
   assert.match(r.etapas[5].nota, /após as 18h/);
   // já passou das 18h: ainda hoje
   r = R.montarRastreio(s, '355386', { saidaIso: saida, agora: new Date('2026-11-24T22:00:00.000Z') });
@@ -73,7 +73,7 @@ test('rastreio: já desceu para a expedição + nota emitida e ainda não despac
   assert.equal(r.resumo.nivel, 'concluido'); assert.ok(!/coleta/.test(r.resumo.texto));
   // na expedição mas SEM nota fiscal: não está pronto, diz que falta a nota
   r = R.montarRastreio(snap([linha({ pickEnd: base.pickEnd, confEnd: base.confEnd })]), '355386', { saidaIso: saida, agora: new Date('2026-11-24T15:00:00.000Z') });
-  assert.notEqual(r.resumo.nivel, 'pronto'); assert.match(r.resumo.texto, /aguardando nota fiscal/);
+  assert.notEqual(r.resumo.nivel, 'pronto'); assert.match(r.resumo.texto, /aguardando faturamento/);
   assert.match(r.etapas.find((e) => e.cod === 'fat').nota, /falta a nota fiscal/);
   // não passou pela planilha de saída: não está pronto
   r = R.montarRastreio(s, '355386', { agora: new Date('2026-11-24T15:00:00.000Z') });

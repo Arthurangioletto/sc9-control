@@ -130,7 +130,7 @@
     };
     // a nota pode sair depois de o pedido sair do estoque (falta só a nota): nesse caso a Saída vem antes
     const ordem = ev.saida.feita && !ev.fat.feita ? ['liberado', 'sep', 'conf', 'saida', 'fat', 'desp'] : ['liberado', 'sep', 'conf', 'fat', 'saida', 'desp'];
-    const TITULO = { liberado: 'Pedido liberado', sep: 'Separação', conf: 'Conferência', fat: 'Faturado (nota fiscal)', saida: 'Saída para expedição', desp: 'Despachado para a transportadora' };
+    const TITULO = { liberado: 'Pedido recebido', sep: 'Separação', conf: 'Conferência', fat: 'Faturado', saida: 'Saída para expedição', desp: 'Despachado para a transportadora' };
     // Pronto para despacho: já desceu para a expedição (planilha de saída), a nota fiscal está emitida e ainda não foi despachado.
     // Só para Cambuci (o despacho dos outros armazéns não é registrado aqui). A coleta é depois das 18h.
     const info = { pedido, liberadoEm: v.liberadoEm ? diaSP(v.liberadoEm) : '', despachadoEm: despachadoEm ? diaSP(despachadoEm) : '' };
@@ -150,10 +150,12 @@
       const estado = i < ultimaFeita || x.feita ? 'feita' : i === ultimaFeita + 1 ? 'atual' : 'pendente';
       const item = { cod: c, titulo: TITULO[c], estado, quando: estado === 'feita' ? (x.quando || '') : '', soData: Boolean(x.soData), semHorario: estado === 'feita' && !x.quando, nota: '' };
       if (estado === 'feita' && !x.quando) item.nota = 'Horário não registrado';
+      // inferida: só está "feita" por dedução (uma etapa posterior já aconteceu); a própria etapa não tem confirmação nem horário. Não inventa horário.
+      if (estado === 'feita' && !x.feita && !x.quando) item.inferida = true;
       if (estado === 'atual') {
         if (c === 'sep') { item.titulo = x.inicio ? 'Em separação' : 'Aguardando separação'; item.quando = x.inicio || ''; item.nota = x.inicio ? 'Iniciada' : ''; }
         if (c === 'conf') { item.titulo = x.inicio ? 'Em conferência' : 'Aguardando conferência'; item.quando = x.inicio || ''; item.nota = x.inicio ? 'Iniciada' : ''; }
-        if (c === 'fat') item.titulo = 'Aguardando nota fiscal';
+        if (c === 'fat') item.titulo = 'Aguardando faturamento';
         if (c === 'saida') item.titulo = 'Aguardando saída para expedição';
         if (c === 'desp') item.titulo = v.soCambuci ? 'Aguardando despacho' : 'Aguardando despacho (' + v.armazens.join(', ') + ')';
       }

@@ -14,7 +14,7 @@
   const ABAS_VALIDAS = ['inicio', 'rastrear', 'prioridade', 'avisar', 'solicitar', 'minhas', 'exportar', 'conta', 'bloqueados'];
   function telaInicial() { const q = new URLSearchParams(root.location.search), a = q.get('aba'); return ABAS_VALIDAS.includes(a) ? a : q.get('pedido') ? 'rastrear' : 'inicio'; }
   const estado = {
-    tela: telaInicial(), comoAberto: {}, filtroMinhas: 'abertas', tipoMinhas: '', digitado: '', consulta: null, varios: null, carregando: false, erro: '', atualizadoEm: null,
+    tela: telaInicial(), comoAberto: {}, filtroMinhas: 'abertas', tipoMinhas: '', digitado: '', consulta: null, varios: null, carregando: false, erro: '', atualizadoEm: null, consultadoEm: '', semConexao: false, atualizando: false, etagPedido: { pedido: '', etag: '' },
     f: { pedido: '', nivel: '', pq: { tipo: '', data: '' }, motivo: '', observacao: '', nome: lerLS(LS.nome, ''), etapa: 'form', previa: null, buscando: false, enviando: false, erro: '', enviada: null },
     prio: null, prioErro: '', visao: 'minhas', aberta: null,
     a: { pedido: '', tipo: '', texto: '', nome: lerLS(LS.nome, ''), previa: null, buscando: false, enviando: false, erro: '', enviado: null },
@@ -29,7 +29,10 @@
     const cab = { 'Content-Type': 'application/json', 'X-SC9-App': '1' };
     if (estado.conta && estado.conta.token) cab['X-Vend-Token'] = estado.conta.token;
     Object.assign(cab, opcoes && opcoes.cabecalhos);
-    const r = await root.fetch(url, Object.assign({ cache: 'no-store', credentials: 'omit' }, opcoes, { headers: cab }));
+    const { aoResponder, cabecalhos: _cab, ...init } = opcoes || {};
+    const r = await root.fetch(url, Object.assign({ cache: 'no-store', credentials: 'omit' }, init, { headers: cab }));
+    if (aoResponder) aoResponder(r);
+    if (r.status === 304) return { naoMudou: true }; // resposta condicional: nada mudou, nada foi baixado
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { const e = new Error(j.error || 'Não consegui falar com o servidor. Tente de novo em instantes.'); e.status = r.status; throw e; }
     return j;
@@ -56,25 +59,53 @@
   }
 
   /* ---------- rastreio ---------- */
+  // silencioso = atualização do pedido já aberto (automática ou botão "Atualizar"): não limpa a tela se falhar e usa resposta condicional (304).
+  // Devolve { ok, status } para a atualização automática saber se deve recuar.
   async function consultar(texto, silencioso) {
     const lista = [...new Set(String(texto || '').split(/[\s,;]+/).map(soNumeros).filter((x) => x.length >= 4))].slice(0, 10);
     estado.digitado = String(texto || '').trim();
-    if (!lista.length) { estado.erro = 'Digite o número do pedido (só números, no mínimo 4 dígitos).'; estado.consulta = null; estado.varios = null; return desenhar(); }
-    if (!silencioso) { estado.carregando = true; estado.erro = ''; estado.animouRes = ''; desenhar(); }
+    if (!lista.length) { estado.erro = 'Digite o número do pedido (só números, no mínimo 4 dígitos).'; estado.consulta = null; estado.varios = null; desenhar(); return { ok: false, status: 0 }; }
+    if (!silencioso) { estado.carregando = true; estado.erro = ''; estado.animouRes = ''; estado.semConexao = false; desenhar(); }
+    let resultado = { ok: true, status: 200 };
     try {
       if (lista.length === 1) {
-        estado.consulta = await api('/api/vendedoras/pedido?pedido=' + lista[0] + (silencioso ? '&auto=1' : '')); estado.varios = null; estado.atualizadoEm = estado.consulta.atualizadoEm;
-        if (seguindoPedido(lista[0])) { estado.seguindoEstado[lista[0]] = estado.consulta; if (!silencioso) marcarVisto(lista[0]); }
-        if (estado.consulta.achado) { gravarLS(LS.recentes, [lista[0]].concat(lerLS(LS.recentes, []).filter((x) => x !== lista[0])).slice(0, 8)); if (!silencioso) registrarConsulta(estado.consulta); }
-        try { const u = new URL(root.location.href); u.searchParams.set('pedido', lista[0]); root.history.replaceState(null, '', u.toString()); } catch (e) { /* sem histórico */ }
+        const p = lista[0], condicional = silencioso && estado.consulta && estado.consulta.pedido === p && estado.etagPedido.pedido === p && estado.etagPedido.etag;
+        let etagNovo = '';
+        const j = await api('/api/vendedoras/pedido?pedido=' + p + (silencioso ? '&auto=1' : ''), { cabecalhos: condicional ? { 'If-None-Match': estado.etagPedido.etag } : null, aoResponder: (r) => { etagNovo = (r.headers && r.headers.get && r.headers.get('ETag')) || ''; } });
+        if (!j.naoMudou) {
+          estado.consulta = j; estado.varios = null; estado.atualizadoEm = j.atualizadoEm; estado.etagPedido = { pedido: p, etag: etagNovo };
+          if (seguindoPedido(p)) { estado.seguindoEstado[p] = estado.consulta; if (!silencioso) marcarVisto(p); }
+          if (estado.consulta.achado) { gravarLS(LS.recentes, [p].concat(lerLS(LS.recentes, []).filter((x) => x !== p)).slice(0, 8)); if (!silencioso) registrarConsulta(estado.consulta); }
+          try { const u = new URL(root.location.href); u.searchParams.set('pedido', p); root.history.replaceState(null, '', u.toString()); } catch (e) { /* sem histórico */ }
+        }
       } else {
         const rs = [];
         for (const p of lista) { try { const r = await api('/api/vendedoras/pedido?pedido=' + p); rs.push(r); registrarConsulta(r); } catch (e) { rs.push({ achado: false, pedido: p, erro: e.message }); } }
         estado.varios = rs; estado.consulta = null;
       }
-      estado.erro = '';
-    } catch (e) { estado.erro = e.message || 'Não consegui consultar agora. Tente de novo em instantes.'; if (!silencioso) estado.consulta = null; }
-    estado.carregando = false; desenhar();
+      estado.erro = ''; estado.semConexao = false; estado.consultadoEm = new Date().toISOString();
+    } catch (e) {
+      resultado = { ok: false, status: e.status || 0 };
+      if (silencioso && estado.consulta) estado.semConexao = true; // mantém o último resultado na tela e avisa na faixa "Sem conexão"
+      else { estado.erro = e.message || 'Não consegui consultar agora. Tente de novo em instantes.'; if (!silencioso) estado.consulta = null; }
+    }
+    estado.carregando = false; estado.atualizando = false; desenhar();
+    if (!silencioso) auto.registrar(resultado.ok, resultado.status); // consulta feita por ela também reinicia o relógio da atualização automática
+    return resultado;
+  }
+  // Atualização automática (vendedoras-auto.js): 90 s só com a aba visível e pedido aberto; recua com falha; consulta na hora ao voltar para a aba.
+  const pedidoAberto = () => estado.tela === 'rastrear' && Boolean(estado.consulta && (estado.consulta.achado || estado.consulta.bloqueio)) && !estado.carregando && !estado.varios;
+  const auto = root.VendAuto ? root.VendAuto.criar({
+    consultar: () => (pedidoAberto() ? consultar(estado.consulta.pedido, true) : { ok: true, status: 0 }),
+    visivel: () => !root.document.hidden, temPedido: pedidoAberto, variar: (ms) => ms * (0.92 + Math.random() * 0.16)
+  }) : { registrar() {}, aoVisibilidade() {}, garantir() {}, parar() {} };
+  root.document.addEventListener('visibilitychange', () => auto.aoVisibilidade());
+  async function atualizarAgora() {
+    if (estado.atualizando || !estado.consulta) return;
+    estado.atualizando = true; desenhar();
+    const r = await consultar(estado.consulta.pedido, true);
+    auto.registrar(r.ok, r.status);
+    if (r.ok) C.toast('Andamento atualizado.');
   }
   /* ---------- acompanhar pedidos (neste aparelho): avisa o que mudou desde a última vez que ela olhou ---------- */
   // "chave" = o que, para ela, é uma mudança: etapa atual, situação geral e ocorrência (abriu, mudou de tipo, resolveu)
@@ -108,7 +139,7 @@
   function miniProgresso(r) {
     const et = (r && r.etapas) || [], f = et.filter((e) => e.estado === 'feita').length;
     if (!et.length) return null;
-    return h('div', { class: 'mini-bloco' }, h('div', { class: 'mini', role: 'img', 'aria-label': f + ' de ' + et.length + ' etapas concluídas' }, et.map((e) => h('i', { class: e.estado }))), h('p', { class: 'mini-leg', text: f + ' de ' + et.length + ' etapas concluídas' }));
+    return h('div', { class: 'mini-bloco' }, h('div', { class: 'mini', role: 'img', 'aria-label': f + ' de ' + et.length + ' etapas concluídas' }, et.map((e) => h('i', { class: e.estado + (e.inferida ? ' inferida' : '') }))), h('p', { class: 'mini-leg', text: f + ' de ' + et.length + ' etapas concluídas' }));
   }
   function cartaoSeguindo() {
     if (!estado.seguindo.length) return null;
@@ -158,24 +189,36 @@
     return h('div', { class: 'passos' }, d('busca', 'Digite o pedido', 'Só o número, sem pontos.'), d('conferencia', 'Veja cada etapa', 'Com data e hora, quando o sistema registrou.'), d('raio', 'Precisa de pressa?', 'Peça prioridade e acompanhe a resposta.'));
   }
 
+  // "Atualizado às HH:MM" (hora da última consulta que deu certo) + botão manual; e a faixa de falha (mantém o último resultado na tela).
+  function barraAtualizacao() {
+    return h('div', { class: 'atualiza-linha', role: 'status' },
+      h('span', { class: 'atualiza-hora' }, ic('atualizar'), 'Atualizado às ', h('b', { text: estado.consultadoEm ? C.horaBR(estado.consultadoEm) : '—' })),
+      h('span', { class: 'mudo peq atualiza-auto', text: 'Atualiza sozinho com a tela aberta.' }),
+      h('button', { class: 'btn peq', type: 'button', disabled: estado.atualizando, onclick: atualizarAgora, text: estado.atualizando ? 'Atualizando…' : 'Atualizar' }));
+  }
+  const faixaSemConexao = () => (estado.semConexao ? h('div', { class: 'aviso sem-conexao', role: 'alert' }, ic('alerta'), 'Sem conexão. Mostrando o que foi visto às ' + (estado.consultadoEm ? C.horaBR(estado.consultadoEm) : '—') + '.') : null);
+
   function cartaoResultado(r) {
     const d = r.detalhes || {}, et = r.etapas || [], nv = r.resumo.nivel;
     const atual = et.find((e) => e.estado === 'atual');
-    const quando = (e) => (e.estado === 'feita' ? (e.quando ? (e.soData ? C.dataBR(e.quando) : C.dataHora(e.quando)) : 'Horário não registrado') : e.estado === 'atual' ? (e.quando ? (e.nota || 'Desde') + ' ' + C.dataHora(e.quando) : e.nota || 'Etapa atual') : 'Ainda não aconteceu');
+    const quando = (e) => (e.estado === 'feita' ? (e.inferida ? 'Concluída (deduzida pela etapa seguinte)' : e.quando ? (e.soData ? C.dataBR(e.quando) : C.dataHora(e.quando)) : 'Horário não registrado') : e.estado === 'atual' ? (e.quando ? (e.nota || 'Desde') + ' ' + C.dataHora(e.quando) : e.nota || 'Etapa atual') : 'Ainda não aconteceu');
     const velha = idadeBaseH() > LIMITE_BASE_VELHA_H;
     const anima = estado.animouRes !== r.pedido; estado.animouRes = r.pedido; // a entrada animada só toca quando chega um pedido novo, não a cada atualização
     const feitas = et.filter((e) => e.estado === 'feita').length, iAtual = et.findIndex((e) => e.estado === 'atual');
     const fracao = et.length > 1 ? (iAtual >= 0 ? iAtual : et.length - 1) / (et.length - 1) : 0;
+    const cl = (e) => e.estado + (e.inferida ? ' inferida' : '');
     const orbe = (e) => (e.estado === 'feita' ? ic('ok') : ic(C.ICONE_ETAPA[e.cod] || 'pacote'));
     return h('div', { class: anima ? 'anima-res' : '', style: 'display:flex;flex-direction:column;gap:18px' },
+      faixaSemConexao(),
       h('section', { class: 'card res-card nv-' + nv, 'aria-label': 'Pedido ' + r.pedido },
         h('div', { class: 'res-faixa' }, h('div', null, h('p', { class: 'res-numero', text: 'Pedido' }), h('h2', { class: 'num', text: r.pedido })), C.selo(rotuloResumo(r), nv)),
         h('div', { class: 'res-corpo' },
+          barraAtualizacao(),
           h('div', { class: 'status-destaque' }, h('div', { class: 'bola' }, ic(iconeResumo(r))),
             h('div', null, h('b', { text: r.resumo.texto }), atual && r.paradoDesde && nv !== 'concluido' ? h('span', { text: 'Nesta etapa há cerca de ' + C.duracao(r.paradoDesde) + '.' }) : null)),
-          et.length ? h('div', { class: 'trilha-bloco' }, h('div', { class: 'trilha', style: '--p:' + fracao.toFixed(3), 'aria-hidden': 'true' }, h('div', { class: 'fio' }), et.map((e) => h('div', { class: 'orbe ' + e.estado }, orbe(e)))),
+          et.length ? h('div', { class: 'trilha-bloco' }, h('div', { class: 'trilha', style: '--p:' + fracao.toFixed(3), 'aria-hidden': 'true' }, h('div', { class: 'fio' }), et.map((e) => h('div', { class: 'orbe ' + cl(e) }, orbe(e)))),
             h('div', { class: 'trilha-leg' }, h('span', { text: 'Etapas do pedido' }), h('span', { text: feitas + ' de ' + et.length + ' concluídas' }))) : null,
-          h('div', { class: 'fatos' }, C.fato('predio', 'Filial', d.armazem), C.fato('pacote', 'Itens', (d.pecas ? d.pecas + (d.pecas === 1 ? ' peça' : ' peças') : '') + (d.linhas ? ' · ' + d.linhas + (d.linhas === 1 ? ' item' : ' itens') : '')), C.fato('calendario', 'Liberado em', d.liberadoEm ? C.dataHora(d.liberadoEm) : ''), C.fato('caminhao', 'Transportadora', d.transportadora),
+          h('div', { class: 'fatos' }, C.fato('predio', 'Filial', d.armazem), C.fato('pacote', 'Peças', d.pecas ? String(d.pecas) : ''), C.fato('lista', 'Itens (linhas)', d.linhas ? String(d.linhas) : ''), C.fato('calendario', 'Data de entrada', d.liberadoEm ? C.dataHora(d.liberadoEm) : ''), C.fato('caminhao', 'Transportadora', d.transportadora),
             C.fato('pessoa', 'Cliente', d.cliente), C.fato('nota', 'Nota fiscal', d.nf || 'ainda não emitida'), C.fato('relogio', 'Dias desde a liberação', d.diasDesdeLiberacao != null ? String(d.diasDesdeLiberacao) : ''), C.fato('okCirculo', 'Despachado em', d.despachadoEm ? C.dataBR(d.despachadoEm) : 'ainda não')),
           r.retirada && r.retirada.estado === 'pronto' ? h('div', { class: 'ok rx-retirada', role: 'status' }, ic('okCirculo'), h('div', null, h('b', { text: 'Pronto para retirar. ' }), h('span', { text: 'Use "Copiar mensagem para a cliente" abaixo para avisar que já pode buscar.' }))) : null,
           r.riscoHoje ? h('div', { class: 'aviso rx-aviso-risco', role: 'note' }, ic('relogio'), h('div', null, h('b', { text: 'Atenção ao prazo de hoje. ' }), h('span', { text: r.riscoHoje.texto }))) : null,
@@ -191,10 +234,10 @@
         h('button', { class: 'btn primario', type: 'button', onclick: () => C.copiar(r.mensagemCliente, 'Mensagem para a cliente copiada. É só colar no WhatsApp.') }, ic('copiar'), 'Copiar mensagem para a cliente')) : null,
       h('section', { class: 'card nv-' + nv, 'aria-label': 'Andamento do pedido ' + r.pedido },
         h('div', { class: 'card-titulo' }, h('h3', { text: 'Andamento do pedido' }), h('span', { class: 'mudo peq', text: feitas + ' de ' + et.length + ' etapas concluídas' })),
-        h('ol', { class: 'tempo' }, et.map((e, i) => h('li', { class: e.estado, style: '--i:' + i, 'aria-current': e.estado === 'atual' ? 'step' : null },
-          h('div', { class: 'marco orbe ' + e.estado }, orbe(e)),
-          h('div', { class: 'corpo' }, h('span', { class: 'sr', text: e.estado === 'feita' ? 'Concluída: ' : e.estado === 'atual' ? 'Etapa atual: ' : 'Ainda não: ' }), h('div', { class: 't', text: e.titulo }), h('div', { class: 'q', text: quando(e) }),
-            e.nota && e.estado === 'feita' && e.nota !== 'Horário não registrado' ? h('div', { class: 'q fino', text: e.nota }) : null)))),
+        h('ol', { class: 'tempo' }, et.map((e, i) => h('li', { class: cl(e), style: '--i:' + i, 'aria-current': e.estado === 'atual' ? 'step' : null },
+          h('div', { class: 'marco orbe ' + cl(e) }, orbe(e)),
+          h('div', { class: 'corpo' }, h('span', { class: 'sr', text: e.estado === 'feita' ? (e.inferida ? 'Concluída, deduzida pela etapa seguinte: ' : 'Concluída: ') : e.estado === 'atual' ? 'Etapa atual: ' : 'Ainda não: ' }), h('div', { class: 't', text: e.titulo }), h('div', { class: 'q', text: quando(e) }),
+            e.nota && e.estado === 'feita' && e.nota !== 'Horário não registrado' && !e.inferida ? h('div', { class: 'q fino', text: e.nota }) : null)))),
         h('p', { class: 'rodape-nota' + (velha ? ' velha' : '') }, ic('atualizar'), 'Base do SC9 atualizada em ' + (r.atualizadoEm ? C.dataHora(r.atualizadoEm) : '—') + (velha ? '. Faz tempo sem atualizar: o andamento pode estar atrasado.' : '. A saída para expedição é em tempo real; o resto atualiza a cada carga do SC9.'))));
   }
 
@@ -376,12 +419,13 @@
   // pedido que está no Protheus mas bloqueado (as linhas bloqueadas não entram no SC9 analisado): mostra por quê, sem prometer andamento
   function cartaoBloqueado(r) {
     const b = r.bloqueio;
-    return h('section', { class: 'card res-card nv-atraso', 'aria-label': 'Pedido ' + r.pedido },
+    return h('div', { style: 'display:flex;flex-direction:column;gap:18px' }, faixaSemConexao(), h('section', { class: 'card res-card nv-atraso', 'aria-label': 'Pedido ' + r.pedido },
       h('div', { class: 'res-faixa' }, h('div', null, h('p', { class: 'res-numero', text: 'Pedido' }), h('h2', { class: 'num', text: r.pedido })), C.selo('Bloqueado', 'atraso')),
       h('div', { class: 'res-corpo' },
+        barraAtualizacao(),
         h('div', { class: 'status-destaque' }, h('div', { class: 'bola' }, ic('alerta')), h('div', null, h('b', { text: b.texto }), h('span', { text: 'Pedido bloqueado: a logística não consegue separar até o bloqueio sair. Crédito: fale com o financeiro. Estoque: fale com o estoque. Os códigos são os do Protheus.' }))),
         h('div', { class: 'fatos' }, C.fato('pacote', 'Linhas bloqueadas', String(b.linhas || '')), C.fato('relogio', 'Base atualizada em', r.atualizadoEm ? C.dataHora(r.atualizadoEm) : '')),
-        h('div', { class: 'acoes' }, h('button', { class: 'btn peq primario', type: 'button', onclick: () => irParaAviso(r.pedido) }, ic('comentario'), 'Avisar a expedição'), h('button', { class: 'btn peq', type: 'button', onclick: () => { estado.consulta = null; estado.digitado = ''; desenhar(); } }, ic('busca'), 'Digitar outro número'))));
+        h('div', { class: 'acoes' }, h('button', { class: 'btn peq primario', type: 'button', onclick: () => irParaAviso(r.pedido) }, ic('comentario'), 'Avisar a expedição'), h('button', { class: 'btn peq', type: 'button', onclick: () => { estado.consulta = null; estado.digitado = ''; desenhar(); } }, ic('busca'), 'Digitar outro número')))));
   }
   function previaPedido(r) {
     const d = r.detalhes || {};
@@ -693,6 +737,7 @@
     $raiz.replaceChildren(topo, h('main', { class: 'pagina estreita' + (estado.animada !== estado.tela ? ' anima' : '') },
       velha ? h('div', { class: 'aviso', role: 'status' }, ic('relogio'), 'A base do SC9 foi atualizada em ' + C.dataHora(estado.atualizadoEm) + ' (há ' + C.duracao(estado.atualizadoEm) + '). O andamento pode estar atrasado.') : null, ...corpo));
     estado.animada = estado.tela;
+    auto.garantir(); // voltou para o pedido aberto: garante o relógio da atualização automática (não reinicia o que já corre)
     root.document.title = (novosMinhas().length ? '(' + novosMinhas().length + ') ' : '') + ({ inicio: 'O que você precisa?', bloqueados: 'Pedidos bloqueados', solicitar: 'Solicitar à logística', prioridade: 'Solicitar prioridade', avisar: 'Avisar a expedição', minhas: 'Minhas solicitações', exportar: 'Exportar', conta: 'Seu acesso' }[estado.tela] || 'Acompanhe seus pedidos') + ' · ' + C.NOME;
     root.scrollTo(0, y);
     const gavN = gavY ? root.document.querySelector('.gaveta-corpo') : null; // painel aberto continua onde ela estava lendo
@@ -702,8 +747,8 @@
 
   root.setInterval(() => {
     if (root.document.hidden || !chaveLink || estado.f.enviando) return;
-    if (estado.tela === 'rastrear' && estado.consulta && estado.consulta.achado && !estado.carregando) consultar(estado.consulta.pedido, true);
-    else if (estado.tela === 'minhas') { carregarPrioridades(true); carregarAvisos(true); }
+    // (o pedido aberto em 'rastrear' é atualizado por vendedoras-auto.js, com recuo em caso de falha)
+    if (estado.tela === 'minhas') { carregarPrioridades(true); carregarAvisos(true); }
     else if (estado.tela === 'rastrear' && !estado.consulta && !estado.carregando) { carregarPrioridades(true); carregarSeguindo(true); }
   }, 60000);
 
