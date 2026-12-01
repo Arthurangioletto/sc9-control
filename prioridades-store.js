@@ -7,8 +7,12 @@
 const PQ = require('./para-quando.js');
 const G = require('./gestao-core.js');
 
-const MAX_LINHAS = 5000;
-const MAX_HISTORICO = 400; // o histórico é permanente: o corte antigo (60) agora só protege contra lixo
+const MAX_LINHAS = 5000; // teto para CRIAR (o arquivamento abaixo mantém a lista bem longe dele)
+const MAX_LEITURA = 20000; // teto só de leitura: nunca corta o que já está gravado
+const LIMITE_ARQUIVO = 4000; // passou disso, as finalizadas mais antigas vão para o arquivo mensal (prioridades-arquivo-AAAA-MM.json)
+const ALVO_ARQUIVO = 3000; // e a lista volta para cá (evita gravar o arquivo a cada pedido)
+const MAX_HISTORICO = 400; // o histórico é permanente: passando disso, os eventos mais antigos vão para o arquivo (e fica um marcador na solicitação)
+const ALVO_HISTORICO = 360;
 const MAX_TEXTO = 500;
 const NIVEIS = ['normal', 'media', 'alta', 'urgente'];
 const PESO_NIVEL = { normal: 0, media: 1, alta: 2, urgente: 3 };
@@ -18,7 +22,7 @@ const STATUS = STATUS_LEGADOS.concat(G.STATUS_NOVOS);
 const ATIVOS = ['recebida', 'em_analise', 'aprovada', 'em_atendimento'].concat(G.STATUS_NOVOS);
 const MOTIVOS = ['cliente_aguardando', 'prazo_combinado', 'cliente_importante', 'erro_nosso', 'retirada', 'outro'];
 const ACOES_GESTAO = ['encaminhar', 'redistribuir', 'devolver', 'aceitar', 'andamento', 'observacao', 'pendencia', 'finalizar', 'pedir_retorno', 'resposta_vendedora', 'mensagem']; // ações aceitas
-const ACOES_HIST = ['criado', 'reforco', 'status', 'assumir', 'interno', 'encaminhar', 'redistribuir', 'devolver', 'aceitar', 'andamento', 'observacao', 'pendencia', 'finalizar', 'retorno_pedido', 'resposta_vendedora', 'mensagem', 'sistema']; // eventos gravados
+const ACOES_HIST = ['criado', 'reforco', 'status', 'assumir', 'interno', 'encaminhar', 'redistribuir', 'devolver', 'aceitar', 'andamento', 'observacao', 'pendencia', 'finalizar', 'retorno_pedido', 'resposta_vendedora', 'mensagem', 'sistema', 'arquivo']; // eventos gravados ('arquivo' = marcador de eventos antigos que foram para o arquivo)
 const CANAIS = ['vendedora', 'setor']; // quem lê a mensagem: 'vendedora' = todos (inclusive ela); 'setor' = líder e o setor da solicitação
 const MAX_MSG_VENDEDORA = 20; // respostas dela por solicitação
 const LIMITE_POR_DIA = 10; // pedidos de prioridade por vendedora (nome) em 24 h, para a fila não virar tudo urgente
@@ -79,6 +83,7 @@ function normalizarLinha(x) {
     })
   };
   const etapaInicial = texto(x.etapaInicial, 120); if (etapaInicial) linha.etapaInicial = etapaInicial;
+  const arq = Math.floor(Number(x.eventosArquivados)); if (arq > 0) linha.eventosArquivados = arq;
   const gestao = normalizarGestao(x.gestao); if (gestao) linha.gestao = gestao;
   return linha;
 }
@@ -89,16 +94,35 @@ function normalizarLista(dado) {
     const l = normalizarLinha(it);
     if (!l || ids.has(l.id)) continue;
     ids.add(l.id); lista.push(l);
-    if (lista.length >= MAX_LINHAS) break;
+    if (lista.length >= MAX_LEITURA) break;
   }
   return lista;
 }
 
 // Os que já terminaram há mais de 60 dias saem da lista (a lista não cresce para sempre).
-function limpar(linhas, agora) {
-  const corte = (agora || Date.now()) - DIAS_PARA_LIMPAR * 864e5;
-  // Solicitações que foram encaminhadas a um setor (gestao.encaminhadoEm) ficam para sempre: o histórico delas é permanente. As demais seguem a regra antiga.
-  return linhas.filter((l) => (l.gestao && l.gestao.encaminhadoEm) || ATIVOS.includes(l.status) || Date.parse(l.atualizadoEm || l.criadoEm || 0) >= corte);
+function limpar(linhas, agora) { return dividirIdade(linhas, agora).mantidas; }
+// Quem sai da lista NÃO é apagado: vai para o arquivo mensal (ver paraArquivo). Solicitações que foram encaminhadas a um setor (gestao.encaminhadoEm)
+// continuam na lista (histórico permanente) até a regra de tamanho abaixo; as demais finalizadas há mais de 60 dias seguem a regra antiga, agora arquivadas.
+function dividirIdade(linhas, agora) {
+  const corte = (agora || Date.now()) - DIAS_PARA_LIMPAR * 864e5, mantidas = [], arquivar = [];
+  for (const l of linhas) ((l.gestao && l.gestao.encaminhadoEm) || ATIVOS.includes(l.status) || Date.parse(l.atualizadoEm || l.criadoEm || 0) >= corte ? mantidas : arquivar).push(l);
+  return { mantidas, arquivar };
+}
+// Regra de tamanho: passou de ~4.000, as finalizadas (concluídas/recusadas) mais antigas vão para o arquivo até sobrar ~3.000. Nunca as ativas.
+function dividirTamanho(linhas, limite, alvo) {
+  if (linhas.length <= (limite || LIMITE_ARQUIVO)) return { mantidas: linhas, arquivar: [] };
+  const querer = linhas.length - (alvo || ALVO_ARQUIVO);
+  const velhas = linhas.filter((l) => !ATIVOS.includes(l.status)).sort((a, b) => String(a.atualizadoEm || a.criadoEm).localeCompare(String(b.atualizadoEm || b.criadoEm))).slice(0, Math.max(0, querer));
+  const sai = new Set(velhas.map((l) => l.id));
+  return { mantidas: linhas.filter((l) => !sai.has(l.id)), arquivar: velhas };
+}
+// O que gravar depois de uma ação: { linhas (para a lista), arquivar (linhas que saem da lista), eventos ([{id, protocolo, pedido, eventos}] antigos de linhas que continuam) }.
+// Tudo que sai da lista vai para o arquivo; quem chama grava o arquivo ANTES da lista (se cair no meio, sobra cópia, nunca falta).
+function paraArquivo(linhas, limite, alvo) {
+  const idade = linhas.arquivarIdade || [], t = dividirTamanho(linhas, limite, alvo), eventos = [];
+  for (const l of linhas.concat(idade)) if (l.paraArquivo && l.paraArquivo.length) { eventos.push({ id: l.id, protocolo: l.protocolo, pedido: l.pedido, eventos: l.paraArquivo }); }
+  for (const l of linhas.concat(idade)) delete l.paraArquivo;
+  return { linhas: t.mantidas, arquivar: idade.concat(t.arquivar), eventos };
 }
 
 // Protocolo legível: PRI-AAAAMMDD-NNN (NNN = ordem do dia). Como a lista guarda 60 dias, o número não se repete no mesmo dia.
@@ -110,7 +134,21 @@ function novoProtocolo(linhas, agora) {
   return prefixo + String(maior + 1).padStart(3, '0');
 }
 
-const add = (l, h) => { l.historico = l.historico.concat([h]).slice(-MAX_HISTORICO); };
+// Acrescenta um evento. Passou de MAX_HISTORICO: os mais antigos (menos o "criado") saem para l.paraArquivo (quem grava leva ao arquivo mensal) e fica
+// um marcador "N eventos antigos arquivados". Nada se perde.
+const add = (l, h) => {
+  let ev = l.historico.concat([h]);
+  if (ev.length > MAX_HISTORICO) {
+    const cabeca = ev[0] && ev[0].acao === 'criado' ? [ev[0]] : [];
+    const resto = ev.slice(cabeca.length);
+    if (resto[0] && resto[0].acao === 'arquivo') resto.shift();
+    const saiu = resto.splice(0, Math.max(1, resto.length - (ALVO_HISTORICO - cabeca.length - 1)));
+    l.paraArquivo = (l.paraArquivo || []).concat(saiu);
+    l.eventosArquivados = (l.eventosArquivados || 0) + saiu.length;
+    ev = cabeca.concat([{ em: h.em, acao: 'arquivo', por: 'Sistema', conta: '', texto: l.eventosArquivados + ' eventos antigos arquivados', nivel: '', status: '' }], resto);
+  }
+  l.historico = ev;
+};
 
 // Aplica uma ação e devolve { linhas, erro?, resultado? }.
 //  criar   { pedido, nivel, motivo, observacao, pedidoPor, filial?, naoAchado? }  (a vendedora; quem = nome digitado)
@@ -121,7 +159,8 @@ const add = (l, h) => { l.historico = l.historico.concat([h]).slice(-MAX_HISTORI
 //  encaminhar { id, setor, responsavel?, texto?, aprovar? } · redistribuir { id, setor, responsavel?, texto } · devolver { id, texto } · aceitar { id } · andamento { id, texto? }
 //  observacao { id, texto } · pendencia { id, texto } · finalizar { id, motivo, confirmar:true } · pedir_retorno { id, texto } · mensagem { id, texto, canal } · resposta_vendedora { id, texto }
 function aplicar(linhasAtuais, corpo, quem, agora, ctx) {
-  const linhas = limpar(normalizarLista({ linhas: linhasAtuais }), agora);
+  const div = dividirIdade(normalizarLista({ linhas: linhasAtuais }), agora), linhas = div.mantidas;
+  Object.defineProperty(linhas, 'arquivarIdade', { value: div.arquivar, enumerable: false }); // quem grava leva isto ao arquivo (paraArquivo)
   const acao = corpo && corpo.acao;
   const quando = new Date(agora || Date.now()).toISOString();
   const por = texto(quem, 60);
@@ -174,7 +213,7 @@ function aplicar(linhasAtuais, corpo, quem, agora, ctx) {
     if (corpo.status === 'nao_aprovada' && !resposta) return { linhas, erro: 'Explique o motivo na resposta para a vendedora.' };
     const g0 = gg(l);
     if (g0.setor && G.NO_SETOR.includes(l.status) && ['recebida', 'em_analise', 'aprovada'].includes(corpo.status)) return { linhas, erro: 'A solicitação já está com o setor ' + G.SETOR_NOME[g0.setor] + '. Use Redistribuir ou conclua.' };
-    if (corpo.status === 'concluida' && g0.setor) {
+    if (corpo.status === 'concluida') { // conclusão sempre exige o responsável: confirmação + texto (com ou sem setor)
       const motivo = texto(corpo.motivo || corpo.resposta, MAX_TEXTO);
       if (corpo.confirmar !== true) return { linhas, erro: 'Confirme a conclusão (é preciso a confirmação do responsável).' };
       if (motivo.length < 3) return { linhas, erro: 'Escreva como a solicitação foi concluída (a vendedora vê).' };
@@ -185,11 +224,16 @@ function aplicar(linhasAtuais, corpo, quem, agora, ctx) {
     if (corpo.status === 'nao_aprovada') { g.recusadaEm = quando; g.recusadaPor = por; }
     if (corpo.status === 'concluida') { g.concluidaEm = quando; g.concluidaPor = por; g.motivoConclusao = texto(corpo.motivo || corpo.resposta, MAX_TEXTO); }
     else if (G.FINAIS.includes(l.status)) { g.concluidaEm = ''; g.concluidaPor = ''; } // reaberta: o novo marco de conclusão virá na próxima conclusão (o histórico guarda a anterior)
+    let voltouAoLider = '';
+    if (G.FINAIS.includes(l.status) && !G.FINAIS.includes(corpo.status) && g.setor) { // reaberta: volta para o líder, não fica na fila do setor
+      voltouAoLider = g.setor; g.setorAnterior = g.setor; g.setor = ''; g.responsavelSetor = ''; g.aceiteEm = ''; g.aceitoPor = ''; g.pendencia = ''; g.devolvidaEm = quando;
+    }
     l.status = corpo.status;
     if (resposta) l.resposta = resposta;
     if (!l.responsavel && por) l.responsavel = por; // quem mexeu primeiro assume
     l.respondidoPor = por; l.atualizadoEm = quando;
     add(l, { em: quando, acao: 'status', por, texto: resposta, nivel: '', status: corpo.status });
+    if (voltouAoLider) add(l, { em: quando, acao: 'sistema', por: 'Sistema', texto: 'Reaberta: voltou para o líder; deixou a fila do setor ' + (G.SETOR_NOME[voltouAoLider] || voltouAoLider) + '. Encaminhe de novo se precisar.', nivel: '', status: '' });
     return { linhas, resultado: { id: l.id } };
   }
   if (acao === 'assumir') {
@@ -375,7 +419,7 @@ function historicoPublico(l, dono) {
     // central de gestão: só o que a vendedora pode ver (setor responsável, início do atendimento, conclusão, perguntas e as mensagens dela). Sem nomes, sem observação, sem pendência.
     else if ((h.acao === 'encaminhar' || h.acao === 'redistribuir') && h.setor) saida.push({ em: h.em, status: 'aprovada', texto: 'Encaminhada ao setor ' + G.SETOR_NOME[h.setor] });
     else if (h.acao === 'aceitar') saida.push({ em: h.em, status: 'em_atendimento', texto: 'O setor responsável iniciou o atendimento' });
-    else if (h.acao === 'finalizar') saida.push({ em: h.em, status: 'concluida', texto: h.texto });
+    else if (h.acao === 'finalizar') saida.push({ em: h.em, status: 'concluida', texto: dono === false ? '' : h.texto }); // quem só reforçou não lê o texto da conclusão
     else if (dono !== false && h.acao === 'retorno_pedido') saida.push({ em: h.em, status: 'aguardando_retorno', texto: h.texto, de: 'logistica' });
     else if (dono !== false && h.acao === 'resposta_vendedora') saida.push({ em: h.em, status: '', texto: h.texto, de: 'voce' });
     else if (dono !== false && h.acao === 'mensagem' && h.canal === 'vendedora') saida.push({ em: h.em, status: '', texto: h.texto, de: 'logistica' });
@@ -385,7 +429,7 @@ function historicoPublico(l, dono) {
 
 // O retorno que a vendedora recebe, em linguagem simples: recebida, aprovada/recusada, setor responsável, situação, última atualização, justificativa e conclusão.
 // Nunca leva nome de quem atendeu, observação do setor, pendência, comentário interno nem prazo.
-function retornoVendedora(l) {
+function retornoVendedora(l, dono) {
   const g = gg(l), pub = G.statusPublico(l.status);
   const decisao = l.status === 'nao_aprovada' ? 'recusada' : (['aprovada', 'aguardando_encaminhamento', 'encaminhada', 'aguardando_aceite', 'em_atendimento', 'com_pendencia', 'concluida'].includes(l.status) || (l.status === 'aguardando_retorno' && g.aprovadoEm) ? 'aprovada' : '');
   const aprov = decisao === 'aprovada' ? (g.aprovadoEm || ((l.historico.find((h) => h.acao === 'status' && h.status === 'aprovada') || {}).em) || '') : '';
@@ -394,8 +438,8 @@ function retornoVendedora(l) {
   return {
     recebidaEm: l.criadoEm, decisao, decisaoEm: decisao === 'recusada' ? (g.recusadaEm || l.atualizadoEm) : aprov,
     setor: g.setor ? G.SETOR_NOME[g.setor] : '', situacao: G.situacaoSimples(l.status), situacaoCod: pub, atualizadoEm: l.atualizadoEm,
-    justificativa: l.status === 'nao_aprovada' ? l.resposta : '', pergunta: l.status === 'aguardando_retorno' ? g.retornoPedido : '', aguardaVoce: l.status === 'aguardando_retorno',
-    conclusao: l.status === 'concluida' ? { em: fim || l.atualizadoEm, texto: g.motivoConclusao || (feito && feito.texto) || l.resposta } : null,
+    justificativa: l.status === 'nao_aprovada' ? l.resposta : '', pergunta: l.status === 'aguardando_retorno' && dono !== false ? g.retornoPedido : '', aguardaVoce: l.status === 'aguardando_retorno' && dono !== false,
+    conclusao: l.status === 'concluida' ? { em: fim || l.atualizadoEm, texto: dono === false ? '' : (g.motivoConclusao || (feito && feito.texto) || l.resposta) } : null,
     visivel: !['recebida', 'em_analise'].includes(l.status) // há novidade para ela (aprovada em diante)
   };
 }
@@ -408,7 +452,7 @@ const reforcou = (l, login) => Boolean(login) && l.historico.some((h) => h.acao 
 const ehDela = (l, login) => Boolean(login) && (l.conta === login || reforcou(l, login));
 // Quem só reforçou o pedido de outra pessoa recebe um id DIFERENTE (idReforco(id), que não dá para desfazer): o id verdadeiro só fica com quem criou.
 // Assim ninguém consegue pedir a linha de outra pessoa pelo id e ler a observação dela.
-const visaoMeu = (l, dono, idReforco) => ({ id: dono === false && typeof idReforco === 'function' ? idReforco(l.id) : l.id, protocolo: l.protocolo, pedido: l.pedido, nivel: l.nivel, motivo: dono === false ? '' : l.motivo, status: G.statusPublico(l.status), observacao: dono === false ? '' : l.observacao, pedidoPor: dono === false ? '' : l.pedidoPor, resposta: l.resposta, reforco: dono === false, criadoEm: l.criadoEm, atualizadoEm: l.atualizadoEm, historico: historicoPublico(l, dono), paraQuando: dono === false ? null : l.paraQuando, retorno: retornoVendedora(l) });
+const visaoMeu = (l, dono, idReforco) => ({ id: dono === false && typeof idReforco === 'function' ? idReforco(l.id) : l.id, protocolo: l.protocolo, pedido: l.pedido, nivel: l.nivel, motivo: dono === false ? '' : l.motivo, status: G.statusPublico(l.status), observacao: dono === false ? '' : l.observacao, pedidoPor: dono === false ? '' : l.pedidoPor, resposta: l.resposta, reforco: dono === false, criadoEm: l.criadoEm, atualizadoEm: l.atualizadoEm, historico: historicoPublico(l, dono), paraQuando: dono === false ? null : l.paraQuando, retorno: retornoVendedora(l, dono) });
 
 // O que o responsável de um setor enxerga: SÓ as solicitações com o setor dele; nunca comentário interno do líder nem eventos de outro setor.
 // Pode ver quem pediu e a justificativa (é para isso que ele atende). Prazo/atraso vêm do cálculo do servidor (calc).
@@ -419,7 +463,7 @@ function visaoSetor(l, calc) {
     if (h.acao === 'reforco') return true;
     if (h.setor) return h.setor === meu; // evento de outro setor (antes de redistribuir) não aparece
     if (h.acao === 'mensagem') return h.canal === 'vendedora';
-    return ['criado', 'status', 'resposta_vendedora', 'retorno_pedido', 'sistema'].includes(h.acao);
+    return ['criado', 'status', 'resposta_vendedora', 'retorno_pedido', 'sistema', 'arquivo'].includes(h.acao);
   }).map((h) => ({ em: h.em, acao: h.acao, por: h.por, texto: h.texto, status: h.status, setor: h.setor || '', canal: h.canal || '' }));
   return {
     id: l.id, protocolo: l.protocolo, pedido: l.pedido, nivel: l.nivel, motivo: l.motivo, justificativa: l.observacao, pedidoPor: l.pedidoPor, filial: l.filial,
@@ -436,4 +480,4 @@ function ordenarFila(linhas) {
   return linhas.slice().sort((a, b) => (PESO_NIVEL[b.nivel] - PESO_NIVEL[a.nivel]) || String(a.criadoEm).localeCompare(String(b.criadoEm)));
 }
 
-module.exports = { ACOES_GESTAO, ACOES_SETOR, STATUS_LEGADOS, MAX_MSG_VENDEDORA, retornoVendedora, visaoSetor, visaoDoSetor, normalizarGestao, MAX_LINHAS, LIMITE_POR_DIA, NIVEIS, STATUS, ATIVOS, MOTIVOS, numeroDoPedido, normalizarLinha, normalizarLista, limpar, novoProtocolo, aplicar, fecharDespachados, vincularConta, ehDono, ehDela, historicoPublico, visaoMeu, visaoFila, ordenarFila };
+module.exports = { dividirIdade, dividirTamanho, paraArquivo, LIMITE_ARQUIVO, ALVO_ARQUIVO, MAX_HISTORICO, ACOES_GESTAO, ACOES_SETOR, STATUS_LEGADOS, MAX_MSG_VENDEDORA, retornoVendedora, visaoSetor, visaoDoSetor, normalizarGestao, MAX_LINHAS, LIMITE_POR_DIA, NIVEIS, STATUS, ATIVOS, MOTIVOS, numeroDoPedido, normalizarLinha, normalizarLista, limpar, novoProtocolo, aplicar, fecharDespachados, vincularConta, ehDono, ehDela, historicoPublico, visaoMeu, visaoFila, ordenarFila };

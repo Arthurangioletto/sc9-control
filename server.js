@@ -286,7 +286,7 @@ if (!process.env.SESSION_SECRET) {
 const TTL_ADMIN_S = Math.round((Number(process.env.SESSION_TTL_ADMIN_H) || 24 * 30) * 3600); // padrão 30 dias (TV/painel fixo); reduza com SESSION_TTL_ADMIN_H
 const TTL_OPERADOR_S = 60 * 60 * 24 * 7;
 // perfis = quais telas o operador pode usar. Acessos criados antes disso só tinham o controle 02->01.
-const PERFIS = ["geral", "controle0201", "saida", "alteracoes", "cadastro", "recebimento", "despacho", "transferencia", "gaveta", "ocorrencias", "exp_bipar", "exp_planilha", "exp_pod"];
+const PERFIS = ["geral", "controle0201", "saida", "alteracoes", "cadastro", "recebimento", "despacho", "transferencia", "gaveta", "ocorrencias", "exp_bipar", "exp_planilha", "exp_pod", "gestao_setor"]; // gestao_setor: só a central de prioridades (concedido pelo servidor ao indicar o responsável do setor; o bundle.js não o conhece)
 const perfisDe = (u) => { const p = Array.isArray(u.perfis) ? u.perfis.filter((x) => PERFIS.includes(x)) : []; return p.length ? p : ["controle0201"]; };
 const ADMIN = () => ({ usuario: "admin", nome: "Administrador", role: "admin", perfis: PERFIS });
 
@@ -1843,7 +1843,21 @@ const pesquisa = () => pesquisaMod || (pesquisaMod = (() => {
 
 // Central de gestão de prioridades (rotas /api/gestao/*, configuração de prazos e responsáveis por setor): módulo próprio (gestao-servidor.js).
 let gestaoMod = null;
-const gestao = () => gestaoMod || (gestaoMod = require("./gestao-servidor.js")({ getSession, sendJson, erroPublico, loadSnapshot, objLoad, objSave, objLoadParaGravar, comFila, readJsonBody, limite: limiteVendedoras, carregarUsuarios }));
+// Responsável de setor: ganha o perfil "gestao_setor" (só a central). `limitar` = logins que ficam SÓ com ele (o administrador escolhe na aba "Prazos e setores").
+const concederPerfilSetor = async (logins, limitar) => {
+  let mudou = false;
+  await alterarUsuarios(async (users) => {
+    for (const u of users) {
+      if (!logins.includes(u.usuario)) continue;
+      const antes = JSON.stringify(u.perfis || []);
+      if (limitar.includes(u.usuario)) u.perfis = ["gestao_setor"]; else if (!(u.perfis || []).includes("gestao_setor")) u.perfis = (u.perfis || []).concat("gestao_setor");
+      if (JSON.stringify(u.perfis) !== antes) mudou = true;
+    }
+    return users;
+  });
+  return mudou;
+};
+const gestao = () => gestaoMod || (gestaoMod = require("./gestao-servidor.js")({ getSession, sendJson, erroPublico, loadSnapshot, objLoad, objSave, objLoadParaGravar, comFila, readJsonBody, limite: limiteVendedoras, carregarUsuarios, concederPerfilSetor }));
 
 async function handleApi(req, res, pathname) {
   const method = req.method;
@@ -2158,6 +2172,7 @@ async function handleApi(req, res, pathname) {
         if (body.acao === "senha") { await novaSenha(users[idx]); return users; }
         if (body.acao === "perfis") {
           const perfis = Array.isArray(body.perfis) ? body.perfis.filter((x) => PERFIS.includes(x)) : [];
+          if ((users[idx].perfis || []).includes("gestao_setor") && !perfis.includes("gestao_setor")) perfis.push("gestao_setor"); // a tela de Acessos não conhece este perfil: editar as outras telas não pode tirá-lo (quem tira é a configuração da central)
           if (!perfis.length) throw new ErroHttp(400, "Escolha pelo menos uma tela para essa pessoa usar.");
           users[idx].perfis = perfis; return users;
         }
@@ -2433,7 +2448,7 @@ async function handleApi(req, res, pathname) {
       await comFila("prioridades-vendedoras", async () => {
         const atual = await objLoadParaGravar("prioridades-vendedoras.json");
         const feito = P.fecharDespachados(P.normalizarLista(atual), despachados, Date.now());
-        if (feito.mudou) await objSave("prioridades-vendedoras.json", { linhas: feito.linhas });
+        if (feito.mudou) await gestao().salvarPrioridades(feito.linhas, Date.now());
       });
     } catch (e) { console.error("Erro ao concluir prioridades despachadas:", e); }
   };
@@ -2937,8 +2952,7 @@ async function handleApi(req, res, pathname) {
           const atual = await objLoadParaGravar("prioridades-vendedoras.json");
           const feito = P.aplicar(P.normalizarLista(atual), { acao: "criar", pedido, nivel: corpo.nivel, observacao: corpo.observacao, pedidoPor: contaPedido ? contaPedido.nome : corpo.pedidoPor, conta: contaPedido ? contaPedido.login : "", motivo: corpo.motivo, paraQuando: corpo.paraQuando, filial: r.achado && r.detalhes ? r.detalhes.armazem : "", naoAchado: !r.achado && !r.bloqueio, etapaInicial: r.achado ? (((r.etapas || []).find((e) => e.estado === "atual") || {}).titulo || r.resumo.texto) : r.bloqueio ? "Pedido bloqueado no SC9 (crédito ou estoque)." : "Pedido ainda não está na carga do SC9." }, corpo && corpo.pedidoPor, Date.now());
           if (feito.erro) { resultado = { erro: feito.erro }; return; }
-          resultado = feito.resultado; linhas = feito.linhas;
-          await objSave("prioridades-vendedoras.json", { linhas });
+          resultado = feito.resultado; linhas = await gestao().salvarPrioridades(feito.linhas, Date.now()); // o que sai da lista vai para o arquivo mensal
         });
         if (resultado.erro) return sendJson(res, 400, { error: resultado.erro });
         const linha = linhas.find((l) => l.id === resultado.id);
@@ -3176,12 +3190,13 @@ async function handleApi(req, res, pathname) {
         let nomeTransp = null;
         try { nomeTransp = require("./consolidado.js").nomeTransportadora; } catch (e) { nomeTransp = null; }
         const ativos = P.ordenarFila(linhas.filter((l) => P.ATIVOS.includes(l.status)));
-        const demais = linhas.filter((l) => !P.ATIVOS.includes(l.status)).sort((a, b) => String(b.atualizadoEm).localeCompare(String(a.atualizadoEm))).slice(0, 300);
+        const limDemais = Math.min(3000, Math.max(300, Math.floor(Number(new URL(req.url, "http://x").searchParams.get("demais"))) || 300)); // "Mostrar mais" pede 600, 900... (nunca tudo de uma vez)
+        const todasDemais = linhas.filter((l) => !P.ATIVOS.includes(l.status)).sort((a, b) => String(b.atualizadoEm).localeCompare(String(a.atualizadoEm))), demais = todasDemais.slice(0, limDemais);
         const saidas = await saidasDosPedidos({ p: { dias: { hoje: { itens: ativos.map((l) => [l.pedido]) } } } }).catch(() => ({}));
         const ocs = await ocorrenciasLinhas().catch(() => []);
         const situacao = (l) => { const r = Rastreio.montarRastreio(snap, l.pedido, { saidaIso: saidas[l.pedido] || "", ocorrencias: ocs, agora: new Date(), nomeTransportadora: nomeTransp }); return r.achado ? { texto: r.resumo.texto, nivel: r.resumo.nivel, cliente: r.detalhes.cliente, armazem: r.detalhes.armazem, transportadora: r.detalhes.transportadora, dias: r.detalhes.diasDesdeLiberacao, ocorrencia: r.ocorrencia ? r.ocorrencia.status : "" } : null; };
         const G = gestao(), cfgG = await G.config(), extrasG = await G.extras(ativos, cfgG, Date.now()); // prazo/atraso e sugestão de setor (só leitura; nada gravado)
-        const saidaPrio = { ativos: ativos.map((l) => Object.assign({}, l, { situacao: situacao(l) }, extrasG.get(l.id))), demais, baseEm: snap && snap.savedAt ? new Date(snap.savedAt).toISOString() : null, agora: new Date().toISOString() };
+        const saidaPrio = { ativos: ativos.map((l) => Object.assign({}, l, { situacao: situacao(l) }, extrasG.get(l.id))), demais, totalDemais: todasDemais.length, baseEm: snap && snap.savedAt ? new Date(snap.savedAt).toISOString() : null, agora: new Date().toISOString() };
         return method === "GET" ? G.jsonComEtag(req, res, saidaPrio) : sendJson(res, 200, saidaPrio); // GET: ETag/304 quando nada mudou (o painel pergunta de tempos em tempos)
       };
       if (method === "GET") { await fecharPrioridadesDespachadas(); return responder(await prioridadesLinhas()); }
@@ -3192,8 +3207,7 @@ async function handleApi(req, res, pathname) {
         const atual = await objLoadParaGravar("prioridades-vendedoras.json");
         const feito = await gestao().aplicarLider(atual, Object.assign({}, corpo, { acao: ["status", "assumir", "interno", ...P.ACOES_GESTAO.filter((a) => a !== "resposta_vendedora")].includes(corpo && corpo.acao) ? corpo.acao : "status" }), sess, Date.now());
         if (feito.erro) { resultado = { erro: feito.erro }; return; }
-        linhas = feito.linhas; resultado = feito.resultado;
-        await objSave("prioridades-vendedoras.json", { linhas });
+        resultado = feito.resultado; linhas = await gestao().salvarPrioridades(feito.linhas, Date.now()); // o que sai da lista vai para o arquivo mensal
       });
       if (resultado.erro) return sendJson(res, resultado.erro.includes("não encontrado") ? 404 : 400, { error: resultado.erro });
       return responder(linhas);

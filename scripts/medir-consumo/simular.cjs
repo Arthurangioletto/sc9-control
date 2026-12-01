@@ -98,6 +98,8 @@ function pedirStats(amb) {
       laco(fim, 60000, () => adm("GET", "/api/ocorrencias")),
       laco(fim, 20000, () => adm("GET", "/api/solicitacoes")),
       laco(fim, 20000, () => adm("GET", "/api/prioridades")),
+      laco(fim, 60000, () => adm("GET", "/api/gestao/resumo")), // central de gestão: o painel pergunta a cada 60 s (só com a aba visível)
+      laco(fim, 60000, () => adm("GET", "/api/gestao/setor")),
       laco(fim, 20000, () => req(amb, "POST", "/api/saida/bipar", { corpo: { pedido: lista[i++ % lista.length] }, cookie: amb.cookie })), // 1 bipe a cada 20 s (180/h)
       laco(fim, 60000, () => adm("GET", "/api/expedicao/painel")),
       laco(fim, 60000, () => adm("GET", "/api/recebimento/fechamento")),

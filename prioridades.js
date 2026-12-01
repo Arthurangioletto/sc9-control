@@ -7,7 +7,7 @@
   const $raiz = root.document.getElementById('raiz');
   const CAB = { 'Content-Type': 'application/json', 'X-SC9-App': '1' };
   const ACAO = { criado: 'Pedido criado', reforco: 'Pedido reforçado', status: 'Status', assumir: 'Assumiu', interno: 'Comentário interno',
-    encaminhar: 'Encaminhada ao setor', redistribuir: 'Redistribuída', devolver: 'Devolvida ao líder', aceitar: 'Aceitou o atendimento', andamento: 'Andamento', observacao: 'Observação do setor', pendencia: 'Pendência', finalizar: 'Finalizada', retorno_pedido: 'Pediu retorno à vendedora', resposta_vendedora: 'Resposta da vendedora', mensagem: 'Mensagem', sistema: 'Sistema' };
+    encaminhar: 'Encaminhada ao setor', redistribuir: 'Redistribuída', devolver: 'Devolvida ao líder', aceitar: 'Aceitou o atendimento', andamento: 'Andamento', observacao: 'Observação do setor', pendencia: 'Pendência', finalizar: 'Finalizada', retorno_pedido: 'Pediu retorno à vendedora', resposta_vendedora: 'Resposta da vendedora', mensagem: 'Mensagem', sistema: 'Sistema', arquivo: 'Histórico antigo arquivado' };
   const VAZIO = { nivel: '', status: '', vendedora: '', filial: '', de: '', ate: '', fora: '', grupo: '' };
   const ATIVOS = ['recebida', 'em_analise', 'aprovada', 'em_atendimento', 'aguardando_encaminhamento', 'encaminhada', 'aguardando_aceite', 'com_pendencia', 'aguardando_retorno']; // os cinco últimos: central de gestão (gestao-core.js)
   const ATIVOS_AV = ['recebido', 'em_andamento'];
@@ -41,7 +41,7 @@
   // A lista de prioridades pergunta com ETag: se nada mudou o servidor responde 304 e nada é baixado.
   async function pedirPrio() {
     const cab = Object.assign({}, CAB); if (estado.etagPrio && estado.dados) cab['If-None-Match'] = estado.etagPrio;
-    const r = await root.fetch('/api/prioridades', { cache: 'no-store', credentials: 'same-origin', headers: cab });
+    const r = await root.fetch('/api/prioridades' + (estado.limDemais > 300 ? '?demais=' + estado.limDemais : ''), { cache: 'no-store', credentials: 'same-origin', headers: cab });
     if (r.status === 304 && estado.dados) return estado.dados;
     const j = await r.json().catch(() => ({}));
     if (r.status === 401 || r.status === 403) { estado.sessao = Object.assign({}, estado.sessao, { pode: false }); throw new Error(r.status === 401 ? 'Entre com usuário e senha.' : 'Seu usuário não tem o acesso "Ocorrências". Peça ao administrador para liberar.'); }
@@ -389,6 +389,13 @@
       estado.filtro.grupo && root.GestaoCore ? C.selo('Indicador: ' + (root.GestaoCore.GRUPOS.find((g) => g.id === estado.filtro.grupo) || { rotulo: estado.filtro.grupo }).rotulo, 'azul') : null,
       algumFiltro() ? h('button', { class: 'btn peq', type: 'button', onclick: () => { estado.filtro = Object.assign({}, VAZIO); desenhar(); } }, ic('fechar'), 'Limpar filtros') : null);
   }
+  // A lista traz as 300 finalizadas mais recentes (nunca todas de uma vez); quem quer ver mais pede mais 300.
+  function maisFinalizadas() {
+    const d = estado.dados; if (!d || !d.totalDemais || d.totalDemais <= d.demais.length) return null;
+    return h('div', { class: 'gx-mais', style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px' },
+      h('span', { class: 'peq mudo', role: 'status', text: 'Mostrando ' + d.demais.length + ' de ' + d.totalDemais + ' solicitações já finalizadas (as mais recentes primeiro).' }),
+      h('button', { class: 'btn peq', type: 'button', onclick: async () => { estado.limDemais = (estado.limDemais || 300) + 300; estado.etagPrio = ''; await carregar(true); } }, 'Mostrar mais 300'));
+  }
   function tabela(linhas) {
     if (!linhas.length) return C.vazio(algumFiltro() ? 'busca' : 'caixaEntrada', algumFiltro() ? 'Nenhuma solicitação com esses filtros' : 'Nenhuma solicitação por enquanto', algumFiltro() ? 'Tire algum filtro para ver mais.' : 'Quando uma vendedora pedir prioridade, ela aparece aqui na hora.');
     const abrir = (l) => { estado.aberta = l.id; desenhar(); };
@@ -491,7 +498,7 @@
         estado.aba === 'gestaocfg' && root.GestaoUI ? root.GestaoUI.telaConfig() : null,
         estado.aba !== 'fila' || !root.GestaoUI || !root.GestaoUI.eu() || root.GestaoUI.eu().papel !== 'lider' ? null : root.GestaoUI.faixa(estado.filtro.grupo, (g) => { estado.filtro = Object.assign({}, VAZIO, g ? { grupo: g } : {}); desenhar(); }), // 9 indicadores clicáveis da central de gestão
         estado.aba !== 'fila' ? null : d ? indicadores() : C.esqueleto(2),
-        estado.aba !== 'fila' ? null : d ? h('section', { class: 'card' }, h('div', { class: 'card-titulo' }, h('h2', { text: 'Solicitações' }), h('span', { class: 'mudo peq', text: linhas.length + (algumFiltro() ? ' de ' + todas().length : '') + (todas().length === 1 ? ' solicitação' : ' solicitações') })), barraFiltros(), h('div', { style: 'margin-top:14px' }, tabela(linhas))) : null);
+        estado.aba !== 'fila' ? null : d ? h('section', { class: 'card' }, h('div', { class: 'card-titulo' }, h('h2', { text: 'Solicitações' }), h('span', { class: 'mudo peq', text: linhas.length + (algumFiltro() ? ' de ' + todas().length : '') + (todas().length === 1 ? ' solicitação' : ' solicitações') })), barraFiltros(), h('div', { style: 'margin-top:14px' }, tabela(linhas)), maisFinalizadas()) : null);
     }
     const ab = logado && estado.dados && estado.aberta ? todas().find((x) => x.id === estado.aberta) : null;
     const av = logado && estado.avisos && estado.avisoAberto ? todosAvisos().find((x) => x.id === estado.avisoAberto) : null;
@@ -510,7 +517,7 @@
     abrir: (protocolo, pedido, id) => { const l = todas().find((x) => (id && x.id === id) || (protocolo && x.protocolo === protocolo) || x.pedido === pedido); if (l) { estado.aba = 'fila'; estado.aberta = l.id; estado.gavAnim = null; desenhar(); } else C.toast('Esta solicitação não está na lista carregada (as concluídas mais antigas saem da tela, mas ficam no histórico).', 'erro'); }
   };
   if (root.GestaoUI) root.GestaoUI.iniciar(ctxGestao);
-  root.setInterval(() => { if (!root.document.hidden) carregar(true); }, 20000);
+  root.setInterval(() => { if (!root.document.hidden) carregar(true); }, 60000);
   root.document.addEventListener('visibilitychange', () => { if (!root.document.hidden) carregar(true); });
   root.document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && (estado.aberta || estado.avisoAberto)) { estado.aberta = null; estado.avisoAberto = null; estado.gavAnim = null; desenhar(); } });
   (async () => { await carregarSessao(); desenhar(); await carregar(); carregarLink(); })();

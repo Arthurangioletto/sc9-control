@@ -58,3 +58,15 @@ Linhas antigas continuam legíveis: todos os campos novos são opcionais e norma
 
 ## Resultado da implementação (resumo)
 Tudo da tabela acima foi implementado (ver README, seção "Central de gestão de prioridades"). Arquivos novos: `gestao-core.js`, `gestao-servidor.js`, `gestao-ui.js`, testes `gestao-modelo` e `gestao-servidor`. Não feito: e-mail/WhatsApp/transportadora (adiados), horas úteis, perfil nativo de setor (bundle.js intocável).
+
+## Revisão independente do PR #168 (correções na mesma branch)
+1. ETag/304 ineficaz: `calculo()` e `porSetor` mudavam com o relógio. Agora só marcos fixos (`desde`, `parado`, `maisAntigaEm`); o navegador conta o tempo. Medido: 0/60 304 antes, 59/60 depois.
+2. Teto de 5.000: arquivamento mensal `prioridades-arquivo-AAAA-MM.json` (append) acima de ~4.000, só finalizadas; tempos/consulta leem o arquivo.
+3. Perfil `gestao_setor` (só no servidor), concedido ao indicar o responsável; "limitar" deixa só a central; aviso na aba quando há telas do SC9.
+4. Retenção de 60 dias passa a arquivar em vez de apagar.
+5. `visaoMeu`: quem só reforçou não recebe pergunta, "aguarda você" nem texto da conclusão.
+6. Reabrir concluída: limpa o setor, registra no histórico, sai da fila do setor.
+7. Histórico acima de 400: eventos antigos vão para o arquivo, fica marcador e o "criado".
+8. Concluir sem setor exige `confirmar` + texto.
+9. "Concluídas": "Mostrando 300 de N" + "Mostrar mais 300" (`?demais=`).
+10. 404 do console: `/videos/capitulos.json` fora do diretório de teste (ignorado).

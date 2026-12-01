@@ -6,7 +6,7 @@
   'use strict';
   const C = root.Central, h = C.h, ic = C.icone, GC = root.GestaoCore;
   const CAB = { 'Content-Type': 'application/json', 'X-SC9-App': '1' };
-  const EVENTO = { criado: 'Solicitação criada', reforco: 'Pedido reforçado', status: 'Status', assumir: 'Assumiu a análise', interno: 'Comentário interno', encaminhar: 'Encaminhada', redistribuir: 'Redistribuída', devolver: 'Devolvida ao líder', aceitar: 'Aceitou o atendimento', andamento: 'Atualizou o andamento', observacao: 'Observação do setor', pendencia: 'Pendência', finalizar: 'Finalizada', retorno_pedido: 'Pediu retorno à vendedora', resposta_vendedora: 'Resposta da vendedora', mensagem: 'Mensagem', sistema: 'Sistema' };
+  const EVENTO = { criado: 'Solicitação criada', reforco: 'Pedido reforçado', status: 'Status', assumir: 'Assumiu a análise', interno: 'Comentário interno', encaminhar: 'Encaminhada', redistribuir: 'Redistribuída', devolver: 'Devolvida ao líder', aceitar: 'Aceitou o atendimento', andamento: 'Atualizou o andamento', observacao: 'Observação do setor', pendencia: 'Pendência', finalizar: 'Finalizada', retorno_pedido: 'Pediu retorno à vendedora', resposta_vendedora: 'Resposta da vendedora', mensagem: 'Mensagem', sistema: 'Sistema', arquivo: 'Histórico antigo arquivado' };
   const ICONE_IND = { novas: 'caixaEntrada', analise: 'relogio', encaminhar: 'seta', encaminhadas: 'enviar', atendimento: 'pacote', retorno: 'comentario', concluidas: 'okCirculo', recusadas: 'fechar', atrasadas: 'alerta', pendencia: 'alerta', intervencao: 'raio' };
   const VAZIO_FILTRO = { setor: '', resp: '', vend: '', pedido: '', nivel: '', de: '', ate: '', status: '' };
   const S = { eu: null, resumo: null, etags: {}, setor: null, cfg: null, form: null, tempos: null, notifAberto: false, filtro: Object.assign({}, VAZIO_FILTRO), enc: {}, msg: {}, nota: {}, ocupado: '', erro: '', aberto: {}, dias: 30 };
@@ -58,6 +58,10 @@
   const nomeDe = (login) => { const u = S.cfg && (S.cfg.usuarios || []).find((x) => x.usuario === login); return u ? u.nome + ' (' + login + ')' : login || ''; };
   const rotuloStatus = (s) => GC.ROTULO_STATUS[s] || C.STATUS[s] || s;
   const textoParado = (l) => GC.textoDuracao(GC.paradoMin(l, Date.now()));
+  // "Há quanto tempo" nunca vem pronto do servidor (a resposta ficaria diferente a cada minuto e o 304 não funcionaria): vem o marco FIXO (data-de) e o relógio daqui conta.
+  const duracaoDe = (iso) => GC.textoDuracao(GC.minutos(iso, new Date().toISOString()));
+  const tempoRel = (iso, antes, props) => (iso ? h('span', Object.assign({ class: 'gx-tempo', 'data-de': iso, 'data-ant': antes || '', text: (antes || '') + duracaoDe(iso) }, props || {})) : h('span', Object.assign({ text: '—' }, props || {})));
+  function tictac() { try { root.document.querySelectorAll('.gx-tempo[data-de]').forEach((el) => { el.textContent = (el.getAttribute('data-ant') || '') + duracaoDe(el.getAttribute('data-de')); }); } catch (e) { /* tela sem DOM */ } }
   const visto = () => { try { return root.localStorage.getItem('sc9:gestao:visto:' + ((S.eu && S.eu.usuario) || '')) || ''; } catch (e) { return ''; } };
   const gravarVisto = (v) => { try { root.localStorage.setItem('sc9:gestao:visto:' + ((S.eu && S.eu.usuario) || ''), v); } catch (e) { /* sem armazenamento: o contador só não lembra */ } };
   const naoLidas = () => { const v = visto(); return ((S.resumo && S.resumo.notificacoes) || []).filter((n) => n.quando > v); };
@@ -111,7 +115,7 @@
   function celulaStatus(l) {
     const calc = l.calc;
     return h('td', null, C.selo(rotuloStatus(l.status), l.status), seloNova(l), calc && calc.atrasada ? C.selo('Atrasada', 'atraso') : null,
-      GC.FINAIS.includes(l.status) ? null : h('span', { class: 'sub', text: 'parado há ' + textoParado(l) }));
+      GC.FINAIS.includes(l.status) ? null : tempoRel(GC.ultimaMovimentacao(l), 'parado há ', { class: 'sub gx-tempo' }));
   }
   const celulaSetor = (l) => h('td', { class: l.gestao && l.gestao.setor ? '' : 'mudo', text: l.gestao && l.gestao.setor ? nomeSetor(l.gestao.setor) : '—' });
 
@@ -119,7 +123,7 @@
   function temposDaLinha(l) {
     const t = GC.tempos(l), c = l.calc;
     const itens = GC.MEDIDAS.map(([k, nome]) => [nome, t[k] == null ? 'ainda sem este marco' : GC.textoDuracao(t[k])]);
-    const prazo = !c || !c.etapa ? null : c.comPrazo ? 'Prazo desta etapa: ' + c.prazoHoras + ' h corridas · passou ' + (c.decorridoHoras == null ? '—' : GC.textoDuracao(Math.round(c.decorridoHoras * 60))) + (c.atrasada ? ' · ATRASADA' : '') : 'Sem prazo configurado para esta etapa: não há alerta de atraso.';
+    const prazo = !c || !c.etapa ? null : c.comPrazo ? 'Prazo desta etapa: ' + c.prazoHoras + ' h corridas · passou ' + (GC.decorridoHoras(c) == null ? '—' : GC.textoDuracao(Math.round(GC.decorridoHoras(c) * 60))) + (c.atrasada ? ' · ATRASADA' : '') : 'Sem prazo configurado para esta etapa: não há alerta de atraso.';
     return bloco('Tempos desta solicitação', h('div', { class: 'resumo-lista', style: 'margin-top:0' }, itens.map(([t1, v]) => h('div', null, h('span', { text: t1 }), h('b', { text: v })))), prazo ? h('p', { class: 'dica', style: c && c.atrasada ? 'color:var(--vermelho);font-weight:700' : '', text: prazo }) : null);
   }
   const ENC_ESTAGIOS = ['recebida', 'em_analise', 'aprovada', 'aguardando_encaminhamento'];
@@ -201,7 +205,7 @@
       return h('button', { class: 'gx-setor' + (ativo ? ' ativo' : '') + (o && o.atrasadas ? ' atraso' : ''), type: 'button', 'aria-pressed': String(ativo), onclick: () => { S.filtro = Object.assign({}, VAZIO_FILTRO, ativo ? {} : { setor: s.id }); ctx.redesenhar(); } },
         h('b', { text: s.nome }), h('span', { class: 'gx-setor-n', text: o ? n + (n === 1 ? ' solicitação' : ' solicitações') : '—' }),
         o ? h('span', { class: 'peq mudo', text: 'Fila ' + o.fila + ' · atendimento ' + o.atendimento + ' · pendência ' + o.pendencia }) : null,
-        o && n ? h('span', { class: 'peq' + (o.maisAntigaMin != null && o.atrasadas ? ' gx-vermelho' : ''), text: (o.maisAntigaMin != null ? 'Mais antiga parada há ' + GC.textoDuracao(o.maisAntigaMin) : '') + (o.atrasadas ? ' · ' + o.atrasadas + ' atrasada(s)' : '') }) : null);
+        o && n ? h('span', { class: 'peq' + (o.maisAntigaEm && o.atrasadas ? ' gx-vermelho' : '') }, o.maisAntigaEm ? tempoRel(o.maisAntigaEm, 'Mais antiga parada há ') : null, o.atrasadas ? ' · ' + o.atrasadas + ' atrasada(s)' : '') : null);
     }));
   }
   function filtrosSetores(todas) {
@@ -238,7 +242,7 @@
           h('tbody', null, mostradas.map((l) => { const g = l.gestao || {}; return h('tr', { class: 'linha ' + (GC.FINAIS.includes(l.status) ? '' : l.nivel), tabindex: '0', role: 'button', 'aria-label': 'Abrir solicitação do pedido ' + l.pedido, onclick: () => ctx.abrir(l.protocolo, l.pedido, l.id), onkeydown: (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); ctx.abrir(l.protocolo, l.pedido, l.id); } } },
             h('td', null, h('span', { class: 'pedido', text: l.pedido }), h('span', { class: 'sub', text: l.protocolo || '' })), celulaSetor(l),
             h('td', null, C.selo(rotuloStatus(l.status), l.status), l.calc && l.calc.atrasada ? C.selo('Atrasada', 'atraso') : null), h('td', { text: g.responsavelSetor ? nomeDe(g.responsavelSetor) : g.aceitoPor || l.responsavel || '—', class: g.responsavelSetor || g.aceitoPor || l.responsavel ? '' : 'mudo' }),
-            h('td', { text: l.pedidoPor || '—' }), h('td', null, C.selo(C.NIVEL[l.nivel], l.nivel)), h('td', null, C.dataHora(l.criadoEm)), h('td', { text: GC.FINAIS.includes(l.status) ? '—' : textoParado(l), class: l.calc && l.calc.atrasada ? 'gx-vermelho' : '' })); }))))), cartaoTempos()];
+            h('td', { text: l.pedidoPor || '—' }), h('td', null, C.selo(C.NIVEL[l.nivel], l.nivel)), h('td', null, C.dataHora(l.criadoEm)), h('td', { class: l.calc && l.calc.atrasada ? 'gx-vermelho' : '' }, GC.FINAIS.includes(l.status) ? '—' : tempoRel(GC.ultimaMovimentacao(l), ''))); }))))), cartaoTempos()];
   }
 
   /* ---------- fila do setor ---------- */
@@ -289,7 +293,7 @@
 
   /* ---------- configuração (prazos, setores e responsáveis) ---------- */
   async function salvarCfg() {
-    try { const j = await req('/api/gestao/config', { corpo: { prazos: S.form.prazos, responsaveis: S.form.responsaveis } }); S.cfg = j.dados; S.form = JSON.parse(JSON.stringify({ prazos: j.dados.prazos, responsaveis: j.dados.responsaveis })); S.etags.cfg = ''; C.toast('Configuração salva.'); S.etags.resumo = ''; await carregarResumo(); await carregarEu(); }
+    try { const j = await req('/api/gestao/config', { corpo: { prazos: S.form.prazos, responsaveis: S.form.responsaveis, limitar: S.form.limitar || [] } }); S.cfg = j.dados; S.form = JSON.parse(JSON.stringify({ prazos: j.dados.prazos, responsaveis: j.dados.responsaveis })); S.etags.cfg = ''; C.toast('Configuração salva.'); S.etags.resumo = ''; await carregarResumo(); await carregarEu(); }
     catch (e) { C.toast(e.message, 'erro'); }
     ctx.redesenhar();
   }
@@ -305,6 +309,20 @@
     const linhaPrazo = (nome, chave, setor) => h('tr', null, h('td', { text: nome }), n.map((nv) => h('td', null, entradaPrazo(chave, setor, nv, editar))));
     const cabNiveis = h('thead', null, h('tr', null, h('th', { scope: 'col', text: 'Etapa' }), n.map((nv) => h('th', { scope: 'col', text: C.NIVEL[nv] }))));
     const usuarios = (S.cfg.usuarios || []).filter((u) => u.ativo);
+    const PERFIL_NOME = { geral: 'Geral', controle0201: 'Controle 02→01 (saldos)', saida: 'Saída', alteracoes: 'Alterações', cadastro: 'Cadastro de lotes', recebimento: 'Recebimento', despacho: 'Despacho', transferencia: 'Transferência', gaveta: 'Gaveta', exp_bipar: 'Expedição: bipar', exp_planilha: 'Expedição: planilha', exp_pod: 'Expedição: POD' };
+    // Responsável que ainda tem telas/dados do SC9: avisa e oferece limitar o acesso só à central (o servidor aplica ao salvar).
+    const avisosAcesso = () => {
+      const citados = [...new Set(GC.SETOR_IDS.flatMap((id) => S.form.responsaveis[id] || []))], saida = [];
+      for (const lg of citados) {
+        const u = (S.cfg.usuarios || []).find((x) => x.usuario === lg); if (!u) continue;
+        const limitar = (S.form.limitar || []).includes(lg);
+        if (u.perfisSC9 && u.perfisSC9.length && !u.soCentral) saida.push(h('div', { class: 'aviso gx-aviso-acesso', role: 'note', style: 'margin-top:10px' }, ic('alerta'), h('div', null,
+          h('b', { text: nomeDe(lg) + ' ainda tem acesso a telas e dados do SC9' }), ' (' + u.perfisSC9.map((x) => PERFIL_NOME[x] || x).join(', ') + '). ',
+          editar ? h('label', { style: 'display:flex;gap:8px;align-items:center;margin-top:6px;font-weight:700' }, h('input', { type: 'checkbox', checked: limitar, onchange: (ev) => { const l0 = (S.form.limitar || []).filter((x) => x !== lg); S.form.limitar = ev.target.checked ? l0.concat([lg]) : l0; } }), 'Limitar o acesso desta pessoa só à central de prioridades (ao salvar)') : h('span', { text: 'Só o administrador pode limitar o acesso.' }))));
+        else if (u.lider) saida.push(h('div', { class: 'aviso', role: 'note', style: 'margin-top:10px' }, ic('info'), nomeDe(lg) + ' também tem o acesso "Ocorrências": ela vê todos os setores, não só o dela.'));
+      }
+      return saida;
+    };
     const respSetor = (s) => {
       const lista = S.form.responsaveis[s.id] || [], livres = usuarios.filter((u) => !lista.includes(u.usuario));
       return h('div', { class: 'gx-resp' }, h('b', { text: s.nome }),
@@ -318,8 +336,8 @@
     h('section', { class: 'card' }, h('h3', { text: 'Prazos por setor e prioridade' }), h('p', { class: 'mudo peq', style: 'margin:4px 0 10px', text: 'Aguardando aceite: do encaminhamento até o setor aceitar. Atendimento: do aceite até a conclusão. O relógio para quando a solicitação aguarda o retorno da vendedora.' }),
       h('div', { class: 'tabela-rolagem' }, h('table', { class: 'tabela' }, h('thead', null, h('tr', null, h('th', { scope: 'col', text: 'Setor · etapa' }), n.map((nv) => h('th', { scope: 'col', text: C.NIVEL[nv] })))),
         h('tbody', null, GC.SETORES.flatMap((s) => [linhaPrazo(s.nome + ' · aguardando aceite (horas)', 'aceite', s.id), linhaPrazo(s.nome + ' · atendimento (horas)', 'atendimento', s.id)]))))),
-    h('section', { class: 'card' }, h('h3', { text: 'Responsáveis de cada setor' }), h('p', { class: 'mudo peq', style: 'margin:4px 0 10px', text: 'Quem pode ver e atender a fila de cada setor. A pessoa precisa ter acesso criado em "Acessos" do SC9 (qualquer tela serve); ela entra por esta mesma página (prioridades.html) e só vê a fila do próprio setor.' }),
-      h('div', { class: 'gx-resp-grade' }, GC.SETORES.map(respSetor)),
+    h('section', { class: 'card' }, h('h3', { text: 'Responsáveis de cada setor' }), h('p', { class: 'mudo peq', style: 'margin:4px 0 10px', text: 'Quem pode ver e atender a fila de cada setor. A pessoa precisa ter um acesso criado em "Acessos" do SC9 (use uma tela sem dados sensíveis, como Gaveta). Ao salvar, ela ganha o perfil da central: entra por esta mesma página (prioridades.html) e só vê a fila do próprio setor. Se o acesso dela tiver outras telas do SC9, o aviso abaixo permite limitá-lo só à central.' }),
+      h('div', { class: 'gx-resp-grade' }, GC.SETORES.map(respSetor)), avisosAcesso(),
       editar ? h('div', { style: 'margin-top:14px;display:flex;gap:8px;flex-wrap:wrap' }, h('button', { class: 'btn primario', type: 'button', onclick: salvarCfg }, ic('ok'), 'Salvar configuração'), h('button', { class: 'btn', type: 'button', onclick: async () => { await carregarCfg(true); ctx.redesenhar(); } }, 'Descartar alterações')) : null,
       S.cfg.atualizadoEm ? h('p', { class: 'dica', style: 'margin-top:10px', text: 'Última alteração: ' + C.dataHora(S.cfg.atualizadoEm) + ' por ' + (S.cfg.atualizadoPor || '—') }) : null),
     S.cfg.alteracoes && S.cfg.alteracoes.length ? h('section', { class: 'card' }, h('h3', { text: 'Alterações recentes' }), h('ol', { class: 'hist', style: 'margin-top:8px' }, S.cfg.alteracoes.map((a) => h('li', null, h('span', { class: 'hora', text: C.dataHora(a.em) }), ' ', h('b', { text: a.texto }), h('span', { class: 'quem', text: ' · ' + a.por }))))) : null];
@@ -329,8 +347,8 @@
   function iniciar(contexto) {
     ctx = contexto;
     if (relogio) return;
-    relogio = root.setInterval(() => { if (!root.document.hidden) atualizar(ctx.aba()); }, 60000);
-    root.document.addEventListener('visibilitychange', () => { if (!root.document.hidden) atualizar(ctx.aba()); });
+    relogio = root.setInterval(() => { if (!root.document.hidden) atualizar(ctx.aba()).then(tictac, tictac); }, 60000);
+    root.document.addEventListener('visibilitychange', () => { if (!root.document.hidden) atualizar(ctx.aba()).then(tictac, tictac); });
   }
   async function aoAbrirAba(id) {
     if (id === 'setores') await Promise.all([carregarTempos(), carregarCfg(), carregarResumo()]);

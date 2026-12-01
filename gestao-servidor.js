@@ -11,7 +11,11 @@ const Rastreio = require('./rastreio.js');
 
 const OBJ_PRIO = 'prioridades-vendedoras.json';
 const OBJ_CFG = 'prioridades-gestao.json';
-const ROTAS = new Set(['/api/gestao/eu', '/api/gestao/resumo', '/api/gestao/setor', '/api/gestao/acao', '/api/gestao/config', '/api/gestao/tempos']);
+const ROTAS = new Set(['/api/gestao/eu', '/api/gestao/resumo', '/api/gestao/setor', '/api/gestao/acao', '/api/gestao/config', '/api/gestao/tempos', '/api/gestao/arquivo']);
+const PERFIL_SETOR = 'gestao_setor'; // perfil do servidor: só a central de prioridades (nenhuma tela nem dado do SC9)
+const OBJ_ARQUIVO = (mes) => 'prioridades-arquivo-' + mes + '.json';
+const MES_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+const mesDe = (iso) => String(iso || '').slice(0, 7);
 const DIA = 864e5;
 const MAX_ALTERACOES = 100;
 
@@ -66,13 +70,13 @@ module.exports = function criar(d) {
   /* ---------- números, setores e avisos (tudo derivado dos dados reais) ---------- */
   function porSetor(linhas, cfg, agora, ids) {
     const saida = {};
-    for (const s of ids) saida[s] = { fila: 0, atendimento: 0, pendencia: 0, retorno: 0, atrasadas: 0, maisAntigaMin: null };
+    for (const s of ids) saida[s] = { fila: 0, atendimento: 0, pendencia: 0, retorno: 0, atrasadas: 0, maisAntigaEm: null };
     for (const l of linhas) {
       const s = (l.gestao || {}).setor; if (!s || !saida[s] || !G.NO_SETOR.includes(l.status)) continue;
       const o = saida[s];
       if (l.status === 'encaminhada' || l.status === 'aguardando_aceite') o.fila++; else if (l.status === 'em_atendimento') o.atendimento++; else if (l.status === 'com_pendencia') o.pendencia++; else o.retorno++;
       if (G.calculo(l, cfg, agora).atrasada) o.atrasadas++;
-      const parado = G.paradoMin(l, agora); if (parado != null && (o.maisAntigaMin == null || parado > o.maisAntigaMin)) o.maisAntigaMin = parado;
+      const desde = G.ultimaMovimentacao(l); if (desde && (!o.maisAntigaEm || desde < o.maisAntigaEm)) o.maisAntigaEm = desde; // marco FIXO: o navegador calcula o "parado há" (a resposta não muda a cada minuto)
     }
     return saida;
   }
@@ -102,6 +106,50 @@ module.exports = function criar(d) {
       if (c.atrasada && (papel.papel === 'lider' || meus.includes(g.setor))) add(l, new Date(Date.parse(c.desde) + c.prazoHoras * 3600000).toISOString(), 'atrasada', 'Passou do prazo configurado (' + c.prazoHoras + ' h)');
     }
     return itens.sort((a, b) => String(b.quando).localeCompare(String(a.quando))).slice(0, 40);
+  }
+
+  /* ---------- arquivo mensal (nada que sai da lista é apagado) ---------- */
+  const chaveEv = (e) => [e.em, e.acao, e.por, e.texto].join('|');
+  // Acrescenta ao arquivo do mês (prioridades-arquivo-AAAA-MM.json): { mes, linhas[], eventos[], atualizadoEm }. Nunca sobrescreve: junta por id e não repete evento.
+  async function arquivarEm(mes, linhas, eventos, agora) {
+    const atual = (await d.objLoadParaGravar(OBJ_ARQUIVO(mes)).catch((e) => { throw e; })) || {};
+    const ls = Array.isArray(atual.linhas) ? atual.linhas.slice() : [], evs = Array.isArray(atual.eventos) ? atual.eventos.slice() : [];
+    for (const l of linhas) {
+      const i = ls.findIndex((x) => x.id === l.id);
+      if (i < 0) ls.push(l); else if ((l.historico || []).length >= (ls[i].historico || []).length) ls[i] = l; // a cópia mais completa vale
+    }
+    for (const e of eventos) {
+      const i = evs.findIndex((x) => x.id === e.id);
+      if (i < 0) { evs.push(e); continue; }
+      const tem = new Set((evs[i].eventos || []).map(chaveEv));
+      evs[i].eventos = (evs[i].eventos || []).concat(e.eventos.filter((x) => !tem.has(chaveEv(x))));
+    }
+    await d.objSave(OBJ_ARQUIVO(mes), { mes, atualizadoEm: new Date(agora).toISOString(), linhas: ls, eventos: evs });
+  }
+  async function gravarArquivo(sai, agora) {
+    if (!sai || (!sai.arquivar.length && !sai.eventos.length)) return;
+    const porMes = new Map(), pegar = (m) => { if (!porMes.has(m)) porMes.set(m, { linhas: [], eventos: [] }); return porMes.get(m); };
+    for (const l of sai.arquivar) pegar(mesDe(l.atualizadoEm || l.criadoEm) || mesDe(new Date(agora).toISOString())).linhas.push(l);
+    for (const e of sai.eventos) pegar(mesDe(new Date(agora).toISOString())).eventos.push(e);
+    await d.comFila('prioridades-arquivo', async () => { for (const [mes, v] of porMes) await arquivarEm(mes, v.linhas, v.eventos, agora); });
+  }
+  // Grava a lista de prioridades (chamar DENTRO de comFila('prioridades-vendedoras')). Tudo que sai da lista (60 dias, tamanho > 4.000, eventos antigos) vai antes para o arquivo mensal.
+  async function salvarPrioridades(linhas, agora) {
+    const sai = P.paraArquivo(linhas);
+    await gravarArquivo(sai, agora || Date.now());
+    await d.objSave(OBJ_PRIO, { linhas: sai.linhas });
+    return sai.linhas;
+  }
+  // Linhas arquivadas dos meses que o período toca (para os tempos/relatório quando o período pedido é maior que a lista).
+  async function linhasArquivadas(desdeIso, agora) {
+    const saida = []; const fim = mesDe(new Date(agora).toISOString());
+    let [a, m] = mesDe(desdeIso).split('-').map(Number);
+    for (let i = 0; i < 14 && `${a}-${String(m).padStart(2, '0')}` <= fim; i++) {
+      const dado = await d.objLoad(OBJ_ARQUIVO(`${a}-${String(m).padStart(2, '0')}`)).catch(() => null);
+      if (dado && Array.isArray(dado.linhas)) for (const l of P.normalizarLista({ linhas: dado.linhas })) saida.push(l);
+      m++; if (m > 12) { m = 1; a++; }
+    }
+    return saida;
   }
 
   /* ---------- as rotas ---------- */
@@ -162,7 +210,7 @@ module.exports = function criar(d) {
           const atual = await d.objLoadParaGravar(OBJ_PRIO);
           const feito = papel.papel === 'setor' ? P.aplicar(P.normalizarLista(atual), corpo, sess.usuario, Date.now(), { papel: 'setor', setores: papel.setores, login: papel.login, config: cfg }) : await aplicarLider(atual, corpo, sess, Date.now());
           if (feito.erro) { resultado = { erro: feito.erro }; return; }
-          resultado = feito.resultado; await d.objSave(OBJ_PRIO, { linhas: feito.linhas });
+          resultado = feito.resultado; await salvarPrioridades(feito.linhas, Date.now());
         });
         if (resultado.erro) { d.sendJson(res, resultado.erro.includes('não encontrad') ? 404 : 400, { error: resultado.erro }); return true; }
         d.sendJson(res, 200, { ok: true, id: resultado.id });
@@ -173,17 +221,41 @@ module.exports = function criar(d) {
         if (!so('lider')) return true;
         const dias = Math.min(180, Math.max(1, Math.floor(Number(new URL(req.url, 'http://x').searchParams.get('dias'))) || 30));
         const corte = new Date(agora - dias * DIA).toISOString();
-        const linhas = (await ctx.prioridadesLinhas()).filter((l) => l.criadoEm >= corte);
+        const ativas = await ctx.prioridadesLinhas(), vistos = new Set(ativas.map((l) => l.id));
+        const arq = (await linhasArquivadas(corte, agora)).filter((l) => !vistos.has(l.id)); // o que já saiu da lista está no arquivo mensal: o período pedido conta tudo
+        const linhas = ativas.concat(arq).filter((l) => l.criadoEm >= corte);
         const porS = {};
         for (const s of G.SETOR_IDS) porS[s] = G.resumoTempos(linhas.filter((l) => (l.gestao || {}).setor === s || (l.gestao || {}).passou && l.gestao.passou.includes(s)));
         jsonComEtag(req, res, { dias, solicitacoes: linhas.length, geral: G.resumoTempos(linhas), porSetor: porS, medidas: G.MEDIDAS, prazosConfigurados: G.temPrazo(cfg), agora: new Date(agora).toISOString() });
         return true;
       }
 
+      if (pathname === '/api/gestao/arquivo' && method === 'GET') {
+        if (!so('lider')) return true;
+        const q = new URL(req.url, 'http://x').searchParams, mes = q.get('mes') || '';
+        if (!MES_RE.test(mes)) { d.sendJson(res, 400, { error: 'Informe o mês no formato AAAA-MM.' }); return true; }
+        const dado = await d.objLoad(OBJ_ARQUIVO(mes)).catch(() => null);
+        if (!dado || !Array.isArray(dado.linhas)) { jsonComEtag(req, res, { mes, total: 0, itens: [], pagina: 1, paginas: 1 }); return true; }
+        const id = String(q.get('id') || '').slice(0, 40);
+        if (id) { // uma solicitação inteira, com os eventos antigos que saíram dela
+          const l = P.normalizarLista({ linhas: dado.linhas }).find((x) => x.id === id);
+          if (!l) { d.sendJson(res, 404, { error: 'Solicitação não encontrada neste arquivo.' }); return true; }
+          const ev = (dado.eventos || []).find((x) => x.id === id);
+          jsonComEtag(req, res, { mes, linha: l, eventosAntigos: ev ? ev.eventos : [] });
+          return true;
+        }
+        const todas = P.normalizarLista({ linhas: dado.linhas }).sort((a, b) => String(b.atualizadoEm).localeCompare(String(a.atualizadoEm))), por = 100;
+        const paginas = Math.max(1, Math.ceil(todas.length / por)), pagina = Math.min(paginas, Math.max(1, Math.floor(Number(q.get('pagina'))) || 1));
+        const itens = todas.slice((pagina - 1) * por, pagina * por).map((l) => ({ id: l.id, protocolo: l.protocolo, pedido: l.pedido, nivel: l.nivel, status: l.status, pedidoPor: l.pedidoPor, setor: (l.gestao || {}).setor || '', criadoEm: l.criadoEm, atualizadoEm: l.atualizadoEm, eventos: l.historico.length + (l.eventosArquivados || 0) }));
+        jsonComEtag(req, res, { mes, total: todas.length, itens, pagina, paginas });
+        return true;
+      }
+
       if (pathname === '/api/gestao/config') {
         if (!so('lider')) return true;
         const montar = async () => {
-          const usuarios = (await d.carregarUsuarios(false).catch(() => [])).map((u) => ({ usuario: u.usuario, nome: u.nome, ativo: u.ativo !== false }));
+          // perfisSC9 = perfis que dão acesso a telas/dados do SC9 (tudo menos o perfil da central); o painel avisa quando o responsável tem algum
+          const usuarios = (await d.carregarUsuarios(false).catch(() => [])).map((u) => ({ usuario: u.usuario, nome: u.nome, ativo: u.ativo !== false, soCentral: (u.perfis || []).length === 1 && u.perfis[0] === PERFIL_SETOR, perfisSC9: (u.perfis || []).filter((p) => p !== PERFIL_SETOR && p !== 'ocorrencias'), lider: (u.perfis || []).includes('ocorrencias') }));
           const citados = new Set(G.SETOR_IDS.flatMap((s) => cfg.responsaveis[s]));
           return { prazos: cfg.prazos, responsaveis: cfg.responsaveis, atualizadoEm: cfg.atualizadoEm, atualizadoPor: cfg.atualizadoPor, alteracoes: cfg.alteracoes.slice(-20).reverse(), unidade: 'horas corridas', etapas: G.ETAPAS_PRAZO, setores: G.SETORES, niveis: G.NIVEIS,
             usuarios: sess.role === 'admin' ? usuarios : usuarios.filter((u) => citados.has(u.usuario)), podeEditar: sess.role === 'admin', prazosConfigurados: G.temPrazo(cfg) };
@@ -198,10 +270,15 @@ module.exports = function criar(d) {
           const u = usuarios.find((x) => x.usuario === login);
           if (!u || u.ativo === false) { d.sendJson(res, 400, { error: 'O usuário "' + login + '" não existe ou está desativado. Crie o acesso em Acessos (SC9) antes de indicar como responsável de ' + rot(s) + '.' }); return true; }
         }
+        // quem vira responsável de setor ganha o perfil "gestao_setor" (só a central). `limitar` = logins (já responsáveis) que ficam SÓ com esse perfil.
+        const resp = new Set(G.SETOR_IDS.flatMap((s) => novo.responsaveis[s]));
+        const limitar = (Array.isArray(corpo && corpo.limitar) ? corpo.limitar : []).map((x) => String(x || '').trim().toLowerCase()).filter((x) => resp.has(x));
+        if (d.concederPerfilSetor && (resp.size || limitar.length)) await d.concederPerfilSetor([...resp], limitar);
         // só avisa o que mudou (para o histórico de alterações da configuração)
         const mudou = [];
         if (JSON.stringify(novo.prazos) !== JSON.stringify(cfg.prazos)) mudou.push('prazos');
         if (JSON.stringify(novo.responsaveis) !== JSON.stringify(cfg.responsaveis)) mudou.push('responsáveis dos setores');
+        if (limitar.length) mudou.push('acesso de ' + limitar.join(', ') + ' limitado à central de prioridades');
         if (!mudou.length) { d.sendJson(res, 200, await montar()); return true; }
         const quando = new Date().toISOString();
         const gravar = Object.assign({}, novo, { atualizadoEm: quando, atualizadoPor: sess.usuario, alteracoes: cfg.alteracoes.concat([{ em: quando, por: sess.usuario, texto: 'Alterou ' + mudou.join(' e ') }]).slice(-MAX_ALTERACOES) });
@@ -228,12 +305,13 @@ module.exports = function criar(d) {
       if (!alvo) { resultado = { erro: 'Solicitação não encontrada neste aparelho. Se ela é do seu login, entre com o seu acesso.', status: 404 }; return; }
       const feito = P.aplicar(linhas, { acao: 'resposta_vendedora', id, texto }, alvo.pedidoPor, Date.now(), { papel: 'vendedora' });
       if (feito.erro) { resultado = { erro: feito.erro, status: 400 }; return; }
-      await d.objSave(OBJ_PRIO, { linhas: feito.linhas });
-      resultado = { ok: true, linha: feito.linhas.find((l) => l.id === id), quem };
+      const gravadas = await salvarPrioridades(feito.linhas, Date.now());
+      resultado = { ok: true, linha: gravadas.find((l) => l.id === id), quem };
     });
     return resultado;
   }
 
-  return { tratar, config, extras, aplicarLider, jsonComEtag, responderVendedora, notificacoes, papelDe };
+  return { tratar, config, extras, aplicarLider, jsonComEtag, responderVendedora, notificacoes, papelDe, salvarPrioridades, linhasArquivadas };
 };
 module.exports.ROTAS = ROTAS;
+module.exports.PERFIL_SETOR = PERFIL_SETOR;

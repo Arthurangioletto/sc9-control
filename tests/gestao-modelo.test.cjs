@@ -83,8 +83,10 @@ test('conclusão só com confirmação e justificativa; por status legado em lin
   assert.match(ap(ls, { acao: 'status', id, status: 'concluida' }, 'lider', 50).erro, /Confirme/);
   const ok = ap(ls, { acao: 'status', id, status: 'concluida', confirmar: true, motivo: 'tudo certo' }, 'lider', 50);
   assert.ok(!ok.erro); assert.equal(lin(ok.linhas, id).gestao.motivoConclusao, 'tudo certo');
-  // linha SEM setor segue como antes (o líder concluir direto continua valendo)
-  const l2 = ate('aprovada'); assert.ok(!ap(l2.ls, { acao: 'status', id: l2.id, status: 'concluida' }, 'lider', 50).erro);
+  // linha SEM setor: concluir direto continua valendo, agora também com confirmação + texto
+  const l2 = ate('aprovada'); assert.match(ap(l2.ls, { acao: 'status', id: l2.id, status: 'concluida' }, 'lider', 50).erro, /Confirme/, 'sem setor também exige confirmação');
+  assert.match(ap(l2.ls, { acao: 'status', id: l2.id, status: 'concluida', confirmar: true }, 'lider', 50).erro, /Escreva como/, 'e o texto da conclusão');
+  assert.ok(!ap(l2.ls, { acao: 'status', id: l2.id, status: 'concluida', confirmar: true, motivo: 'feito' }, 'lider', 50).erro);
   // setor não finaliza sem ter aceitado
   const l3 = ate('encaminhada'); assert.match(ap(l3.ls, { acao: 'finalizar', id: l3.id, motivo: 'feito', confirmar: true }, 'ana.sep', 50, ctx).erro, /Aceite/);
 });

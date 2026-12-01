@@ -161,6 +161,7 @@ test('retrocompatibilidade no servidor: linha gravada pelo formato antigo contin
     const r = await call('/api/gestao/resumo', null, { cookie: admin }); assert.equal(r.data.contagens.atendimento, 1);
     const enc = await call('/api/prioridades', { acao: 'redistribuir', id: 'p-antigo', setor: 'expedicao', texto: 'x' }, { cookie: admin });
     assert.equal(enc.status, 400, 'sem setor não se redistribui');
-    assert.equal((await call('/api/prioridades', { acao: 'status', id: 'p-antigo', status: 'concluida' }, { cookie: admin })).status, 200, 'o líder conclui como sempre, sem setor');
+    assert.equal((await call('/api/prioridades', { acao: 'status', id: 'p-antigo', status: 'concluida' }, { cookie: admin })).status, 400, 'concluir pela API exige confirmação e texto, com ou sem setor');
+    assert.equal((await call('/api/prioridades', { acao: 'status', id: 'p-antigo', status: 'concluida', confirmar: true, motivo: 'feito e conferido' }, { cookie: admin })).status, 200, 'o líder conclui sem setor, confirmando');
   } finally { await fechar(); }
 });

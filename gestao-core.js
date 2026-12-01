@@ -138,8 +138,12 @@
     const horas = etapa ? prazoHoras(cfg, etapa, l.nivel, setor) : null;
     const t0 = ms(desde), decorrido = t0 == null ? null : Math.max(0, ((agora || Date.now()) - t0) / 3600000);
     const atrasada = Boolean(etapa && horas != null && decorrido != null && decorrido > horas);
-    return { etapa, desde, prazoHoras: horas, decorridoHoras: decorrido == null ? null : Math.round(decorrido * 100) / 100, atrasada, comPrazo: horas != null };
+    // Só valores FIXOS saem daqui (desde, prazo, atrasada): o que muda com o relógio (há quanto tempo) o navegador calcula a partir de "desde".
+    // Assim a resposta (e o ETag/304) só muda quando algo muda de verdade.
+    return { etapa, desde, prazoHoras: horas, atrasada, comPrazo: horas != null };
   }
+  // Horas decorridas da etapa (para a tela mostrar "passou X"): calculado no navegador a partir do marco fixo calc.desde.
+  function decorridoHoras(calc, agora) { const t0 = calc && ms(calc.desde); return t0 == null ? null : Math.max(0, ((agora || Date.now()) - t0) / 3600000); }
 
   /* ---------- indicadores clicáveis do líder ---------- */
   const INDICADORES = [
@@ -191,5 +195,5 @@
     return Math.floor(h / 24) + ' d' + (h % 24 ? ' ' + (h % 24) + ' h' : '');
   }
 
-  return { SETORES, SETOR_IDS, SETOR_NOME, NIVEIS, STATUS_NOVOS, ROTULO_STATUS, FINAIS, NO_SETOR, STATUS_PUBLICO, statusPublico, situacaoSimples, SUGESTAO, sugerirSetor, marcos, tempos, MEDIDAS, resumoTempos, MOVIMENTOS, ultimaMovimentacao, ETAPAS_PRAZO, configVazia, normalizarConfig, temPrazo, prazoHoras, etapaDePrazo, calculo, INDICADORES, EXTRA, GRUPOS, pertence, contagens, paradoMin, textoDuracao, minutos };
+  return { SETORES, SETOR_IDS, SETOR_NOME, NIVEIS, STATUS_NOVOS, ROTULO_STATUS, FINAIS, NO_SETOR, STATUS_PUBLICO, statusPublico, situacaoSimples, SUGESTAO, sugerirSetor, marcos, tempos, MEDIDAS, resumoTempos, MOVIMENTOS, ultimaMovimentacao, ETAPAS_PRAZO, configVazia, normalizarConfig, temPrazo, prazoHoras, etapaDePrazo, calculo, decorridoHoras, INDICADORES, EXTRA, GRUPOS, pertence, contagens, paradoMin, textoDuracao, minutos };
 });
