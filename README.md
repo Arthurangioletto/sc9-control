@@ -622,6 +622,15 @@ Leitura: o maior ganho é no **egress do Supabase** (−94%, de ~205 MB/h para ~
 
 **Dentro do app**: logado como administrador, abra `/api/consumo` no navegador: mostra por arquivo quantas vezes o servidor baixou do Supabase, quantas vezes a memória atendeu e quanto foi gravado desde que o servidor subiu. Se "lidos" crescer rápido num arquivo, é ele o culpado.
 
+### Ordem de mesclagem testada (#161 → #162 → #163)
+
+Simulada em branch local (não enviado): #161 (`melhorias/pendencias-seguras`) já contém a `main`; depois #162 (`feat/funcoes-pesquisa`); por último este (#163). Com os três juntos a suíte inteira passou (687 testes). Passos que funcionaram:
+
+1. `git checkout -b sim origin/melhorias/pendencias-seguras` (#161).
+2. `git merge --no-ff origin/feat/funcoes-pesquisa` (#162). **Um conflito, em `prioridades.js`, dois trechos:** (a) na função `abas()` ficam as abas e o código de rolagem/teclado do #161, mas a linha `const lista = [...]` é a do #162 (traz a aba `risco`/"Em risco hoje"); (b) ficam as duas linhas `ctxExtras` (#162) e `ctxBloqueados` do #161 (a que tem `pedir('/api/bloqueados' + consulta, opc)`). `node --check prioridades.js`, `git add`, `git commit`.
+3. `git merge --no-ff origin/melhorias/menos-trafego` (#163). **Um conflito, em `bundle.js`** (arquivo de uma linha só, CRLF): fique com a versão do lado do #161+#162 e reaplique as 4 trocas "menos tráfego" do teste `tests/expedicao-3abas-server.test.cjs` (as 4 linhas depois do comentário `// menos tráfego`), cada uma exatamente uma vez, trocando o 1º texto do par pelo 2º (em Python com `newline=''`, para manter o CRLF; o arquivo continua com 28 quebras). O próprio teste de hash já fica certo: o Git junta sozinho as listas `trocas` dos dois lados e o hash é o do bundle da `main`, que desfazendo todas as trocas volta igual. Nada mais a editar.
+4. `node --test tests/*.test.cjs` (tudo verde). Os testes copiam o código para `/tmp/sc9-*` e não apagam: depois de cada rodada limpe com `rm -rf /tmp/sc9-*`, senão o disco pode encher e derrubar testes de servidor (inclusive `pesquisa-correcoes` "corpo estável entre minutos", que foi o que aparentou ser "instável").
+
 ## Visual da tela das vendedoras
 
 - Novo visual em `central.css` (também usado por `prioridades.html` e `fechamento-dia.html`): faixa azul da marca no topo com a hora da última atualização, cartões com cantos maiores e sombras em camadas, botões e selos em relevo. Os tamanhos de canto, espaços, textos e sombras ficam em variáveis no topo do arquivo (`--raio-*`, `--e1..e6`, `--t-*`, `--sombra*`).
