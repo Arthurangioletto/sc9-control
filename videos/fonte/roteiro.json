@@ -1,57 +1,62 @@
 [
  {"id":"cadastro","titulo":"Como fazer o seu cadastro","versao":1,"cenas":[
-  {"img":"c1","texto":"Toque em Entrar, no alto da tela."},
+  {"img":"c1","texto":"O cadastro é opcional. Para fazer, toque em Entrar, no alto da tela."},
   {"img":"c2","texto":"Escreva o seu nome e o seu e-mail da Implacil.","fala":"Escreva o seu nome e o seu e-mail da Implacíl."},
   {"img":"c3","texto":"Escolha um login e um código com pelo menos seis caracteres. Repita o código."},
   {"img":"c4","texto":"Toque em Criar meu acesso. Pronto, você já entrou."},
-  {"img":"c5","texto":"Da próxima vez, use Já tenho acesso. Se esquecer o código, peça à expedição para redefinir."}
+  {"img":"c5","texto":"Da próxima vez, toque na aba Já tenho acesso. Se esquecer o código, peça à expedição para redefinir."}
  ]},
  {"id":"acompanhar","titulo":"Acompanhar um pedido","versao":2,"cenas":[
-  {"img":"a1","texto":"Toque em Acompanhar, digite o número do pedido e toque em Consultar pedido."},
-  {"img":"a2","texto":"Você vê a situação do pedido e cada etapa."},
-  {"img":"a3","texto":"A mensagem para a cliente já vem pronta. Toque em Copiar mensagem para a cliente e cole no WhatsApp.","fala":"A mensagem para a cliente já vem pronta. Toque em Copiar mensagem para a cliente e cole no uótisáp."}
+  {"img":"a1","texto":"Para acompanhar um pedido, digite o número e toque em Consultar pedido."},
+  {"img":"a2","texto":"A tela mostra a situação do pedido e as oito etapas."},
+  {"img":"a2","texto":"Em verde, a etapa já terminou. Em azul, está em andamento. Em cinza, ainda não aconteceu."},
+  {"img":"a3","texto":"Em Última atualização, você vê a hora do dado. Toque em Atualizar acompanhamento para buscar de novo."},
+  {"img":"a4","texto":"Em Mais opções, está a mensagem pronta para a cliente. Toque em Copiar mensagem para a cliente e cole no WhatsApp.","fala":"Em Mais opções, está a mensagem pronta para a cliente. Toque em Copiar mensagem para a cliente e cole no uótisáp."}
  ]},
- {"id":"prazo-de-hoje","titulo":"Prazo de saída de hoje","versao":1,"cenas":[
-  {"img":"r1","texto":"Quando o pedido pode não sair hoje, aparece o aviso Atenção ao prazo de hoje."},
-  {"img":"r2","texto":"Se ele já está na expedição com nota fiscal, a consulta mostra a saída provável: hoje, na coleta."},
-  {"img":"r3","texto":"Em Pedidos que você acompanha, o aviso aparece em vermelho."}
+ {"id":"prioridade","titulo":"Solicitar prioridade","versao":1,"cenas":[
+  {"img":"pr1","texto":"Quando o pedido precisa de pressa, toque em Solicitar prioridade."},
+  {"img":"pr2","texto":"Escolha o motivo e o nível: Normal, Alta ou Urgente. A observação é opcional."},
+  {"img":"pr3","texto":"Toque no botão Enviar solicitação. Depois, guarde o Número para acompanhar."},
+  {"img":"pr4","texto":"Depois, toque no botão Ver em Minhas solicitações. A resposta da equipe aparece lá."}
  ]},
- {"id":"pronto-para-retirar","titulo":"Pronto para retirar","versao":1,"cenas":[
-  {"img":"p1","texto":"Quando o pedido é de retirada e já está na expedição, com a nota fiscal emitida, aparece o aviso Pronto para retirar."},
-  {"img":"p2","texto":"Toque em Copiar mensagem para a cliente. O texto avisa que ela já pode buscar o pedido."}
- ]},
- {"id":"o-que-voce-precisa","titulo":"O que você precisa?","versao":2,"cenas":[
-  {"img":"b1","texto":"No Início, digite o número do pedido. Se forem vários, cole todos."},
+ {"id":"o-que-voce-precisa","titulo":"Pedir ajuda","versao":2,"cenas":[
+  {"img":"b1","texto":"Na aba Pedir ajuda, digite o número do pedido. Se forem vários, pode colar todos de uma vez."},
   {"img":"b2","texto":"Depois, escolha o assunto em um dos cartões."},
   {"img":"b3","texto":"O aplicativo só libera as opções que servem para a etapa do pedido. As outras mostram o motivo."},
   {"img":"b4","texto":"Com vários pedidos, os que não servem ficam de fora, e o aviso explica o motivo."},
   {"img":"b5","texto":"Toque em Enviar para a logística. Depois, guarde o número do protocolo."}
  ]},
- {"id":"transferencia","titulo":"Transferência de peça","versao":2,"cenas":[
+ {"id":"transferencia","titulo":"Transferência de peças","versao":2,"cenas":[
   {"img":"t1","texto":"Em Transferência e estoque, escolha a filial e o armazém de origem e de destino."},
-  {"img":"t2","texto":"Procure o produto pelo código ou pelo nome."},
+  {"img":"t2","texto":"Pesquise o produto pelo código ou pelo nome."},
   {"img":"t3","texto":"Confira o saldo, digite a quantidade e, se quiser, escolha o lote."},
   {"img":"t5","texto":"Em Para quando, escolha hoje antes da coleta, hoje até as dezesseis horas ou amanhã. É opcional."},
   {"img":"t4","texto":"Toque em Revisar pedido, confira tudo e toque em Confirmar e enviar."}
  ]},
  {"id":"minhas","titulo":"Minhas solicitações","versao":2,"cenas":[
-  {"img":"m1","texto":"As respostas chegam em Minhas e mostram o selo Resposta nova."},
+  {"img":"m1","texto":"As respostas chegam na tela Minhas. Aparece o selo Resposta nova."},
   {"img":"m2","texto":"Toque na solicitação para ler a resposta."},
   {"img":"m3","texto":"Para repetir a solicitação, toque em Pedir de novo. Você ajusta tudo antes de enviar."}
  ]},
  {"id":"conversa-e-anexos","titulo":"Conversa e anexos","versao":2,"cenas":[
   {"img":"v1","texto":"Se aparece Aguardando você, a logística fez uma pergunta. Responda dentro da conversa."},
-  {"img":"v2","texto":"Você pode anexar um PDF ou uma foto. Não envie documentos pessoais.","fala":"Você pode anexar um pê dê éfe ou uma foto. Não envie documentos pessoais."},
-  {"img":"v3","texto":"Se o problema continuar, reabra a solicitação em até sete dias. Só pode reabrir duas vezes."}
+  {"img":"v2","texto":"Você pode anexar um PDF ou uma foto. Não mande documentos pessoais.","fala":"Você pode anexar um pê dê éfe ou uma foto. Não mande documentos pessoais."},
+  {"img":"v3","texto":"Caso o problema continue, reabra a solicitação em até sete dias. Só pode reabrir duas vezes."}
  ]},
  {"id":"pedidos-bloqueados","titulo":"Lista de pedidos bloqueados","versao":2,"cenas":[
   {"img":"q1","texto":"Em Pedidos bloqueados, você vê o que parou por crédito ou por estoque."},
-  {"img":"q2","texto":"Busque um pedido ou um cliente e filtre pelo motivo e pela filial."},
+  {"img":"q2","texto":"Pesquise um pedido ou um cliente e filtre pelo motivo e pela filial."},
   {"img":"q2b","texto":"Os pedidos mostram o motivo, a filial e há quantos dias estão parados. Se há várias filiais, todas aparecem."}
  ]},
  {"id":"consultar-bloqueado","titulo":"Consultar um pedido bloqueado","versao":1,"cenas":[
-  {"img":"q3","texto":"A consulta mostra o selo Bloqueado e o motivo. Quando for crédito, fale com o financeiro. Quando for estoque, fale com o estoque."},
-  {"img":"q3b","texto":"No campo Linhas bloqueadas, você vê quantas linhas estão paradas."},
-  {"img":"q5","texto":"Se apenas parte do pedido está bloqueada, aparece um aviso, e as outras linhas continuam andando."}
+  {"img":"q3","texto":"Aparece o selo Bloqueado. Quando for crédito, fale com o financeiro. Quando for estoque, fale com o estoque."},
+  {"img":"q3b","texto":"Em Linhas bloqueadas e Código do bloqueio, você vê o tamanho do bloqueio e o motivo."},
+  {"img":"q5","texto":"Se apenas parte do pedido está bloqueada, aparece o aviso Parte do pedido está bloqueada."}
+ ]},
+ {"id":"retirada-e-prazo","titulo":"Retirada e prazo de hoje","versao":1,"cenas":[
+  {"img":"p1","texto":"Quando o pedido é de retirada e já está pronto, aparece o aviso Pronto para retirar."},
+  {"img":"p1","texto":"Para avisar a cliente, abra Mais opções e copie a mensagem pronta."},
+  {"img":"r1","texto":"Quando o pedido pode não sair hoje, aparece o aviso Atenção ao prazo de hoje."},
+  {"img":"r2","texto":"Quando o pedido já está pronto para despacho, a tela mostra a saída provável: hoje, na coleta."}
  ]}
 ]

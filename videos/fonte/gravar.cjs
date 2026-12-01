@@ -56,12 +56,13 @@ const BASE = {
 
   fs.mkdirSync(SAIDA, { recursive: true });
   const browser = await chromium.launch({ args: ['--lang=pt-BR'], env: { ...process.env, LANG: 'pt_BR.UTF-8', LANGUAGE: 'pt_BR' } });
-  const page = await (await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', reducedMotion: 'reduce' })).newPage();
-  const erros = []; page.on('pageerror', (e) => erros.push(e.message));
+  const novaPagina = async () => { const p = await (await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', reducedMotion: 'reduce' })).newPage(); p.on('pageerror', (e) => erros.push(e.message));
+    // o cartão do próprio vídeo fica fechado durante a gravação
+    await p.addInitScript(() => { try { localStorage.setItem('sc9v_video', '"fechado"'); } catch (e) { /* ok */ } }); return p; };
+  const erros = [];
+  let page = await novaPagina();
   const url = (extra = '') => base + '/vendedoras.html?k=' + encodeURIComponent(k) + extra;
   const abrir = async (extra) => { await page.goto(url(extra)); await page.waitForSelector('.pagina'); await page.waitForTimeout(700); };
-  // o cartão do próprio vídeo fica fechado durante a gravação
-  await page.addInitScript(() => { try { localStorage.setItem('sc9v_video', '"fechado"'); } catch (e) { /* ok */ } });
   const cenas = {};
   const espera = (ms = 450) => page.waitForTimeout(ms);
   // alvo: o que destacar. topo: o que deve ficar no alto do recorte (padrão: o alvo).
@@ -81,16 +82,34 @@ const BASE = {
   const botao = (nome) => page.getByRole('button', { name: nome }).first();
   const nav = async (nome) => { await page.locator('nav.nav button', { hasText: nome }).click(); await espera(600); };
 
-  /* 1. Acompanhar */
-  await abrir(); await nav('Acompanhar');
-  await page.fill('#q-pedido', '900101');
-  await foto('a1', 'form.busca', '.hero');
-  await botao('Consultar pedido').click(); await page.waitForSelector('.res-card'); await espera(900);
-  await foto('a2', '.res-card .trilha-bloco', '.res-card');
-  await foto('a3', '.msg-card');
+  const menu = async (nome) => { await nav(nome); };
+  const consultar = async (pedido) => { await abrir(); await page.fill('#q-pedido', pedido); await botao('Consultar pedido').click(); await page.waitForSelector('.ped-card, .res-card'); await espera(900); };
+  const maisOpcoes = async () => { const d = page.locator('details.ped-mais'); if (!(await d.getAttribute('open')) && (await d.getAttribute('open')) !== '') await d.locator('summary').click(); await espera(500); };
 
-  /* 2. O que você precisa? */
+  /* 1. Acompanhar */
   await abrir();
+  await foto('a1', '.landing form', '.landing');
+  await consultar('900101');
+  await foto('a2', '.ped-tempo', '.ped-situacao');
+  await foto('a3', '.ped-atualizado', '.ped-atualizado', false, '.ped-acoes');
+  await maisOpcoes();
+  await foto('a4', '.ped-msg');
+
+  /* 2. Solicitar prioridade e acompanhar a resposta */
+  await consultar('900101');
+  await foto('pr1', '.ped-prio', '.ped-acoes', true);
+  await botao('Solicitar prioridade').click(); await page.waitForSelector('.gaveta select'); await espera(700);
+  await page.locator('.gaveta select').selectOption({ index: 1 });
+  await page.locator('.gaveta .niveis label', { hasText: 'Alta' }).click().catch(() => {});
+  await page.fill('.gaveta input[placeholder*="Ana"]', 'Vendedora Exemplo').catch(() => {});
+  await foto('pr2', '.gaveta select', '.gaveta-corpo', false, '.gaveta .niveis');
+  await page.locator('.gaveta').getByRole('button', { name: 'Enviar solicitação' }).click(); await page.waitForSelector('text=Número para acompanhar'); await espera(900);
+  await foto('pr3', '.gaveta .resumo-lista', '.gaveta-corpo');
+  await page.getByRole('button', { name: /Ver em .Minhas solicitações/ }).first().click(); await espera(1200);
+  await foto('pr4', '.sol-minha, .cartao-solicitacao, .card', '.pagina');
+
+  /* 3. Pedir ajuda */
+  await abrir(); await nav('Pedir ajuda');
   const digitar = async (txt) => { await page.fill('#ini-pedidos', txt); await page.locator('#ini-pedidos').dispatchEvent('change'); await espera(900); };
   await digitar('900101, 900102, 900103');
   await foto('b1', '.ini-fichas', '.sol-passo');
@@ -107,11 +126,10 @@ const BASE = {
   await page.locator('.sol-enviar').click(); await page.waitForSelector('.protocolo-ok'); await espera(900);
   await foto('b5', '.protocolo-ok .codigo', '.protocolo-ok');
 
-  /* 3. Transferência */
-  await abrir();
+  /* 4. Transferência */
+  await abrir(); await nav('Pedir ajuda');
   await page.locator('.ini-cartao', { hasText: 'Transferência e estoque' }).click(); await page.waitForSelector('.sol-locais'); await espera(800);
-  const selects = page.locator('.sol-locais select');
-  await selects.nth(0).selectOption('Cambuci'); await espera(); await page.locator('.sol-locais select').nth(1).selectOption('01'); await espera();
+  await page.locator('.sol-locais select').nth(0).selectOption('Cambuci'); await espera(); await page.locator('.sol-locais select').nth(1).selectOption('01'); await espera();
   await page.locator('.sol-locais select').nth(2).selectOption('BH'); await espera(); await page.locator('.sol-locais select').nth(3).selectOption('01'); await espera();
   await foto('t1', '.sol-locais', '.sol-passo');
   const busca = page.locator('input[role="combobox"]').first();
@@ -126,7 +144,7 @@ const BASE = {
   await foto('t4', '.sol-enviar', null, true);
   await botao('Confirmar e enviar').click(); await page.waitForSelector('.protocolo-ok'); await espera(900);
 
-  /* 4. Minhas: a primeira visita marca tudo como visto; depois a logística responde */
+  /* 5. Minhas: a primeira visita marca tudo como visto; depois a logística responde */
   await abrir(); await nav('Minhas'); await espera(1200);
   const todas = async () => { const j = await admin('/api/solicitacoes'); return j.ativos.concat(j.demais); };
   const linhas = await todas();
@@ -142,54 +160,35 @@ const BASE = {
   await foto('v3', '.gaveta .sol-conversa-form', '.gaveta .sol-bloco-conversa');
   await page.getByRole('button', { name: 'Fechar' }).first().click(); await espera();
 
-  /* 5. Conversa e anexos */
+  /* 6. Conversa e anexos */
   await page.locator('.abas-pequenas button', { hasText: 'Abertas' }).click(); await espera(500);
   await page.locator('.sol-minha', { hasText: /Transfer/ }).first().click(); await page.waitForSelector('.gaveta-corpo'); await espera(700);
   await foto('v1', '.gaveta .sol-bloco-conversa', '.gaveta .gaveta-corpo > .aviso');
   await foto('v2', '.gaveta section[aria-label="Anexos"]');
 
-  /* 6. Pedidos bloqueados */
-  await abrir(); await page.waitForSelector('.ini-bloqueados >> text=(2)').catch(() => {});
-  await foto('q1', '.ini-bloqueados', '.sol-passo[aria-label="Assuntos"]');
-  await page.locator('.ini-bloqueados').click(); await page.waitForSelector('.blq-lista',{timeout:8000}).catch(() => {}); await espera(700);
+  /* 7. Pedidos bloqueados: lista, consulta de pedido totalmente bloqueado, parcial */
+  await abrir();
+  await foto('q1', '.lista-atalho:has-text("Pedidos bloqueados")', '.lista-atalhos');
+  await page.locator('.lista-atalho', { hasText: 'Pedidos bloqueados' }).click(); await page.waitForSelector('.blq-lista'); await espera(700);
   await foto('q2', '.blq-filtros');
-  await page.locator('.blq-item', { hasText: '900201' }).click(); await page.waitForSelector('.res-card'); await espera(900);
-  await foto('q3', '.res-card .status-destaque', '.res-card');
-
-
-  /* 6b. Consultar um pedido bloqueado (já aberto pela lista): linhas e parcial */
-  await foto('q3b', '.res-card .fatos', '.res-card .status-destaque');
-  await abrir(); await nav('Acompanhar');
-  await page.fill('#q-pedido', '900107');
-  await botao('Consultar pedido').click(); await page.waitForSelector('.res-card'); await espera(900);
-  await foto('q5', '.res-card .ocorrencia');
-  // lista com pedido em mais de uma filial
-  await abrir(); await page.locator('.ini-bloqueados').click(); await page.waitForSelector('.blq-lista'); await espera(700);
   await foto('q2b', '.blq-item:has-text("900203")', '.blq-lista');
+  await page.locator('.blq-item', { hasText: '900201' }).click(); await page.waitForSelector('.res-card, .ped-card'); await espera(900);
+  await foto('q3', '.res-card .status-destaque, .ped-card .ped-situacao', '.res-card, .ped-card');
+  await foto('q3b', '.res-card .fatos, .ped-card .fatos');
+  await consultar('900107');
+  await foto('q5', '.ocorrencia');
 
-  /* 7. Pronto para retirar */
-  await abrir(); await nav('Acompanhar');
-  await page.fill('#q-pedido', '900105');
-  await botao('Consultar pedido').click(); await page.waitForSelector('.res-card'); await espera(900);
-  await foto('p1', '.rx-retirada', '.res-card');
-  await foto('p2', '.msg-card');
-  await botao('Acompanhar este pedido').click(); await espera(500);
-
-  /* 8. Prazo de saída de hoje */
-  await abrir(); await nav('Acompanhar');
-  await page.fill('#q-pedido', '900104');
-  await botao('Consultar pedido').click(); await page.waitForSelector('.res-card'); await espera(900);
+  /* 8. Retirada e prazo de hoje */
+  await consultar('900105');
+  await foto('p1', '.rx-retirada', '.ped-card');
+  await consultar('900104');
   await foto('r1', '.rx-aviso-risco');
-  await botao('Acompanhar este pedido').click(); await espera(500);
-  await abrir(); await nav('Acompanhar');
-  await page.fill('#q-pedido', '900106');
-  await botao('Consultar pedido').click(); await page.waitForSelector('.res-card'); await espera(900);
-  console.log('TEXTO 900106:', (await page.locator('.res-card').first().innerText()).replace(/\n+/g, ' | ').slice(0, 700));
-  await foto('r2', '.res-card .status-destaque', '.res-card');
-  await abrir(); await nav('Acompanhar'); await page.waitForSelector('.seg-card'); await espera(1500);
-  await foto('r3', '[aria-label="Pedidos que você acompanha"]');
+  await consultar('900106');
+  console.log('TEXTO 900106:', (await page.locator('.ped-card').first().innerText()).replace(/\n+/g, ' | ').slice(0, 600));
+  await foto('r2', '.ped-situacao');
 
-  /* 9. Cadastro (por último: depois dele a página fica "logada") */
+  /* 9. Cadastro: aparelho NOVO (sem consultas nem acesso guardados); depois dele a página fica "logada" */
+  page = await novaPagina();
   await abrir();
   await foto('c1', '.conta-botao', '.pagina');
   await page.locator('.conta-botao').click(); await page.waitForSelector('#c-nome'); await espera(700);
@@ -198,7 +197,8 @@ const BASE = {
   await page.fill('#c-login', 'ana.vendas'); await page.fill('#c-codigo', 'codigo-exemplo-1'); await page.fill('#c-codigo2', 'codigo-exemplo-1');
   await foto('c3', '#c-login', '#c-login', false, '#c-codigo2');
   await foto('c5', '.form .dica:last-of-type', '.form .dica:last-of-type', true);
-  await page.locator('button[type="submit"]', { hasText: 'Criar meu acesso' }).click(); await page.waitForSelector('.toast', { timeout: 8000 }).catch(async () => { console.log('CADASTRO FALHOU:', (await page.locator('.erro, .aviso, [role=alert]').allInnerTexts()).join(' | ')); });
+  await page.locator('button[type="submit"]', { hasText: 'Criar meu acesso' }).click();
+  await page.waitForSelector('.toast', { timeout: 8000 }).catch(async () => { console.log('CADASTRO FALHOU:', (await page.locator('.erro, .aviso, [role=alert]').allInnerTexts()).join(' | ')); });
   await foto('c4', '.toast', '.pagina', false, null, true);
 
   fs.writeFileSync(path.join(SAIDA, 'cenas.json'), JSON.stringify(cenas, null, 1));

@@ -117,6 +117,7 @@ test('roteiro × capitulos.json: mesma ordem e mesma legenda da fala; cadastro p
     for (const x of r.cenas) {
       const fala = x.fala || x.texto;
       assert.ok(!/\d/.test(fala), 'número por extenso na fala: ' + fala);
+      assert.ok(x.texto.length <= 115, 'legenda longa demais (cabe em 3 linhas): ' + x.texto);
       assert.ok(/[.?!]$/.test(fala.trim()), 'a pontuação final conduz a pausa da voz: ' + fala);
       assert.ok(!/\b(SC9|NF|DF|PDF)\b/.test(fala), 'sigla difícil na fala (escreva como se lê): ' + fala);
     }

@@ -1,79 +1,134 @@
 {
-  "poster": "capa-v1.jpg",
+  "poster": "capa-v2.jpg",
   "capitulos": [
+    {
+      "id": "cadastro",
+      "titulo": "Como fazer o seu cadastro",
+      "arquivo": "01-cadastro-v1.mp4",
+      "duracao": 28.8,
+      "data": "2026-12-01",
+      "texto": [
+        "O cadastro é opcional. Para fazer, toque em Entrar, no alto da tela.",
+        "Escreva o seu nome e o seu e-mail da Implacil.",
+        "Escolha um login e um código com pelo menos seis caracteres. Repita o código.",
+        "Toque em Criar meu acesso. Pronto, você já entrou.",
+        "Da próxima vez, toque na aba Já tenho acesso. Se esquecer o código, peça à expedição para redefinir."
+      ]
+    },
     {
       "id": "acompanhar",
       "titulo": "Acompanhar um pedido",
-      "arquivo": "01-acompanhar-v1.mp4",
-      "duracao": 12.3,
+      "arquivo": "02-acompanhar-v2.mp4",
+      "duracao": 33.1,
       "data": "2026-12-01",
       "texto": [
-        "Para ver um pedido, toque em Acompanhar e digite o número.",
-        "Aparecem a situação e as etapas do pedido.",
-        "A mensagem para a cliente já vem pronta: copie e cole no WhatsApp."
+        "Para acompanhar um pedido, digite o número e toque em Consultar pedido.",
+        "A tela mostra a situação do pedido e as oito etapas.",
+        "Em verde, a etapa já terminou. Em azul, está em andamento. Em cinza, ainda não aconteceu.",
+        "Em Última atualização, você vê a hora do dado. Toque em Atualizar acompanhamento para buscar de novo.",
+        "Em Mais opções, está a mensagem pronta para a cliente. Toque em Copiar mensagem para a cliente e cole no WhatsApp."
+      ]
+    },
+    {
+      "id": "prioridade",
+      "titulo": "Solicitar prioridade",
+      "arquivo": "03-prioridade-v1.mp4",
+      "duracao": 24.7,
+      "data": "2026-12-01",
+      "texto": [
+        "Quando o pedido precisa de pressa, toque em Solicitar prioridade.",
+        "Escolha o motivo e o nível: Normal, Alta ou Urgente. A observação é opcional.",
+        "Toque no botão Enviar solicitação. Depois, guarde o Número para acompanhar.",
+        "Depois, toque no botão Ver em Minhas solicitações. A resposta da equipe aparece lá."
       ]
     },
     {
       "id": "o-que-voce-precisa",
-      "titulo": "O que você precisa?",
-      "arquivo": "02-o-que-voce-precisa-v1.mp4",
-      "duracao": 18.5,
+      "titulo": "Pedir ajuda",
+      "arquivo": "04-o-que-voce-precisa-v2.mp4",
+      "duracao": 29.9,
       "data": "2026-12-01",
       "texto": [
-        "No Início, digite um pedido ou cole vários.",
+        "Na aba Pedir ajuda, digite o número do pedido. Se forem vários, pode colar todos de uma vez.",
         "Depois, escolha o assunto em um dos cartões.",
-        "Só libera o que cabe na etapa. O resto fica apagado, com o motivo.",
-        "Com vários, quem não cabe fica de fora.",
-        "Envie e guarde o número do protocolo."
+        "O aplicativo só libera as opções que servem para a etapa do pedido. As outras mostram o motivo.",
+        "Com vários pedidos, os que não servem ficam de fora, e o aviso explica o motivo.",
+        "Toque em Enviar para a logística. Depois, guarde o número do protocolo."
       ]
     },
     {
       "id": "transferencia",
-      "titulo": "Transferência de peça",
-      "arquivo": "03-transferencia-v1.mp4",
-      "duracao": 17.8,
+      "titulo": "Transferência de peças",
+      "arquivo": "05-transferencia-v2.mp4",
+      "duracao": 27.3,
       "data": "2026-12-01",
       "texto": [
-        "Em Transferência e estoque, escolha filial e armazém de origem e de destino.",
-        "Busque o produto por código ou nome e veja o saldo.",
-        "Informe a quantidade. Dá para escolher o lote e adicionar outros produtos.",
-        "Revise, confira tudo e confirme o envio."
+        "Em Transferência e estoque, escolha a filial e o armazém de origem e de destino.",
+        "Pesquise o produto pelo código ou pelo nome.",
+        "Confira o saldo, digite a quantidade e, se quiser, escolha o lote.",
+        "Em Para quando, escolha hoje antes da coleta, hoje até as dezesseis horas ou amanhã. É opcional.",
+        "Toque em Revisar pedido, confira tudo e toque em Confirmar e enviar."
       ]
     },
     {
       "id": "minhas",
       "titulo": "Minhas solicitações",
-      "arquivo": "04-minhas-v1.mp4",
-      "duracao": 11.7,
+      "arquivo": "06-minhas-v2.mp4",
+      "duracao": 16.3,
       "data": "2026-12-01",
       "texto": [
-        "As respostas chegam em Minhas, com o selo Resposta nova.",
+        "As respostas chegam na tela Minhas. Aparece o selo Resposta nova.",
         "Toque na solicitação para ler a resposta.",
-        "Pedir de novo copia a solicitação, e você ajusta antes de enviar."
+        "Para repetir a solicitação, toque em Pedir de novo. Você ajusta tudo antes de enviar."
       ]
     },
     {
       "id": "conversa-e-anexos",
       "titulo": "Conversa e anexos",
-      "arquivo": "05-conversa-e-anexos-v1.mp4",
-      "duracao": 15.2,
+      "arquivo": "07-conversa-e-anexos-v2.mp4",
+      "duracao": 20.8,
       "data": "2026-12-01",
       "texto": [
-        "Aguardando você: a logística fez uma pergunta. Responda na conversa.",
-        "Pode anexar PDF ou foto. Não envie documentos pessoais.",
-        "Não resolveu? Reabra em até sete dias, no máximo duas vezes."
+        "Se aparece Aguardando você, a logística fez uma pergunta. Responda dentro da conversa.",
+        "Você pode anexar um PDF ou uma foto. Não mande documentos pessoais.",
+        "Caso o problema continue, reabra a solicitação em até sete dias. Só pode reabrir duas vezes."
       ]
     },
     {
       "id": "pedidos-bloqueados",
-      "titulo": "Pedido bloqueado",
-      "arquivo": "06-pedidos-bloqueados-v1.mp4",
-      "duracao": 14.7,
+      "titulo": "Lista de pedidos bloqueados",
+      "arquivo": "08-pedidos-bloqueados-v2.mp4",
+      "duracao": 19.3,
       "data": "2026-12-01",
       "texto": [
-        "Em Pedidos bloqueados está o que parou por crédito ou estoque.",
-        "Você pode buscar e filtrar por motivo e filial.",
-        "Só separa quando o bloqueio sair. Crédito: fale com o financeiro. Estoque: com o estoque."
+        "Em Pedidos bloqueados, você vê o que parou por crédito ou por estoque.",
+        "Pesquise um pedido ou um cliente e filtre pelo motivo e pela filial.",
+        "Os pedidos mostram o motivo, a filial e há quantos dias estão parados. Se há várias filiais, todas aparecem."
+      ]
+    },
+    {
+      "id": "consultar-bloqueado",
+      "titulo": "Consultar um pedido bloqueado",
+      "arquivo": "09-consultar-bloqueado-v1.mp4",
+      "duracao": 21.2,
+      "data": "2026-12-01",
+      "texto": [
+        "Aparece o selo Bloqueado. Quando for crédito, fale com o financeiro. Quando for estoque, fale com o estoque.",
+        "Em Linhas bloqueadas e Código do bloqueio, você vê o tamanho do bloqueio e o motivo.",
+        "Se apenas parte do pedido está bloqueada, aparece o aviso Parte do pedido está bloqueada."
+      ]
+    },
+    {
+      "id": "retirada-e-prazo",
+      "titulo": "Retirada e prazo de hoje",
+      "arquivo": "10-retirada-e-prazo-v1.mp4",
+      "duracao": 23.0,
+      "data": "2026-12-01",
+      "texto": [
+        "Quando o pedido é de retirada e já está pronto, aparece o aviso Pronto para retirar.",
+        "Para avisar a cliente, abra Mais opções e copie a mensagem pronta.",
+        "Quando o pedido pode não sair hoje, aparece o aviso Atenção ao prazo de hoje.",
+        "Quando o pedido já está pronto para despacho, a tela mostra a saída provável: hoje, na coleta."
       ]
     }
   ]

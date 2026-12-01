@@ -18,26 +18,22 @@ Aparece no topo da aba **Início** de `vendedoras.html`, em um cartão que a ven
 | `videos-servidor.js` | entrega **só** o `capitulos.json` e o que ele lista, com `Range`. Capítulo novo não precisa mexer no servidor |
 | `vendedoras-video.js` | o cartão |
 
-## O que cada capítulo cobre (versão 2 do vídeo, 10 capítulos)
+## O que cada capítulo cobre (versão 2 do vídeo, 10 capítulos, gravados sobre a interface nova: PRs #164 e #165)
 
-1. **Como fazer o seu cadastro**: botão Entrar, aba "Criar meu acesso", nome, e-mail da Implacil, login, código (mínimo seis caracteres) e repetir o código, "Criar meu acesso", "Já tenho acesso" e o que fazer se esquecer o código (pedir à expedição para redefinir). Não existe "código de uso único" no aplicativo: o código é o que a própria vendedora cria.
-2. **Acompanhar um pedido**: aba Acompanhar, situação e etapas, mensagem pronta para a cliente.
-3. **Prazo de saída de hoje**: aviso "Atenção ao prazo de hoje", "Provável saída hoje, na coleta" e o mesmo aviso em "Pedidos que você acompanha".
-4. **Pronto para retirar**: pedido de retirada já na expedição com nota fiscal e a mensagem para a cliente.
-5. **O que você precisa?**: um ou vários pedidos, cartões de assunto, opção apagada com o motivo, pedidos que ficam de fora, protocolo.
-6. **Transferência de peça**: filial e armazém de origem e destino, busca com saldo, quantidade e lote, "Para quando" (opcional), revisão e confirmação.
-7. **Minhas solicitações**: selo "Resposta nova", leitura da resposta, "Pedir de novo".
-8. **Conversa e anexos**: "Aguardando você", resposta na conversa, anexo de PDF ou foto, reabrir (sete dias, duas vezes).
-9. **Lista de pedidos bloqueados**: busca e filtros por motivo e filial; pedido com linhas em mais de uma filial.
-10. **Consultar um pedido bloqueado**: selo "Bloqueado", motivo (crédito ou estoque), quem procurar, "Linhas bloqueadas" e o aviso de bloqueio parcial.
+1. **Como fazer o seu cadastro**: o cadastro é opcional; botão Entrar, aba "Criar meu acesso", nome, e-mail da Implacil, login, código (mínimo seis caracteres), repetir o código, "Criar meu acesso", aba "Já tenho acesso" e o que fazer se esquecer o código (pedir à expedição para redefinir). Não existe "código de uso único": o código é o que a própria vendedora cria.
+2. **Acompanhar um pedido**: primeira tela, "Consultar pedido", as oito etapas (verde, azul, cinza), "Última atualização", "Atualizar acompanhamento", e a mensagem pronta para a cliente em "Mais opções".
+3. **Solicitar prioridade**: botão "Solicitar prioridade", motivo e nível (Normal, Alta, Urgente), "Enviar solicitação", "Número para acompanhar" e "Ver em Minhas solicitações".
+4. **Pedir ajuda**: um ou vários pedidos, cartões de assunto, opção apagada com o motivo, pedidos que ficam de fora, protocolo.
+5. **Transferência de peças**: filial e armazém de origem e destino, busca com saldo, quantidade e lote, "Para quando" (opcional), revisão e confirmação.
+6. **Minhas solicitações**: selo "Resposta nova", leitura da resposta, "Pedir de novo".
+7. **Conversa e anexos**: "Aguardando você", resposta na conversa, anexo de PDF ou foto, reabrir (sete dias, duas vezes).
+8. **Lista de pedidos bloqueados**: busca e filtros por motivo e filial; pedido com linhas em mais de uma filial.
+9. **Consultar um pedido bloqueado**: selo "Bloqueado", crédito ou estoque (quem procurar), "Linhas bloqueadas", "Código do bloqueio" e o aviso de bloqueio parcial.
+10. **Retirada e prazo de hoje**: "Pronto para retirar" (mensagem em "Mais opções"), "Atenção ao prazo de hoje" e a saída provável "hoje, na coleta".
 
-Não há capítulo sobre: Exportar, modelos rápidos e os formulários antigos. Não existe "mensagem pronta para a cliente" no pedido bloqueado (só no andamento e na retirada), por isso o vídeo não promete isso.
+Não há capítulo sobre: Exportar, modelos rápidos, "Pedidos que você acompanha", "Ver histórico" e os formulários completos. O pedido bloqueado não tem "mensagem pronta para a cliente" (só o andamento e a retirada têm), por isso o vídeo não promete isso.
 
-**Pendências ao gravar (leia antes de regravar):**
-- As telas desta versão foram gravadas ANTES da revisão de usabilidade da página das vendedoras. Depois que a interface nova estiver na `main`, regrave tudo com `bash videos/fonte/regravar.sh --nova-versao` (e ajuste, em `gravar.cjs`, os seletores que a tela nova mudou).
-- O capítulo 2 (Acompanhar um pedido) deve ser regravado depois que a branch `feat/rastreio-central` entrar na `main` (os nomes das etapas mudam para "Pedido recebido", "Aguardando faturamento", "Faturado", e etapas deduzidas aparecem como "Concluída (deduzida...)").
-
-Se uma tela mudar e um capítulo ficar errado, regrave o capítulo (veja abaixo).
+**Quando a tela mudar:** rode `bash videos/fonte/regravar.sh --nova-versao` (regrava telas, voz e vídeos de uma vez) e ajuste em `gravar.cjs` os seletores que a tela nova mudou. Confira também a fala: ela cita os nomes dos botões.
 
 ## Como a fala é feita (e como evitar fala embolada)
 
@@ -52,10 +48,10 @@ Se uma tela mudar e um capítulo ficar errado, regrave o capítulo (veja abaixo)
 ```bash
 # Node 18+, ffmpeg, Playwright com Chromium (Node e Python)
 pip install piper-tts
-python3 -m piper.download_voices pt_BR-faber-medium   # rode fora do repositório; dados da voz em CC0 (ver MODEL_CARD)
+bash videos/fonte/regravar.sh        # baixa a voz sozinho na primeira vez (fora do repositório, em /tmp/sc9-vozes)
 ```
 
-O modelo de voz (~60 MB) **não** vai para o repositório.
+Voz à mão, sem o script: `python3 -m piper.download_voices pt_BR-faber-medium` (dados da voz em CC0, ver MODEL_CARD). O modelo de voz (~60 MB) **não** vai para o repositório.
 
 ## Acrescentar um capítulo
 
@@ -69,19 +65,19 @@ NODE_PATH=$(npm root -g) node videos/fonte/gravar.cjs /tmp/quadros
 python3 videos/fonte/montar.py /tmp/quadros --voz /caminho/pt_BR-faber-medium.onnx
 ```
 
-O `montar.py` **pula** os capítulos cujo MP4 já existe (reconhece por `id` + `versao`, o número no começo do nome não importa), grava só o novo e atualiza o `capitulos.json` a cada capítulo, na ordem do roteiro. Não mude o `id` de um capítulo e não tire capítulo do roteiro (a entrada dele continua na lista). A capa comporta até uns 9 capítulos.
+O `montar.py` **pula** os capítulos cujo MP4 já existe (reconhece por `id` + `versao`, o número no começo do nome não importa), grava só o novo e atualiza o `capitulos.json` a cada capítulo, na ordem do roteiro. Não mude o `id` de um capítulo e não tire capítulo do roteiro (a entrada dele continua na lista). A capa comporta até uns 12 capítulos.
 
 O `gravar.cjs` refaz **todas** as capturas: se uma tela antiga mudou e o script parar nela, ajuste aquele passo (isso não regrava MP4 antigo).
 
 5. **Assista** ao vídeo novo e olhe as telas em `/tmp/quadros`. Confira que o destaque está no lugar certo.
 6. `node --test tests/*.test.cjs`, branch e PR.
 
-Detalhes: os capítulos antigos mostram "Capítulo N de M" com o total da época; isso não é atualizado (para atualizar, só regravando). A capa lista os capítulos: para uma capa nova, troque `poster` no `capitulos.json` para `capa-v2.jpg` e rode o `montar.py` (a antiga fica).
+Detalhes: os capítulos antigos mostram "Capítulo N de M" com o total da época; isso não é atualizado (para atualizar, só regravando). A capa lista os capítulos: para uma capa nova, troque `CAPA` no `montar.py` para `capa-v3.jpg` e rode o `montar.py` (a antiga fica).
 
 ## Regravar um capítulo
 
-Aumente a `versao` dele no `roteiro.json` e rode os dois comandos. Sai um arquivo novo (`...-v2.mp4`), o antigo continua na pasta e a entrada do `capitulos.json` passa a apontar para o novo. Não reaproveite nome: os aparelhos guardam o MP4 por até 1 dia.
+Aumente a `versao` dele no `roteiro.json` (ou use `--nova-versao` para todos) e rode `bash videos/fonte/regravar.sh` (ou os dois comandos acima). Sai um arquivo novo (`...-v2.mp4`), o antigo continua na pasta e a entrada do `capitulos.json` passa a apontar para o novo. Não reaproveite nome: os aparelhos guardam o MP4 por até um ano (cache imutável).
 
 ## Tamanho
 
-Os 6 capítulos mais a capa somam cerca de 2,5 MB. O teste `tests/video-vendedoras.test.cjs` reprova se o que está em uso passar de 6 MB.
+Os 10 capítulos mais a capa somam cerca de 4 MB (cada capítulo 0,3 a 0,7 MB; o aparelho só baixa o capítulo em que ela toca; nomes com `-vN` têm cache de um ano e imutável no servidor). O teste `tests/video-vendedoras.test.cjs` reprova se o que está em uso passar de 6 MB.
