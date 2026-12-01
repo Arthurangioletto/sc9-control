@@ -79,15 +79,21 @@ test('anexos (regras puras): tipo pelos primeiros bytes, tamanho, nome só como 
   A.marcarRemovidos(linhas, ['x'], t0); assert.deepEqual(A.vencidos(linhas, t0), []); assert.equal(A.totalGuardado(linhas), 7);
 });
 
-async function subir() {
+async function subir({ comAtraso } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sc9-onda3-'));
   for (const f of fs.readdirSync(RAIZ)) if (/\.(js|html|css|json)$/.test(f)) fs.copyFileSync(path.join(RAIZ, f), path.join(dir, f));
   delete process.env.SUPABASE_URL; delete process.env.SUPABASE_SERVICE_KEY; delete process.env.RENDER;
   process.env.PORT = '0'; process.env.APP_PASSWORD = crypto.randomUUID(); process.env.SESSION_SECRET = crypto.randomUUID(); process.env.NODE_ENV = 'test';
+  if (comAtraso) { // imita a demora do Supabase na leitura das solicitações (o disco local responde na hora e esconde a corrida)
+    const arq = path.join(dir, 'server.js'), fonte = fs.readFileSync(arq, 'utf8'), alvo = 'async function objLoad(name, { fresh = false } = {}) {';
+    assert.ok(fonte.includes(alvo));
+    fs.writeFileSync(arq, fonte.replace(alvo, alvo + ' if (global.__atrasoLeitura && name === "solicitacoes-vendedoras.json") await new Promise((r) => setTimeout(r, global.__atrasoLeitura));'));
+  }
   const server = require(path.join(dir, 'server.js'));
   if (!server.listening) await new Promise((r) => server.once('listening', r));
   const base = 'http://127.0.0.1:' + server.address().port;
   const call = async (url, body, { cookie, token, headers } = {}) => {
+    if (body && /solicitacao\/anexo\?/.test(url)) headers = Object.assign({ 'X-Sc9-Solic': body.id }, headers);
     const r = await fetch(base + url, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', 'X-Sc9-App': '1', ...(cookie ? { Cookie: cookie } : {}), ...(token ? { 'X-Vend-Token': token } : {}), ...headers }, body: body ? JSON.stringify(body) : undefined });
     const buf = Buffer.from(await r.arrayBuffer()); let data = {}; try { data = JSON.parse(buf.toString()); } catch (e) { /* arquivo */ }
     return { status: r.status, data, buf, headers: r.headers };
@@ -96,7 +102,7 @@ async function subir() {
   const admin = await login({ password: process.env.APP_PASSWORD });
   const k = (await call('/api/vendedoras-link', { acao: 'gerar' }, { cookie: admin })).data.token;
   const U = (rota) => '/api/vendedoras/' + rota + (rota.includes('?') ? '&' : '?') + 'k=' + encodeURIComponent(k);
-  return { call, login, admin, U, data: path.join(dir, 'data'), fechar: () => new Promise((r) => server.close(r)) };
+  return { call, login, admin, U, base, data: path.join(dir, 'data'), fechar: () => new Promise((r) => server.close(r)) };
 }
 
 test('servidor: conversa e anexo de ponta a ponta; só a dona e a equipe; fora do JSON; limite de 3; limpeza aos 90 dias', async () => {
@@ -157,6 +163,78 @@ test('servidor: com login, o id sozinho não basta; anexo velho é apagado e res
     assert.ok(!fs.existsSync(path.join(data, 'solic-anexo-' + anexo + '.json')), 'conteúdo apagado');
     assert.equal((await call('/api/solicitacoes/anexo?id=' + id + '&anexo=' + anexo, null, { cookie: admin })).status, 410);
   } finally { await fechar(); }
+});
+
+test('servidor: envio abandonado ou sem dona não prende vaga; anexos não gastam a cota dos avisos; sem login não vê conversa; equipe apaga anexo', async () => {
+  const { call, admin, U, base, data, fechar } = await subir();
+  try {
+    const id = (await call(U('solicitacao'), { tipo: 'outro', texto: 'preciso de ajuda aqui', pedidoPor: 'Gi QA' })).data.linha.id;
+    const url = new URL(base + U('solicitacao/anexo'));
+    // abandona o envio em momentos diferentes (antes e no meio do corpo), mais vezes do que há vagas
+    for (let i = 0; i < 5; i++) await new Promise((ok) => {
+      const r = require('node:http').request(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Sc9-App': '1', 'X-Sc9-Solic': id, 'Content-Length': 5000 } });
+      r.on('error', () => {}); r.write('{"id":"'); setTimeout(() => { r.destroy(); setTimeout(ok, 60); }, i % 2 ? 0 : 40);
+    });
+    const depois = await call(U('solicitacao/anexo'), { id, ids: [id], nome: 'a.pdf', base64: PDF });
+    assert.equal(depois.status, 200, JSON.stringify(depois.data));
+    assert.equal((await call(U('solicitacao/anexo'), { id, ids: [id], base64: PDF }, { headers: { 'X-Sc9-Solic': 'outro' } })).status, 404);
+    for (let i = 0; i < 10; i++) await call(U('solicitacao/anexo'), { id, ids: [id], base64: 'x' });
+    const aviso = await call(U('aviso'), { pedido: '355386', tipo: 'endereco', texto: 'mudou o endereço de entrega', pedidoPor: 'Gi QA' });
+    assert.notEqual(aviso.status, 429, 'anexos não podem travar os avisos');
+    // equipe apaga o anexo: o conteúdo some e a vendedora vê que foi apagado
+    const anexo = depois.data.linha.anexos[0].id;
+    const ap = await call('/api/solicitacoes', { acao: 'apagar_anexo', id, anexo }, { cookie: admin });
+    assert.equal(ap.status, 200, JSON.stringify(ap.data)); assert.ok(!fs.existsSync(path.join(data, 'solic-anexo-' + anexo + '.json')));
+    // solicitação com login vista só pelo id
+    const conta = (await call(U('conta'), { acao: 'criar', nome: 'Bia QA', login: 'bia.qa', email: 'bia.qa@implacil.com.br', codigo: 'codigo-bia-qa-9' })).data.token;
+    const idB = (await call(U('solicitacao'), { tipo: 'outro', texto: 'assunto com login' }, { token: conta })).data.linha.id;
+    await call(U('solicitacao/conversa'), { id: idB, acao: 'mensagem', texto: 'segredo da conversa' }, { token: conta });
+    const semToken = (await call(U('solicitacoes?ids=' + idB))).data;
+    assert.equal(semToken.ativas[0].precisaEntrar, true); assert.ok(!JSON.stringify(semToken).includes('segredo da conversa'));
+    assert.ok(JSON.stringify((await call(U('solicitacoes'), null, { token: conta })).data).includes('segredo da conversa'));
+  } finally { await fechar(); }
+});
+
+test('servidor: com leitura lenta, desistir com o corpo já enviado ou no meio do download não prende vaga', async () => {
+  const { call, U, base, fechar } = await subir({ comAtraso: true });
+  const http = require('node:http');
+  // manda o pedido inteiro e desconecta enquanto o servidor ainda está lendo o armazenamento
+  const desistir = (rota, corpo, cab) => new Promise((ok) => {
+    const txt = JSON.stringify(corpo);
+    const r = http.request(new URL(base + U(rota)), { method: 'POST', agent: false, headers: Object.assign({ 'Content-Type': 'application/json', 'X-Sc9-App': '1', 'Content-Length': Buffer.byteLength(txt) }, cab) });
+    r.on('error', () => {}); r.end(txt); setTimeout(() => { r.destroy(); setTimeout(ok, 30); }, 80);
+  });
+  try {
+    const ids = [];
+    for (let i = 0; i < 4; i++) ids.push((await call(U('solicitacao'), { tipo: 'outro', texto: 'preciso de ajuda aqui ' + i, pedidoPor: 'Gi QA' })).data.linha.id);
+    const primeiro = await call(U('solicitacao/anexo'), { id: ids[3], ids, nome: 'a.pdf', base64: PDF });
+    assert.equal(primeiro.status, 200, JSON.stringify(primeiro.data));
+    global.__atrasoLeitura = 300;
+    for (let i = 0; i < 3; i++) await desistir('solicitacao/anexo', {}, { 'X-Sc9-Solic': ids[i] });
+    for (let i = 0; i < 6; i++) await desistir('solicitacao/anexo-baixar', { id: ids[3], ids, anexo: primeiro.data.linha.anexos[0].id }, {});
+    await new Promise((r) => setTimeout(r, 900));
+    global.__atrasoLeitura = 0;
+    for (const id of [ids[0], ids[3]]) { const r = await call(U('solicitacao/anexo'), { id, ids, nome: 'b.pdf', base64: PDF }); assert.equal(r.status, 200, JSON.stringify(r.data)); }
+    assert.equal((await call(U('solicitacao/anexo-baixar'), { id: ids[3], ids, anexo: primeiro.data.linha.anexos[0].id })).status, 200);
+  } finally { global.__atrasoLeitura = 0; await fechar(); }
+});
+
+test('teto geral de mensagens não impede responder quando a logística espera; o erro não culpa a vendedora', () => {
+  let r = nova([], { pedidoPor: 'Bia QA' }); const id = r.resultado.id;
+  let cheio = r;
+  for (let n = 0; n < 15; n++) { // 15 vendedoras com 40 mensagens cada = 600 no dia
+    cheio = nova(cheio.linhas, { pedidoPor: 'Outra ' + n });
+    cheio.linhas.find((l) => l.id === cheio.resultado.id).mensagens = Array.from({ length: 40 }, (_, i) => ({ id: 'm' + n + '-' + i, em: new Date(t0).toISOString(), de: 'vendedora', autor: 'Outra ' + n, texto: 'x' }));
+  }
+  assert.match(agir(cheio.linhas, { acao: 'mensagem_vendedora', id, texto: 'oi' }).erro, /mensagens demais hoje/);
+  r = agir(cheio.linhas, { acao: 'mensagem', id, texto: 'Qual a nota?', pedirResposta: true }, 'm');
+  assert.ok(!agir(r.linhas, { acao: 'mensagem_vendedora', id, texto: 'é a 123' }).erro);
+});
+
+test('cota geral de anexos: teto diário em bytes e teto somando todos os nomes sem login', () => {
+  const em = new Date(t0).toISOString(), muitos = [{ conta: '', anexos: Array.from({ length: A.MAX_SEM_LOGIN_DIA }, () => ({ em, tamanho: 10 })) }];
+  assert.match(A.erroDeCotaGeral(muitos, { conta: '' }, 10, t0), /sem login/); assert.equal(A.erroDeCotaGeral(muitos, { conta: 'gi' }, 10, t0), '');
+  assert.match(A.erroDeCotaGeral([{ conta: 'x', anexos: [{ em, tamanho: A.MAX_BYTES_DIA }] }], { conta: 'gi' }, 1, t0), /hoje/);
 });
 
 test('telas: conversa e anexos nos dois lados, aviso de documento sensível e nada de HTML cru', () => {

@@ -11,6 +11,8 @@
     for (const f of filhos.flat()) if (f != null) el.appendChild(typeof f === 'string' ? root.document.createTextNode(f) : f);
     return el;
   };
+  // "Nova" é a que ninguém olhou: aprovação marcada pela própria equipe não volta a contar
+  const ehNova = (l) => l.status === 'recebida' || (l.status === 'aguardando_aprovacao' && !l.primeiraRespostaEm);
   const VAZIO = { tipo: '', status: '', area: '', atrasadas: false, q: '', vista: 'ativas', kpi: '' };
   const u = { ctx: null, aba: '', dados: null, erro: '', carregando: false, filtro: Object.assign({}, VAZIO), aberta: null, gavAnim: null, resp: {}, interno: {}, msg: {}, esperar: {}, salvando: '', vistos: null, novos: new Set(), dash: null, dashErro: '', dias: 30, dashCarregando: false, assinatura: '' };
   const num = (n) => (n == null ? '—' : Number(n).toLocaleString('pt-BR'));
@@ -66,7 +68,8 @@
         ativa ? h('label', { class: 'sol-check', for: id + '-e' }, h('input', { id: id + '-e', type: 'checkbox', checked: Boolean(u.esperar[l.id]), onchange: (ev) => { u.esperar[l.id] = ev.target.checked; } }), h('span', { text: 'Esperar a resposta dela (status "Aguardando a vendedora")' })) : null,
         h('button', { class: 'btn peq', type: 'button', disabled: ocupado, onclick: () => enviarMensagem(l) }, ic('enviar'), 'Enviar mensagem'))),
     (l.anexos || []).length ? h('div', null, h('p', { class: 'bloco-titulo', text: 'Anexos da vendedora' }),
-      S.listaAnexos(l.anexos, (a) => h('a', { class: 'btn peq', href: '/api/solicitacoes/anexo?id=' + encodeURIComponent(l.id) + '&anexo=' + encodeURIComponent(a.id), download: '', 'aria-label': 'Baixar ' + a.nome }, ic('baixar'), 'Baixar')),
+      S.listaAnexos(l.anexos, (a) => [h('a', { class: 'btn peq', href: '/api/solicitacoes/anexo?id=' + encodeURIComponent(l.id) + '&anexo=' + encodeURIComponent(a.id), download: '', 'aria-label': 'Baixar ' + a.nome }, ic('baixar'), 'Baixar'),
+        h('button', { class: 'btn peq fantasma perigo', type: 'button', disabled: ocupado, 'aria-label': 'Apagar o anexo ' + a.nome, onclick: () => { if (root.confirm('Apagar este anexo de vez? Não dá para desfazer.')) agir(l, { acao: 'apagar_anexo', anexo: a.id }, 'Anexo apagado.'); } }, ic('fechar'), 'Apagar')]),
       h('p', { class: 'dica', text: 'Arquivo enviado de fora: abra só o que fizer sentido para o pedido.' })) : null];
   }
 
@@ -94,7 +97,7 @@
     const f = u.filtro, ate = S.ATIVOS, q = S.norm(f.q).split(/\s+/).filter(Boolean);
     let lista = f.vista === 'ativas' ? u.dados.ativos : f.vista === 'encerradas' ? u.dados.demais : todas();
     lista = lista.filter((l) => (!f.tipo || l.tipo === f.tipo) && (!f.status || l.status === f.status) && (!f.area || l.area === f.area) && (!f.atrasadas || l.atrasada)
-      && (f.kpi !== 'novas' || (l.status === 'recebida' || l.status === 'aguardando_aprovacao')) && (f.kpi !== 'urgentes' || (l.prioridade === 'urgente' && ate.includes(l.status))) && (f.kpi !== 'tempo' || (cancelaOuSegura(l) && l.aTempo && ate.includes(l.status))));
+      && (f.kpi !== 'novas' || (ehNova(l))) && (f.kpi !== 'urgentes' || (l.prioridade === 'urgente' && ate.includes(l.status))) && (f.kpi !== 'tempo' || (cancelaOuSegura(l) && l.aTempo && ate.includes(l.status))));
     if (q.length) { lista = lista.filter((l) => { const t = haystack(l); return q.every((p) => t.includes(p)); }); }
     return lista;
   }
@@ -102,7 +105,7 @@
 
   /* ---------- Caixa de entrada ---------- */
   function kpisCaixa() {
-    const at = u.dados.ativos, n = { novas: at.filter((l) => l.status === 'recebida' || l.status === 'aguardando_aprovacao').length, urgentes: at.filter((l) => l.prioridade === 'urgente').length, atras: at.filter((l) => l.atrasada).length, tempo: at.filter((l) => cancelaOuSegura(l) && l.aTempo).length };
+    const at = u.dados.ativos, n = { novas: at.filter((l) => ehNova(l)).length, urgentes: at.filter((l) => l.prioridade === 'urgente').length, atras: at.filter((l) => l.atrasada).length, tempo: at.filter((l) => cancelaOuSegura(l) && l.aTempo).length };
     const k = (id, icone, rot, valor, urg) => h('button', { class: 'kpi' + (urg && valor ? ' urg' : '') + (u.filtro.kpi === id ? ' ativo' : ''), type: 'button', 'aria-pressed': String(u.filtro.kpi === id), onclick: () => { u.filtro.kpi = u.filtro.kpi === id ? '' : id; if (id === 'atras') u.filtro.atrasadas = !u.filtro.atrasadas; u.filtro.vista = 'ativas'; redesenhar(); } }, ic(icone), h('b', { text: String(valor) }), h('span', { text: rot }));
     return h('div', { class: 'kpis sol-kpis4' },
       k('novas', 'caixaEntrada', 'Novas (ninguém viu)', n.novas, true), k('urgentes', 'raio', 'Urgentes', n.urgentes, true),
@@ -142,7 +145,7 @@
   const contagemTxt = () => { const n = filtradas().length; return n + (algumFiltro() ? ' de ' + (u.filtro.vista === 'ativas' ? u.dados.ativos.length : todas().length) : '') + (n === 1 ? ' solicitação' : ' solicitações'); };
   function telaCaixa() {
     if (!u.dados) return u.erro ? h('div', { class: 'erro', role: 'alert' }, ic('alerta'), u.erro) : C.esqueleto(3);
-    const novas = u.dados.ativos.filter((l) => l.status === 'recebida' || l.status === 'aguardando_aprovacao').length;
+    const novas = u.dados.ativos.filter((l) => ehNova(l)).length;
     return [u.erro ? h('div', { class: 'erro', role: 'alert' }, ic('alerta'), u.erro) : null,
       novas ? h('section', { class: 'alerta-sc9', role: 'status' }, h('div', { class: 'bola' }, ic('caixaEntrada')), h('div', { class: 'meio' }, h('h2', { text: novas === 1 ? '1 solicitação nova das vendedoras' : novas + ' solicitações novas das vendedoras' }), h('p', { text: 'Ninguém da logística olhou ainda. Cancelar e segurar pedido têm prazo curto.' })), h('button', { class: 'btn peq', type: 'button', onclick: () => { u.filtro = Object.assign({}, VAZIO, { kpi: 'novas' }); redesenhar(); } }, ic('lista'), 'Ver as novas')) : null,
       kpisCaixa(),
@@ -191,7 +194,7 @@
           h('div', null, h('label', { class: 'rotulo', for: 'si-' + l.id, text: 'Comentário interno (só a equipe vê)' }), h('textarea', { id: 'si-' + l.id, class: 'entrada', maxlength: '300', placeholder: 'Ex.: falei com o estoque, falta 1 item.', oninput: (ev) => { u.interno[l.id] = ev.target.value; } }, u.interno[l.id] || ''),
             h('button', { class: 'btn peq', type: 'button', style: 'margin-top:8px', disabled: ocupado, onclick: async () => { const tx = (u.interno[l.id] || '').trim(); if (!tx) return C.toast('Escreva o comentário.', 'erro'); if (await agir(l, { acao: 'interno', texto: tx }, 'Comentário salvo.')) delete u.interno[l.id]; } }, ic('comentario'), 'Salvar comentário')),
           h('div', null, h('p', { class: 'bloco-titulo', text: 'Histórico' }), h('ol', { class: 'hist', 'aria-label': 'Histórico' }, (l.historico || []).slice().reverse().map((x) => h('li', { class: x.acao === 'interno' ? 'interno' : '' },
-            h('span', { class: 'hora', text: C.dataHora(x.em) }), ' ', h('b', { text: (S.ACAO[x.acao] || x.acao === 'criado' ? 'Pedida' : x.acao) + (x.acao === 'status' && x.status ? ': ' + (S.STATUS[x.status] || x.status) : x.acao === 'prioridade' && x.prioridade ? ': ' + (S.PRIORIDADE[x.prioridade] || x.prioridade) : x.acao === 'area' && x.area ? ': ' + (S.AREAS[x.area] || x.area) : '') }), x.por ? h('span', { class: 'quem', text: ' · ' + x.por }) : null, x.texto ? ' · ' + x.texto : '')))))) ];
+            h('span', { class: 'hora', text: C.dataHora(x.em) }), ' ', h('b', { text: (x.acao === 'criado' ? 'Pedida' : S.ACAO[x.acao] || x.acao) + (x.acao === 'status' && x.status ? ': ' + (S.STATUS[x.status] || x.status) : x.acao === 'prioridade' && x.prioridade ? ': ' + (S.PRIORIDADE[x.prioridade] || x.prioridade) : x.acao === 'area' && x.area ? ': ' + (S.AREAS[x.area] || x.area) : '') }), x.por ? h('span', { class: 'quem', text: ' · ' + x.por }) : null, x.texto ? ' · ' + x.texto : '')))))) ];
   }
 
   /* ---------- Dashboard ---------- */
@@ -271,6 +274,6 @@
     return aba === 'solic' ? telaCaixa() : telaDash();
   }
   const gavetaAberta = () => (u.aberta && u.dados ? todas().find((x) => x.id === u.aberta) : null);
-  const contagem = () => (u.dados ? u.dados.ativos.filter((l) => l.status === 'recebida' || l.status === 'aguardando_aprovacao').length : 0);
+  const contagem = () => (u.dados ? u.dados.ativos.filter((l) => ehNova(l)).length : 0);
   root.SolicitacoesUI = { tela, gaveta: () => { const l = gavetaAberta(); return l && (u.aba === 'solic' || u.aba === 'dash') ? gaveta(l) : []; }, contagem, abrir: (id) => { u.aberta = id; u.gavAnim = null; } };
 })(window);

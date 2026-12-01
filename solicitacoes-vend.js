@@ -349,7 +349,7 @@
     r.anexando = true; r.erroAnexo = ''; redesenhar();
     try {
       const pronto = await prepararArquivo(arquivo);
-      await cfg.api('/api/vendedoras/solicitacao/anexo', { method: 'POST', body: comIds(l, { nome: arquivo.name, base64: await emBase64(pronto) }) });
+      await cfg.api('/api/vendedoras/solicitacao/anexo', { method: 'POST', cabecalhos: { 'X-SC9-Solic': l.id }, body: comIds(l, { nome: arquivo.name, base64: await emBase64(pronto) }) });
       C.toast('Arquivo anexado.'); await depoisDeAgir(l);
     } catch (x) { r.erroAnexo = x.message; }
     r.anexando = false; redesenhar();
@@ -359,6 +359,7 @@
     catch (x) { C.toast(x.message, 'erro'); }
   }
   function blocoConversa(l) {
+    if (l.precisaEntrar) return h('p', { class: 'aviso' }, ic('info'), 'Esta solicitação é do seu login. Entre com o seu acesso para ver a conversa e os anexos.');
     const r = rasc(l.id), ativa = S.ATIVOS.includes(l.status), reabre = !ativa && l.podeReabrir, id = 'sv-msg-' + l.id;
     return h('section', { class: 'sol-bloco-conversa', 'aria-label': 'Conversa com a logística' }, h('p', { class: 'bloco-titulo', text: 'Conversa com a logística' }), S.listaMensagens(l.mensagens, 'vendedora'),
       ativa || reabre ? h('form', { class: 'sol-conversa-form', novalidate: true, onsubmit: (ev) => { ev.preventDefault(); conversar(l, reabre ? 'reabrir' : 'mensagem'); } },
@@ -370,6 +371,7 @@
         : h('p', { class: 'dica', text: 'Conversa encerrada. Se precisar de algo, faça uma solicitação nova.' }));
   }
   function blocoAnexos(l) {
+    if (l.precisaEntrar) return null;
     const r = rasc(l.id), ativa = S.ATIVOS.includes(l.status), lista = l.anexos || [], id = 'sv-anexo-' + l.id;
     const podeEnviar = ativa && lista.length < S.MAX_ANEXOS && !(e.lista && e.lista.anexosAtivos === false);
     if (!lista.length && !podeEnviar) return null;

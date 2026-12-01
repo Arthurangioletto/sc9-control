@@ -347,6 +347,12 @@ function readJsonBody(req) {
   return new Promise((resolve, reject) => {
     let size = 0, estourou = false;
     const chunks = [];
+    // quem desiste (antes ou durante o envio) tem de encerrar a leitura: sem isto a promessa ficava pendurada para sempre
+    // vale também quando o corpo chegou inteiro mas ninguém o leu (readableEnded falso)
+    const desistiu = () => { if (!req.readableEnded) { estourou = true; chunks.length = 0; reject(new Error("envio interrompido")); } };
+    if (req.aborted || (req.destroyed && !req.readableEnded)) return desistiu();
+    req.on("aborted", desistiu);
+    req.on("close", desistiu);
     req.on("data", (chunk) => {
       if (estourou) return;
       size += chunk.length;
@@ -1616,8 +1622,11 @@ const armazensCache = { efetiva: null, em: 0, carregando: null };
 const ARMAZENS_TTL_MS = 60 * 1000;
 // Anexos das solicitações (solicitacoes-anexos.js). No Render sem Supabase o disco some a cada publicação: aí o envio fica desligado.
 const anexosAtivos = () => usingSupabase || !process.env.RENDER;
-const MAX_ENVIOS_DE_ANEXO_JUNTOS = 2; // cada envio ocupa vários MB de memória
-let enviosDeAnexo = 0, anexosLimposEm = 0;
+const MAX_ENVIOS_DE_ANEXO_JUNTOS = 3; // cada envio ocupa vários MB de memória; no máximo 1 por solicitação
+const PRAZO_DO_ENVIO_MS = 90 * 1000; // corpo lento não segura a vaga
+const MAX_DOWNLOADS_DE_ANEXO_JUNTOS = 4;
+const enviosDeAnexo = new Map(); // solicitação -> ficha do envio que ocupa a vaga
+let downloadsDeAnexo = 0, anexosLimposEm = 0;
 async function limparAnexosVencidos(forcar) {
   if (!forcar && Date.now() - anexosLimposEm < 60 * 60 * 1000) return 0;
   anexosLimposEm = Date.now();
@@ -2270,8 +2279,16 @@ async function handleApi(req, res, pathname) {
   };
 
   // Etapa do pedido (nao_separado ... despachado, nao_achado) e o aviso de "ainda dá tempo / já andou" para o cancelar/segurar: só acrescentados ao rastreio, que não muda.
-  const entregarAnexo = async (resposta, linha, anexo) => {
+  const entregarAnexo = async (resposta, linha, anexo, daEquipe) => {
     const A = require("./solicitacoes-anexos.js");
+    if (resposta.destroyed || resposta.req.socket.destroyed) return; // quem desistiu não ocupa vaga (o "close" já passou)
+    // a equipe tem 2 vagas a mais: leitores lentos pelo link não deixam a logística sem baixar
+    if (downloadsDeAnexo >= MAX_DOWNLOADS_DE_ANEXO_JUNTOS + (daEquipe ? 2 : 0)) return sendJson(resposta, 429, { error: "Há muitos arquivos sendo baixados agora. Tente de novo em instantes." });
+    downloadsDeAnexo++;
+    let solta = false, prazo = null;
+    const soltar = () => { if (!solta) { solta = true; downloadsDeAnexo--; clearTimeout(prazo); } };
+    prazo = setTimeout(() => { soltar(); resposta.destroy(); }, PRAZO_DO_ENVIO_MS);
+    resposta.once("close", soltar);
     const guardado = anexo.removidoEm ? null : await objLoad(A.nomeDoObjeto(anexo.id));
     if (!guardado || !guardado.b64) return sendJson(resposta, 410, { error: "Este anexo não está mais guardado (os arquivos ficam " + A.DIAS_RETENCAO + " dias)." });
     const bytes = Buffer.from(guardado.b64, "base64");
@@ -2527,21 +2544,29 @@ async function handleApi(req, res, pathname) {
       if (rotaDaDona) {
         const SS = require("./solicitacoes-store.js"), A = require("./solicitacoes-anexos.js");
         const enviando = rotaDaDona === "anexo";
-        if (limiteVendedoras((enviando ? "va|" : rotaDaDona === "conversa" ? "vcv|" : "vab|") + ip, enviando ? 12 : rotaDaDona === "conversa" ? 30 : 40, 10 * 60 * 1000)) return sendJson(res, 429, { error: "Muitas tentativas em pouco tempo. Aguarde alguns minutos." });
+        if (limiteVendedoras((enviando ? "vanx|" : rotaDaDona === "conversa" ? "vconv|" : "vbaixa|") + ip, enviando ? 12 : rotaDaDona === "conversa" ? 30 : 40, 10 * 60 * 1000)) return sendJson(res, 429, { error: "Muitas tentativas em pouco tempo. Aguarde alguns minutos." });
+        const naoAchada = () => sendJson(res, 404, { error: "Solicitação não encontrada neste aparelho. Se ela é do seu login, entre com o seu acesso." });
+        let vaga = "", prazo = null;
+        const ficha = {};
+        const soltarVaga = () => { if (vaga && enviosDeAnexo.get(vaga) === ficha) enviosDeAnexo.delete(vaga); };
         if (enviando) {
           if (!anexosAtivos()) return sendJson(res, 503, { error: "O envio de anexos está desligado neste servidor. Mande o arquivo direto para a logística." });
           if (req.headers["content-encoding"]) return sendJson(res, 415, { error: "Envie o arquivo sem compressão." });
-          if (enviosDeAnexo >= MAX_ENVIOS_DE_ANEXO_JUNTOS) return sendJson(res, 429, { error: "Há outros arquivos sendo enviados agora. Tente de novo em instantes." });
-          enviosDeAnexo++;
+          // a dona é conferida ANTES de ler o arquivo (o código vem no cabeçalho): quem não tem uma solicitação não ocupa vaga
+          const doCabecalho = String(req.headers["x-sc9-solic"] || "").slice(0, 40), contaAntes = await contaDoToken(req);
+          if (!(await solicLinhas()).some((l) => l.id === doCabecalho && SS.podeAcessar(l, new Set([doCabecalho]), contaAntes && contaAntes.login))) return naoAchada();
+          if (enviosDeAnexo.has(doCabecalho) || enviosDeAnexo.size >= MAX_ENVIOS_DE_ANEXO_JUNTOS) return sendJson(res, 429, { error: "Há outros arquivos sendo enviados agora. Tente de novo em instantes." });
+          vaga = doCabecalho; enviosDeAnexo.set(vaga, ficha);
         }
         try {
           let corpo;
-          try { corpo = await readJsonBody(req); } catch (e) { return sendJson(res, 400, { error: e.message }); }
+          if (enviando) prazo = setTimeout(() => { soltarVaga(); req.destroy(); }, PRAZO_DO_ENVIO_MS); // a vaga não depende só de um evento
+          try { corpo = await readJsonBody(req); } catch (e) { return sendJson(res, 400, { error: e.message }); } finally { if (prazo) clearTimeout(prazo); }
           const id = String((corpo && corpo.id) || "").slice(0, 40);
           const ids = new Set((Array.isArray(corpo && corpo.ids) ? corpo.ids : []).slice(0, 100).map((x) => String(x).slice(0, 40)));
           const conta = await contaDoToken(req);
           const dela = (linhas) => linhas.find((l) => l.id === id && SS.podeAcessar(l, ids, conta && conta.login));
-          const naoAchada = () => sendJson(res, 404, { error: "Solicitação não encontrada neste aparelho. Se ela é do seu login, entre com o seu acesso." });
+          if (enviando && id !== vaga) return naoAchada();
           const antes = await solicLinhas(), linha = dela(antes);
           if (!linha) return naoAchada();
           const gravar = async (acao) => {
@@ -2571,15 +2596,22 @@ async function handleApi(req, res, pathname) {
           const impedimento = SS.erroParaAnexar(antes, linha, Date.now());
           if (impedimento) return sendJson(res, 400, { error: impedimento });
           if (A.totalGuardado(antes) + arquivo.bytes.length > A.MAX_TOTAL_GUARDADO) return sendJson(res, 507, { error: "O espaço de anexos está cheio. Mande o arquivo direto para a logística." });
-          if (limiteVendedoras("va-total", 60, 60 * 60 * 1000)) return sendJson(res, 429, { error: "Muitos anexos em pouco tempo. Tente de novo mais tarde." });
+          const cotaGeral = A.erroDeCotaGeral(antes, linha, arquivo.bytes.length, Date.now());
+          if (cotaGeral) return sendJson(res, 429, { error: cotaGeral });
+          if (limiteVendedoras("vanx-total", 60, 60 * 60 * 1000)) return sendJson(res, 429, { error: "Muitos anexos em pouco tempo. Tente de novo mais tarde." });
           const anexoId = A.novoId(), objeto = A.nomeDoObjeto(anexoId);
           await objSave(objeto, { v: 1, tipo: arquivo.tipo, b64: corpo.base64, em: new Date().toISOString() });
           let feito;
           try { feito = await gravar({ acao: "anexar", anexo: { id: anexoId, nome: A.nomeLimpo(corpo.nome), tipo: arquivo.tipo, tamanho: arquivo.bytes.length } }); }
-          catch (e) { await objDelete(objeto).catch(() => {}); throw e; }
+          catch (e) {
+            // a gravação pode ter dado certo com a resposta perdida: só apaga o arquivo se o JSON, relido, não apontar para ele
+            const relido = await solicLinhas().catch(() => null);
+            if (relido && !relido.some((l) => l.anexos.some((a) => a.id === anexoId))) await objDelete(objeto).catch((x) => console.error("Anexo sem referência não apagado:", objeto, x.message));
+            throw e;
+          }
           if (feito.erro) { await objDelete(objeto).catch(() => {}); return sendJson(res, 400, { error: feito.erro }); }
           return responder(feito.linhas);
-        } finally { if (enviando) enviosDeAnexo--; }
+        } finally { soltarVaga(); }
       }
       if (pathname === "/api/vendedoras/produtos" && method === "GET") {
         // busca a cada digitação (o aparelho espera ~250 ms): limite generoso por IP; a resposta sai do índice em memória, sem ler disco
@@ -2606,7 +2638,7 @@ async function handleApi(req, res, pathname) {
         const meus = new Set(String(consulta.get("ids") || "").split(",").map((x) => x.trim()).filter(Boolean).slice(0, 100));
         // cada vendedora só recebe o que ela mesma enviou
         const minhas = (await solicLinhas()).filter((l) => meus.has(l.id) || SS.ehDela(l, conta && conta.login))
-          .map((l) => Object.assign(SS.visaoMeu(l), { foraDoSc9: SS.ATIVOS.includes(l.status) && Boolean(l.pedido) && (l.pedidos.length ? l.pedidos.some((x) => x.naoAchado && !x.concluido && !Rastreio.montarRastreio(snap, x.pedido, { agora: new Date() }).achado) : !Rastreio.montarRastreio(snap, l.pedido, { agora: new Date() }).achado) }));
+          .map((l) => Object.assign(SS.podeAcessar(l, meus, conta && conta.login) ? SS.visaoMeu(l) : SS.visaoSemLogin(l), { foraDoSc9: SS.ATIVOS.includes(l.status) && Boolean(l.pedido) && (l.pedidos.length ? l.pedidos.some((x) => x.naoAchado && !x.concluido && !Rastreio.montarRastreio(snap, x.pedido, { agora: new Date() }).achado) : !Rastreio.montarRastreio(snap, l.pedido, { agora: new Date() }).achado) }));
         const recentes = (a, b) => String(b.atualizadoEm).localeCompare(String(a.atualizadoEm));
         return sendJson(res, 200, {
           ativas: minhas.filter((l) => SS.ATIVOS.includes(l.status)).sort(recentes), recentes: minhas.filter((l) => !SS.ATIVOS.includes(l.status)).sort(recentes).slice(0, 30),
@@ -2836,7 +2868,7 @@ async function handleApi(req, res, pathname) {
         const linha = (await solicLinhas()).find((l) => l.id === String(consultaEq.get("id") || ""));
         const anexo = linha && linha.anexos.find((a) => a.id === String(consultaEq.get("anexo") || ""));
         if (!anexo) return sendJson(res, 404, { error: "Anexo não encontrado." });
-        return await entregarAnexo(res, linha, anexo);
+        return await entregarAnexo(res, linha, anexo, true);
       }
       if (pathname === "/api/solicitacoes/exportar") {
         const csv = SS.paraCsv(SS.ordenarFila(await solicLinhas()).sort((a, b) => String(b.criadoEm).localeCompare(String(a.criadoEm))));
@@ -2856,12 +2888,14 @@ async function handleApi(req, res, pathname) {
       if (method === "GET") { await limparAnexosEmSilencio(); return responder(await solicLinhas()); }
       let corpo;
       try { corpo = await readJsonBody(req); } catch (e) { return sendJson(res, 400, { error: e.message }); }
-      if (!["status", "assumir", "interno", "prioridade", "area", "concluir_pedido", "mensagem"].includes(corpo && corpo.acao)) return sendJson(res, 400, { error: "ação inválida" });
+      if (!["status", "assumir", "interno", "prioridade", "area", "concluir_pedido", "mensagem", "apagar_anexo"].includes(corpo && corpo.acao)) return sendJson(res, 400, { error: "ação inválida" });
       let resultado, linhas;
       await comFila("solicitacoes-vendedoras", async () => {
         const atual = await objLoadParaGravar(SOLIC_OBJ);
         const feito = SS.aplicar(SS.normalizarLista(atual), corpo, sess.usuario, Date.now());
         if (feito.erro) { resultado = { erro: feito.erro }; return; }
+        // o conteúdo é apagado antes de marcar: se falhar, nada muda e dá para tentar de novo
+        if (feito.resultado.apagar) await objDelete(require("./solicitacoes-anexos.js").nomeDoObjeto(feito.resultado.apagar));
         linhas = feito.linhas; resultado = feito.resultado;
         await objSave(SOLIC_OBJ, { linhas });
       });

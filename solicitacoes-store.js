@@ -17,6 +17,7 @@ const MAX_MENSAGENS = 60; // por solicitação (os dois lados somados)
 const MAX_MENSAGENS_VENDEDORA = 40; // dela, por solicitação: sobra espaço para a logística responder
 const MAX_TEXTO_MENSAGEM = 500;
 const LIMITE_MENSAGENS_DIA = 40; // por vendedora em 24 h
+const LIMITE_MENSAGENS_DIA_TODAS = 600; // de todas as vendedoras juntas: protege o arquivo mesmo trocando de nome
 const MAX_REABERTURAS = 2;
 const DIAS_PARA_REABRIR = 7;
 const MAX_ANEXOS = 3; // por solicitação (o que já expirou também conta)
@@ -472,7 +473,7 @@ function aplicar(linhasAtuais, corpo, quem, agora, ctx) {
     return { linhas, resultado: { id: nova.id, protocolo: nova.protocolo } };
   }
   const l = linhas.find((x) => x.id === texto(corpo && corpo.id, 40));
-  if (['status', 'assumir', 'interno', 'prioridade', 'area', 'concluir_pedido', 'mensagem', 'mensagem_vendedora', 'reabrir', 'anexar'].includes(acao) && !l) return { linhas, erro: 'Solicitação não encontrada.' };
+  if (['apagar_anexo', 'status', 'assumir', 'interno', 'prioridade', 'area', 'concluir_pedido', 'mensagem', 'mensagem_vendedora', 'reabrir', 'anexar'].includes(acao) && !l) return { linhas, erro: 'Solicitação não encontrada.' };
   const novaMensagem = (de, autor, t) => { l.mensagens = l.mensagens.concat([{ id: 'm' + crypto.randomBytes(8).toString('hex'), em: quando, de, autor: texto(autor, 60), texto: t }]); };
   // Mensagem longa demais é recusada (não cortada em silêncio).
   const textoMensagem = () => {
@@ -481,7 +482,13 @@ function aplicar(linhasAtuais, corpo, quem, agora, ctx) {
     if (bruto.length > MAX_TEXTO_MENSAGEM) return { erro: 'A mensagem passa de ' + MAX_TEXTO_MENSAGEM + ' letras. Encurte ou mande em duas.' };
     return { t: texto(bruto, MAX_TEXTO_MENSAGEM) };
   };
-  const cotaDoDia = () => linhas.filter((x) => mesmaVendedora(l, x)).reduce((n, x) => n + x.mensagens.filter((m) => m.de === 'vendedora' && Date.parse(m.em) >= now - 864e5).length, 0) >= LIMITE_MENSAGENS_DIA;
+  const delasHoje = (grupo) => grupo.reduce((n, x) => n + x.mensagens.filter((m) => m.de === 'vendedora' && Date.parse(m.em) >= now - 864e5).length, 0);
+  // o teto geral não impede de responder quando a logística está esperando
+  const erroDeCotaDoDia = () => {
+    if (delasHoje(linhas.filter((x) => mesmaVendedora(l, x))) >= LIMITE_MENSAGENS_DIA) return 'Você já mandou ' + LIMITE_MENSAGENS_DIA + ' mensagens hoje. Fale direto com a logística.';
+    if (l.status !== 'aguardando_vendedora' && delasHoje(linhas) >= LIMITE_MENSAGENS_DIA_TODAS) return 'O app recebeu mensagens demais hoje. Fale direto com a logística.';
+    return '';
+  };
   if (acao === 'mensagem') { // a equipe escreve; com pedirResposta a solicitação fica esperando a vendedora
     const m = textoMensagem(); if (m.erro) return { linhas, erro: m.erro };
     if (l.mensagens.length >= MAX_MENSAGENS) return { linhas, erro: 'Esta conversa chegou ao limite de mensagens. Use a resposta da solicitação ou fale direto com a vendedora.' };
@@ -502,7 +509,7 @@ function aplicar(linhasAtuais, corpo, quem, agora, ctx) {
     if (!ATIVOS.includes(l.status)) return { linhas, erro: 'Esta solicitação já foi encerrada. Use "Reabrir" para continuar a conversa.' };
     const m = textoMensagem(); if (m.erro) return { linhas, erro: m.erro };
     if (l.mensagens.length >= MAX_MENSAGENS || l.mensagens.filter((x) => x.de === 'vendedora').length >= MAX_MENSAGENS_VENDEDORA) return { linhas, erro: 'Esta conversa chegou ao limite de mensagens. Fale direto com a logística.' };
-    if (cotaDoDia()) return { linhas, erro: 'Você já mandou ' + LIMITE_MENSAGENS_DIA + ' mensagens hoje. Fale direto com a logística.' };
+    const estourouCota = erroDeCotaDoDia(); if (estourouCota) return { linhas, erro: estourouCota };
     novaMensagem('vendedora', l.pedidoPor, m.t); l.atualizadoEm = quando;
     if (l.status === 'aguardando_vendedora') {
       l.status = l.voltarPara || 'em_andamento'; l.voltarPara = '';
@@ -516,11 +523,19 @@ function aplicar(linhasAtuais, corpo, quem, agora, ctx) {
     const m = textoMensagem(); if (m.erro) return { linhas, erro: m.erro === 'Escreva a mensagem.' ? 'Diga por que está reabrindo.' : m.erro };
     if (m.t.length < 5) return { linhas, erro: 'Diga por que está reabrindo (mínimo 5 letras).' };
     if (l.mensagens.length >= MAX_MENSAGENS) return { linhas, erro: 'Esta conversa chegou ao limite de mensagens. Faça uma solicitação nova.' };
-    if (cotaDoDia()) return { linhas, erro: 'Você já mandou ' + LIMITE_MENSAGENS_DIA + ' mensagens hoje. Fale direto com a logística.' };
+    const estourouCota = erroDeCotaDoDia(); if (estourouCota) return { linhas, erro: estourouCota };
     novaMensagem('vendedora', l.pedidoPor, m.t);
     l.status = 'recebida'; l.concluidaEm = ''; l.voltarPara = ''; l.reaberturas = (l.reaberturas || 0) + 1; l.atualizadoEm = quando;
     add(l, { em: quando, acao: 'reaberta', por: l.pedidoPor, texto: m.t, status: 'recebida' });
     return { linhas, resultado: { id: l.id } };
+  }
+  if (acao === 'apagar_anexo') { // a equipe apaga o conteúdo de um anexo (enviado por engano, sensível ou para liberar espaço)
+    const a = l.anexos.find((x) => x.id === texto(corpo.anexo, 32));
+    if (!a) return { linhas, erro: 'Anexo não encontrado.' };
+    if (a.removidoEm) return { linhas, erro: 'Este anexo já foi apagado.' };
+    a.removidoEm = quando; l.atualizadoEm = quando;
+    add(l, { em: quando, acao: 'interno', por, texto: 'Anexo apagado: ' + a.nome });
+    return { linhas, resultado: { id: l.id, apagar: a.id } };
   }
   if (acao === 'anexar') { // só os dados do arquivo já guardado pelo servidor (corpo.anexo = { id, nome, tipo, tamanho })
     const erro = erroParaAnexar(linhas, l, now);
@@ -627,6 +642,8 @@ const visaoMeu = (l) => ({
   mensagens: l.mensagens.map((m) => ({ id: m.id, em: m.em, de: m.de, autor: m.de === 'equipe' ? 'Logística' : m.autor, texto: m.texto })), // sem nomes da equipe
   pedidos: l.pedidos.map((p) => ({ pedido: p.pedido, etapa: p.etapa, naoAchado: p.naoAchado, concluido: p.concluido, concluidoEm: p.concluidoEm }))
 });
+// Solicitação feita com login, vista só pelo código guardado no aparelho (ela saiu da conta): situação sim; conversa e anexos só entrando.
+const visaoSemLogin = (l) => Object.assign(visaoMeu(l), { mensagens: [], anexos: [], podeReabrir: false, precisaEntrar: true, historico: historicoPublico(l).map((h) => (/^Reaberta: /.test(h.texto) ? Object.assign({}, h, { texto: 'Reaberta' }) : h)) });
 // Cada vendedora só enxerga o que ela mesma enviou: pelo login, ou pelo nome quando não tem login (junto com o id guardado no aparelho).
 const ehDela = (l, login) => Boolean(login) && l.conta === login;
 const ehDonoPorNome = (l, nome) => !l.conta && Boolean(nome) && l.pedidoPor.toLowerCase() === String(nome).toLowerCase();
@@ -684,7 +701,7 @@ function paraCsv(linhas) {
 module.exports = {
   MAX_LINHAS, MAX_HISTORICO, LIMITE_POR_DIA, MAX_PEDIDOS_LOTE, DIAS_PARA_LIMPAR, TIPOS, TIPOS_IDS, AREAS, AREAS_ROTULO, STATUS, ATIVOS, FINAIS, PRIORIDADES, ETAPAS, FILIAIS, FILIAIS_INFO, FILIAIS_ROTULO, MAX_ITENS_TRANSFERENCIA,
   armazemDe, rotuloLocal, textoBusca, normalizarLinha, normalizarLista, limpar, novoProtocolo, aplicar, dadosDoTipo, filialDe, etapaDoRastreio, avisoDaEtapa, aTempoDaEtapa, prioridadeInicial, slaDe, minutos,
-  historicoPublico, visaoMeu, ehDela, ehDonoPorNome, vincularConta, ordenarFila, filtrar, paraCsv, diaSP,
+  historicoPublico, visaoMeu, visaoSemLogin, ehDela, ehDonoPorNome, vincularConta, ordenarFila, filtrar, paraCsv, diaSP,
   MAX_MENSAGENS, MAX_MENSAGENS_VENDEDORA, MAX_TEXTO_MENSAGEM, LIMITE_MENSAGENS_DIA, MAX_REABERTURAS, DIAS_PARA_REABRIR, MAX_ANEXOS, LIMITE_ANEXOS_DIA, podeReabrir, podeAcessar, erroParaAnexar,
   listaDePedidos, etapaMaisAdiantada, ETAPAS_RECUSADAS, MOTIVOS_SAIR, MODOS_SAIDA, SUBTIPOS_NF, ACOES_FALTA, MODOS_ERRO
 };

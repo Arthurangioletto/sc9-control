@@ -100,7 +100,7 @@
   const PRIORIDADE = { normal: 'Normal', alta: 'Alta', urgente: 'Urgente' };
   const PESO = { urgente: 2, alta: 1, normal: 0 };
   const ETAPA = { nao_separado: 'Ainda não separado', em_separacao: 'Em separação', separado: 'Já separado', conferido: 'Já conferido', faturado: 'Já faturado', despachado: 'Já despachado', nao_achado: 'Não encontrado no SC9', bloqueado: 'Bloqueado (crédito/estoque)' };
-  const ACAO = { criar: 'Solicitação enviada', status: 'Status', assumir: 'Assumiu', interno: 'Comentário interno', prioridade: 'Prioridade', area: 'Área' };
+  const ACAO = { criar: 'Solicitação enviada', status: 'Status', assumir: 'Assumiu', interno: 'Comentário interno', prioridade: 'Prioridade', area: 'Área', reaberta: 'Reaberta pela vendedora', pedido_concluido: 'Pedido do lote' };
 
   /* ---------- "Para quando?" (opcional; Prioridade e Solicitar usam o mesmo campo) ---------- */
   const PARA_QUANDO = [['hoje_coleta', 'Hoje, antes da coleta'], ['hoje_16h', 'Hoje, até as 16h'], ['amanha', 'Amanhã'], ['data', 'Escolher data']];
@@ -278,7 +278,7 @@
     if (!anexos || !anexos.length) return h('p', { class: 'mudo peq', text: 'Nenhum anexo.' });
     return h('ul', { class: 'sol-anexos', 'aria-label': 'Anexos' }, anexos.map((a) => h('li', null, ic('nota'),
       h('span', { class: 'sol-anexo-nome' }, h('b', { text: a.nome }), h('small', { text: a.tipo.toUpperCase() + ' · ' + tamanhoTxt(a.tamanho) + ' · ' + C.dataHora(a.em) })),
-      a.removidoEm ? h('span', { class: 'mudo peq', text: 'Apagado após ' + DIAS_ANEXO + ' dias' }) : acao(a))));
+      a.removidoEm ? h('span', { class: 'mudo peq', text: 'Arquivo apagado' }) : acao(a))));
   }
 
   // Pedidos de uma solicitação em lote: [{ pedido, etapa, naoAchado, concluido }]. Texto de progresso: "2 de 5 atendidos".

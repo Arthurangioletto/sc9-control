@@ -11,6 +11,8 @@ const DIAS_RETENCAO = 90;
 const MAX_PDF = 5 * 1024 * 1024;
 const MAX_IMAGEM = 2 * 1024 * 1024; // a foto já chega reduzida pelo aparelho
 const MAX_TOTAL_GUARDADO = 300 * 1024 * 1024; // soma de tudo o que ainda está guardado: protege o armazenamento
+const MAX_BYTES_DIA = 60 * 1024 * 1024; // tudo o que entra em 24 h, de todas juntas
+const MAX_SEM_LOGIN_DIA = 20; // sem login a cota por nome é fácil de contornar: há um teto somando todos os nomes
 const MAX_BASE64 = Math.ceil(MAX_PDF / 3) * 4;
 const TIPOS = {
   pdf: { mime: 'application/pdf', ext: 'pdf', max: MAX_PDF },
@@ -38,6 +40,14 @@ function validar(base64) {
   return { bytes, tipo };
 }
 const totalGuardado = (linhas) => linhas.reduce((s, l) => s + (l.anexos || []).reduce((t, a) => t + (a.removidoEm ? 0 : a.tamanho), 0), 0);
+function erroDeCotaGeral(linhas, linha, tamanho, agora) {
+  const desde = (agora || Date.now()) - 864e5;
+  let bytes = 0, semLogin = 0;
+  for (const l of linhas) for (const a of l.anexos || []) if (Date.parse(a.em) >= desde) { bytes += a.tamanho; if (!l.conta) semLogin++; }
+  if (bytes + tamanho > MAX_BYTES_DIA) return 'O limite de anexos de hoje foi atingido. Tente amanhã ou mande o arquivo direto para a logística.';
+  if (!linha.conta && semLogin >= MAX_SEM_LOGIN_DIA) return 'O limite de anexos sem login de hoje foi atingido. Crie seu acesso para anexar, ou mande o arquivo direto para a logística.';
+  return '';
+}
 // Ids com mais de 90 dias que ainda têm conteúdo guardado.
 function vencidos(linhas, agora) {
   const corte = (agora || Date.now()) - DIAS_RETENCAO * 864e5, saida = [];
@@ -56,4 +66,4 @@ const cabecalhos = (linha, anexo, tamanho) => ({
   'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; sandbox"
 });
 
-module.exports = { PREFIXO, DIAS_RETENCAO, MAX_PDF, MAX_IMAGEM, MAX_TOTAL_GUARDADO, MAX_BASE64, TIPOS, ID, novoId, nomeDoObjeto, tipoPelosBytes, nomeLimpo, validar, totalGuardado, vencidos, marcarRemovidos, nomeDoDownload, cabecalhos };
+module.exports = { MAX_BYTES_DIA, MAX_SEM_LOGIN_DIA, erroDeCotaGeral, PREFIXO, DIAS_RETENCAO, MAX_PDF, MAX_IMAGEM, MAX_TOTAL_GUARDADO, MAX_BASE64, TIPOS, ID, novoId, nomeDoObjeto, tipoPelosBytes, nomeLimpo, validar, totalGuardado, vencidos, marcarRemovidos, nomeDoDownload, cabecalhos };

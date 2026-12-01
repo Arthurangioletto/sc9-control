@@ -28,6 +28,7 @@
     const url = caminho + (caminho.includes('?') ? '&' : '?') + 'k=' + encodeURIComponent(chaveLink);
     const cab = { 'Content-Type': 'application/json', 'X-SC9-App': '1' };
     if (estado.conta && estado.conta.token) cab['X-Vend-Token'] = estado.conta.token;
+    Object.assign(cab, opcoes && opcoes.cabecalhos);
     const r = await root.fetch(url, Object.assign({ cache: 'no-store', credentials: 'omit' }, opcoes, { headers: cab }));
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { const e = new Error(j.error || 'Não consegui falar com o servidor. Tente de novo em instantes.'); e.status = r.status; throw e; }
@@ -280,7 +281,7 @@
     avisos: () => C.baixarCsv(C.nomeArquivo('meus-avisos-a-expedicao'), ['Protocolo', 'Pedido', 'Tipo', 'O que informei', 'Status', 'Resposta da expedição', 'Enviado em', 'Atualizado em', 'No SC9 agora?', 'Histórico'],
       ((estado.avisos && estado.avisos.meus) || []).map((l) => [l.protocolo, l.pedido, C.TIPO_AVISO[l.tipo], l.texto, C.STATUS_AVISO[l.status], l.resposta, C.dataHoraCsv(l.criadoEm), C.dataHoraCsv(l.atualizadoEm), l.status === 'resolvido' ? '' : (l.foraDoSc9 ? 'Não' : 'Sim'), (l.historico || []).map((x) => C.dataHoraCsv(x.em) + ' - ' + (x.status ? C.STATUS_AVISO[x.status] || x.status : 'Atualização') + (x.texto ? ' - ' + x.texto : '')).join(' | ')])),
     solic: () => C.baixarCsv(C.nomeArquivo('minhas-solicitacoes-a-logistica'), ['Protocolo', 'Assunto', 'Pedido(s)', 'Para quando', 'Status', 'Pedida em', 'Atualizada em', 'Resposta da logística', 'Histórico'],
-      (root.SolicitacoesVend ? root.SolicitacoesVend.todas() : []).map((l) => [l.protocolo, root.SolComum.tipoDe(l).rotulo, (l.pedidos && l.pedidos.length ? l.pedidos.map((x) => x.pedido) : [l.pedido]).filter(Boolean).join(' '), root.SolComum.paraQuandoTxt(l.paraQuando), root.SolComum.STATUS[l.status] || l.status, C.dataHoraCsv(l.criadoEm), C.dataHoraCsv(l.atualizadoEm), l.resposta, (l.historico || []).filter((x) => x.acao !== 'interno').map((x) => C.dataHoraCsv(x.em) + ' - ' + (x.status ? root.SolComum.STATUS[x.status] || x.status : 'Atualização') + (x.texto ? ' - ' + x.texto : '')).join(' | ')])),
+      (root.SolicitacoesVend ? root.SolicitacoesVend.todas() : []).map((l) => [l.protocolo, root.SolComum.tipoDe(l).rotulo, (l.pedidos && l.pedidos.length ? l.pedidos.map((x) => x.pedido) : [l.pedido]).filter(Boolean).join(' '), root.SolComum.paraQuandoTxt(l.paraQuando), root.SolComum.statusVend(l.status), C.dataHoraCsv(l.criadoEm), C.dataHoraCsv(l.atualizadoEm), l.resposta, (l.historico || []).filter((x) => x.acao !== 'interno').map((x) => C.dataHoraCsv(x.em) + ' - ' + (x.status ? root.SolComum.STATUS[x.status] || x.status : 'Atualização') + (x.texto ? ' - ' + x.texto : '')).join(' | ')])),
     consultas: () => C.baixarCsv(C.nomeArquivo('pedidos-consultados'), ['Pedido', 'Consultado em', 'Situação na hora', 'Filial', 'Cliente'], listaConsultas().map((x) => [x.pedido, C.dataHoraCsv(x.em), x.situacao, x.filial, x.cliente]))
   };
   // Com acesso (login) as consultas vêm do servidor (qualquer aparelho); sem acesso, só as deste aparelho.
@@ -629,6 +630,7 @@
 
   /* ---------- Central de solicitações (solicitacoes-vend.js): aba "Solicitar" ---------- */
   const cfgSolic = {
+    anexar: (id) => { cfgSolic.irPara('minhas'); estado.filtroMinhas = 'abertas'; estado.tipoMinhas = ''; if (root.SolicitacoesVend) { root.SolicitacoesVend.abrirSolicitacao(id); root.SolicitacoesVend.carregar(true); } desenhar(); },
     baixar: baixarArquivo, visto: (id) => marcarVistos(['s:' + id]),
     bloqueados: () => (root.BloqueadosUI ? root.BloqueadosUI.total(ctxBloqueados) : null),
     api, conta: () => estado.conta, redesenhar: () => desenhar(), faixa: (modo) => faixaProcesso(modo), aoCarregar: () => { atualizarSelo(); return ['minhas', 'exportar'].includes(estado.tela); },
@@ -664,6 +666,7 @@
   const DO_INICIO = ['inicio', 'prioridade', 'avisar', 'solicitar', 'bloqueados']; // os formulários antigos contam como "Início" na barra
   function desenhar() {
     const foco = root.document.activeElement && root.document.activeElement.id ? root.document.activeElement.id : '';
+    const digitando = root.document.activeElement, cursor = digitando && digitando.tagName === 'TEXTAREA' ? [digitando.selectionStart, digitando.selectionEnd] : null;
     const y = root.scrollY;
     const gav = root.document.querySelector('.gaveta-corpo'), gavY = gav ? gav.scrollTop : 0, gavNome = gav ? gav.parentNode.getAttribute('aria-label') : '';
     const topo = h('header', { class: 'topo' }, h('div', { class: 'topo-in' }, C.marca('Acompanhamento de pedidos'),
@@ -681,7 +684,7 @@
     root.scrollTo(0, y);
     const gavN = gavY ? root.document.querySelector('.gaveta-corpo') : null; // painel aberto continua onde ela estava lendo
     if (gavN && gavN.parentNode.getAttribute('aria-label') === gavNome) gavN.scrollTop = gavY;
-    if (foco) { const e = root.document.getElementById(foco); if (e && e.focus) { e.focus({ preventScroll: true }); if (e.setSelectionRange && (e.type === 'text' || e.type === 'textarea')) { try { e.setSelectionRange(e.value.length, e.value.length); } catch (x) { /* ok */ } } } }
+    if (foco) { const e = root.document.getElementById(foco); if (e && e.focus) { e.focus({ preventScroll: true }); if (e.setSelectionRange && (e.type === 'text' || e.type === 'textarea')) { try { if (cursor) e.setSelectionRange(cursor[0], cursor[1]); else e.setSelectionRange(e.value.length, e.value.length); } catch (x) { /* ok */ } } } }
   }
 
   root.setInterval(() => {
