@@ -12,7 +12,7 @@
     return el;
   };
   const VAZIO = { tipo: '', status: '', area: '', atrasadas: false, q: '', vista: 'ativas', kpi: '' };
-  const u = { ctx: null, aba: '', dados: null, erro: '', carregando: false, filtro: Object.assign({}, VAZIO), aberta: null, gavAnim: null, resp: {}, interno: {}, salvando: '', vistos: null, novos: new Set(), dash: null, dashErro: '', dias: 30, dashCarregando: false, assinatura: '' };
+  const u = { ctx: null, aba: '', dados: null, erro: '', carregando: false, filtro: Object.assign({}, VAZIO), aberta: null, gavAnim: null, resp: {}, interno: {}, msg: {}, esperar: {}, salvando: '', vistos: null, novos: new Set(), dash: null, dashErro: '', dias: 30, dashCarregando: false, assinatura: '' };
   const num = (n) => (n == null ? '—' : Number(n).toLocaleString('pt-BR'));
   const pct = (n) => (n == null ? '—' : n + '%');
   const min = (n) => (n == null ? '—' : S.minTxt(n));
@@ -51,6 +51,24 @@
     if (status === 'negada' && !resposta && !l.resposta) return C.toast('Explique o motivo na resposta antes de negar: a vendedora vai ler.', 'erro');
     if (await agir(l, { acao: 'status', status, resposta }, 'Status: ' + S.STATUS[status] + '.')) delete u.resp[l.id];
   };
+
+  async function enviarMensagem(l) {
+    const texto = (u.msg[l.id] || '').trim();
+    if (!texto) return C.toast('Escreva a mensagem.', 'erro');
+    const pedirResposta = S.ATIVOS.includes(l.status) && Boolean(u.esperar[l.id]);
+    if (await agir(l, { acao: 'mensagem', texto, pedirResposta }, pedirResposta ? 'Mensagem enviada. Aguardando a vendedora.' : 'Mensagem enviada para a vendedora.')) { delete u.msg[l.id]; delete u.esperar[l.id]; redesenhar(); }
+  }
+  function blocoConversa(l, ativa, ocupado) {
+    const id = 'sm-' + l.id;
+    return [h('div', null, h('p', { class: 'bloco-titulo', text: 'Conversa com a vendedora' }), S.listaMensagens(l.mensagens, 'equipe'),
+      h('div', { class: 'sol-conversa-form' }, h('label', { class: 'rotulo', for: id, text: 'Mensagem para a vendedora' }),
+        h('textarea', { id, class: 'entrada', rows: '2', maxlength: String(S.MAX_TEXTO_MENSAGEM), placeholder: 'Ex.: qual o endereço certo?', oninput: (ev) => { u.msg[l.id] = ev.target.value; } }, u.msg[l.id] || ''),
+        ativa ? h('label', { class: 'sol-check', for: id + '-e' }, h('input', { id: id + '-e', type: 'checkbox', checked: Boolean(u.esperar[l.id]), onchange: (ev) => { u.esperar[l.id] = ev.target.checked; } }), h('span', { text: 'Esperar a resposta dela (status "Aguardando a vendedora")' })) : null,
+        h('button', { class: 'btn peq', type: 'button', disabled: ocupado, onclick: () => enviarMensagem(l) }, ic('enviar'), 'Enviar mensagem'))),
+    (l.anexos || []).length ? h('div', null, h('p', { class: 'bloco-titulo', text: 'Anexos da vendedora' }),
+      S.listaAnexos(l.anexos, (a) => h('a', { class: 'btn peq', href: '/api/solicitacoes/anexo?id=' + encodeURIComponent(l.id) + '&anexo=' + encodeURIComponent(a.id), download: '', 'aria-label': 'Baixar ' + a.nome }, ic('baixar'), 'Baixar')),
+      h('p', { class: 'dica', text: 'Arquivo enviado de fora: abra só o que fizer sentido para o pedido.' })) : null];
+  }
 
   /* ---------- SLA ---------- */
   function sla(l) {
@@ -107,7 +125,7 @@
     return h('button', { class: 'sol-linha prio-' + l.prioridade + (cancelaOuSegura(l) && l.aTempo && ativa ? ' destaque' : '') + (u.aberta === l.id ? ' sel' : '') + (u.novos.has(l.id) ? ' novo-fio' : ''), type: 'button', role: 'listitem', 'aria-label': 'Abrir ' + t.rotulo + ' ' + (l.protocolo || ''), onclick: () => { u.aberta = l.id; u.gavAnim = null; redesenhar(); } },
       h('span', { class: 'sol-orbe tom-' + t.tom }, ic(t.icone)),
       h('span', { class: 'sol-l-corpo' },
-        h('span', { class: 'sol-l-topo' }, h('b', { text: t.rotulo }), seloPrio(l.prioridade), C.selo(S.STATUS[l.status] || l.status, l.status), seloTempo(l), tr ? h('span', { class: 'sol-selo-tipo tipo-' + (l.dados.tipoTransferencia || S.tipoDaTransf(l.dados.origem, l.dados.destino)), text: S.ROTULO_TRANSF[l.dados.tipoTransferencia || S.tipoDaTransf(l.dados.origem, l.dados.destino)] }) : null),
+        h('span', { class: 'sol-l-topo' }, h('b', { text: t.rotulo }), seloPrio(l.prioridade), C.selo(S.STATUS[l.status] || l.status, l.status), ativa && S.ultimaDe(l) === 'vendedora' ? C.selo('Ela respondeu', 'laranja') : null, seloTempo(l), tr ? h('span', { class: 'sol-selo-tipo tipo-' + (l.dados.tipoTransferencia || S.tipoDaTransf(l.dados.origem, l.dados.destino)), text: S.ROTULO_TRANSF[l.dados.tipoTransferencia || S.tipoDaTransf(l.dados.origem, l.dados.destino)] }) : null),
         resumoTxt ? h('span', { class: 'sol-l-resumo', text: resumoTxt }) : null,
         h('span', { class: 'sol-l-meta' }, l.pedido ? h('span', { class: 'num', text: 'Pedido ' + l.pedido + (l.pedidos && l.pedidos.length > 1 ? ' +' + (l.pedidos.length - 1) + ' (' + S.progressoLote(l) + ')' : '') }) : null, l.paraQuando ? h('span', { class: 'sol-pq-tag', title: 'Para quando a vendedora precisa' }, ic('relogio'), S.paraQuandoTxt(l.paraQuando)) : null, h('span', { text: l.pedidoPor || '—' }), l.filial ? h('span', { text: S.nomeFilial(l.filial) }) : null, h('span', { text: S.AREAS[l.area] || l.area }), h('span', { class: 'mudo', text: l.protocolo || '' }))),
       h('span', { class: 'sol-l-lado' }, ativa ? seloSla(l) : h('span', { class: 'mudo peq', text: 'Encerrada ' + (l.concluidaEm ? 'há ' + C.duracao(l.concluidaEm) : '') }), h('span', { class: 'mudo peq', text: 'Pedida há ' + C.duracao(l.criadoEm) }), l.responsavel ? h('span', { class: 'mudo peq', text: 'Com ' + l.responsavel }) : ativa ? h('span', { class: 'peq sem-dono', text: 'Sem responsável' }) : null));
@@ -134,6 +152,7 @@
   }
 
   /* ---------- painel lateral ---------- */
+  const ehMotoboy = (l) => l.tipo === 'saida_especial' && Boolean(l.dados) && l.dados.modo === 'motoboy';
   function gaveta(l) {
     const t = S.tipoDe(l), ativa = S.ATIVOS.includes(l.status), ocupado = u.salvando === l.id, s = l.situacao, d = l.dados || {};
     const fecha = () => { u.aberta = null; u.gavAnim = null; redesenhar(); };
@@ -152,7 +171,7 @@
           l.tipo === 'transferencia_peca' && d.itens ? h('div', null, h('p', { class: 'bloco-titulo', text: 'Transferência pedida' }), S.rotaTransf(d), S.tabelaItens(d, { saldo: true }),
             d.acimaDoSaldo ? h('div', { class: 'aviso', style: 'margin-top:10px' }, ic('alerta'), h('div', null, h('b', { text: 'Algum item passa do saldo da origem. ' }), 'O saldo é o de quando ela pediu.')) : null,
             h('div', { class: 'resumo-lista' }, [['Total', S.plural(d.totalProdutos || d.itens.length, 'produto', 'produtos') + ', ' + S.plural(d.totalPecas != null ? d.totalPecas : S.totaisTransf(d.itens).pecas, 'peça', 'peças')], ['Prazo', d.prazo ? S.dataCurtaISO(d.prazo) : 'sem prazo'], d.motivo ? ['Motivo', d.motivo] : null].filter(Boolean).map(([a, v]) => h('div', null, h('span', { text: a }), h('b', { text: v }))))) : null,
-          l.status === 'aguardando_aprovacao' ? h('div', { class: 'aviso', role: 'note' }, ic('relogio'), h('div', null, h('b', { text: 'Motoboy urgente: aguardando a aprovação da equipe. ' }), 'Aprove para a logística providenciar ou negue explicando o motivo.', h('div', { class: 'botoes-status', style: 'margin-top:8px' }, bt('em_andamento', 'Aprovar o motoboy', 'primario'), bt('negada', 'Negar', 'perigo')))) : null,
+          l.status === 'aguardando_aprovacao' ? h('div', { class: 'aviso', role: 'note' }, ic('relogio'), h('div', null, h('b', { text: ehMotoboy(l) ? 'Motoboy urgente: aguardando a aprovação da equipe. ' : 'Aguardando aprovação. ' }), ehMotoboy(l) ? 'Aprove para a logística providenciar ou negue explicando o motivo.' : 'Quando aprovar, a solicitação volta para andamento.', h('div', { class: 'botoes-status', style: 'margin-top:8px' }, bt('em_andamento', ehMotoboy(l) ? 'Aprovar o motoboy' : 'Aprovar', 'primario'), bt('negada', 'Negar', 'perigo')))) : null,
           l.pedidos && l.pedidos.length > 1 ? h('div', null, h('p', { class: 'bloco-titulo', text: 'Pedidos desta solicitação · ' + S.progressoLote(l) }), h('ul', { class: 'sol-lote-lista' }, l.pedidos.map((x) => h('li', { class: x.concluido ? 'feito' : '' },
             h('b', { class: 'num', text: x.pedido }), h('span', { class: 'mudo', text: x.naoAchado ? 'Fora do SC9 quando pediu' : x.etapa ? S.ETAPA[x.etapa] || '' : '' }), x.concluido ? h('span', { class: 'peq', text: 'Atendido' + (x.concluidoPor ? ' por ' + x.concluidoPor : '') }) : null,
             ativa || x.concluido ? h('button', { class: 'btn peq' + (x.concluido ? '' : ' primario'), type: 'button', disabled: ocupado, style: 'margin-left:auto', onclick: () => agir(l, { acao: 'concluir_pedido', pedido: x.pedido, desfazer: x.concluido || undefined }, x.concluido ? 'Pedido ' + x.pedido + ' reaberto.' : 'Pedido ' + x.pedido + ' concluído.') }, x.concluido ? 'Reabrir' : 'Concluir este pedido') : null)))) : null,
@@ -160,10 +179,11 @@
           h('div', null, h('p', { class: 'bloco-titulo', text: 'Pedido da vendedora' }), h('div', { class: 'resumo-lista', style: 'margin-top:0' }, dados.concat(infos).map(([a, v]) => h('div', null, h('span', { text: a }), h('b', { text: v }))))),
           h('p', { class: 'sol-sla-linha' }, seloSla(l), h('span', { class: 'mudo peq', text: sl.dica })),
           l.resposta ? h('div', { class: 'cx-situacao', style: 'background:var(--azul-claro);color:var(--azul-escuro)' }, h('b', { text: 'Última resposta para a vendedora: ' }), l.resposta) : null,
+          blocoConversa(l, ativa, ocupado),
           ativa ? h('div', { class: 'sol-acoes' },
             h('button', { class: 'btn', type: 'button', disabled: ocupado, onclick: () => agir(l, { acao: 'assumir' }, 'Você assumiu esta solicitação.') }, ic('usuarioCheck'), l.responsavel ? 'Assumir para mim' : 'Assumir esta solicitação'),
             h('div', null, h('label', { class: 'rotulo', for: 'sr-' + l.id, text: 'Resposta para a vendedora (ela vê)' }), h('textarea', { id: 'sr-' + l.id, class: 'entrada', maxlength: '300', placeholder: 'Ex.: transferência feita, chega amanhã; ou: pedido parado, não separe.', oninput: (ev) => { u.resp[l.id] = ev.target.value; } }, u.resp[l.id] || '')),
-            h('div', { class: 'botoes-status' }, l.status !== 'em_analise' ? bt('em_analise', 'Em análise') : null, l.status !== 'em_andamento' ? bt('em_andamento', 'Em andamento') : null, bt('concluida', 'Concluir', 'primario'), bt('negada', 'Negar', 'perigo')))
+            h('div', { class: 'botoes-status' }, l.status !== 'em_analise' ? bt('em_analise', 'Em análise') : null, l.status !== 'em_andamento' ? bt('em_andamento', 'Em andamento') : null, l.status !== 'aguardando_aprovacao' ? bt('aguardando_aprovacao', 'Aguardando aprovação') : null, bt('concluida', 'Concluir', 'primario'), bt('negada', 'Negar', 'perigo')))
             : h('div', { class: 'aviso' }, ic('info'), h('div', null, h('b', { text: 'Solicitação encerrada. ' }), 'Se precisar, reabra:', h('div', { class: 'botoes-status', style: 'margin-top:8px' }, bt('em_andamento', 'Reabrir (em andamento)')))),
           h('div', { class: 'sol-ajustes' },
             h('div', null, h('span', { class: 'rotulo', text: 'Prioridade' }), h('div', { class: 'abas-pequenas', role: 'group', 'aria-label': 'Prioridade' }, Object.keys(S.PRIORIDADE).map((p) => h('button', { type: 'button', disabled: ocupado, 'aria-pressed': String(l.prioridade === p), onclick: () => { if (l.prioridade !== p) agir(l, { acao: 'prioridade', prioridade: p }, 'Prioridade: ' + S.PRIORIDADE[p] + '.'); }, text: S.PRIORIDADE[p] })))),

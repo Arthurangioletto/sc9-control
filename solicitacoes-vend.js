@@ -310,6 +310,77 @@
     } catch (x) { e.erro = x.message; if (tipo === 'transferencia_peca') e.t.rev = false; }
     e.enviando = false; redesenhar(); root.scrollTo(0, 0);
   }
+  /* ---------- conversa, reabrir e anexos (dentro do painel da solicitação) ---------- */
+  const rascunhos = {}; // por id: { msg, erro, enviando, anexando, erroAnexo }
+  const rasc = (id) => rascunhos[id] || (rascunhos[id] = { msg: '', erro: '', enviando: false, anexando: false, erroAnexo: '' });
+  const comIds = (l, extra) => JSON.stringify(Object.assign({ id: l.id, ids: lerLS(LS_IDS, []).slice(0, 100) }, extra));
+  async function depoisDeAgir(l) { await carregar(true); if (cfg.visto) cfg.visto(l.id); redesenhar(); } // o que ela mesma fez não vira "resposta nova"
+  async function conversar(l, acao) {
+    const r = rasc(l.id), texto = r.msg.trim();
+    if (r.enviando) return;
+    if (!texto || (acao === 'reabrir' && texto.length < 5)) { r.erro = acao === 'reabrir' ? 'Diga por que está reabrindo (mínimo 5 letras).' : 'Escreva a mensagem.'; return redesenhar(); }
+    r.enviando = true; r.erro = ''; redesenhar();
+    try {
+      await cfg.api('/api/vendedoras/solicitacao/conversa', { method: 'POST', body: comIds(l, { acao, texto }) });
+      r.msg = ''; C.toast(acao === 'reabrir' ? 'Solicitação reaberta.' : 'Mensagem enviada para a logística.');
+      await depoisDeAgir(l);
+    } catch (x) { r.erro = x.message; }
+    r.enviando = false; redesenhar();
+  }
+  const emBase64 = (blob) => new Promise((ok, falha) => { const f = new root.FileReader(); f.onload = () => ok(String(f.result).split(',')[1] || ''); f.onerror = () => falha(new Error('Não consegui ler o arquivo.')); f.readAsDataURL(blob); });
+  // Foto é reduzida no aparelho (lado maior até 1600 px, JPEG), o que também tira os dados escondidos da câmera (local, aparelho). PDF vai como está.
+  async function prepararArquivo(arquivo) {
+    const inicio = new Uint8Array(await arquivo.slice(0, 8).arrayBuffer());
+    const pdf = String.fromCharCode.apply(null, inicio.slice(0, 5)) === '%PDF-', jpg = inicio[0] === 0xff && inicio[1] === 0xd8, png = inicio[0] === 0x89 && inicio[1] === 0x50;
+    if (pdf) { if (arquivo.size > 5 * 1024 * 1024) throw new Error('PDF grande demais (até 5 MB).'); return arquivo; }
+    if (!jpg && !png) throw new Error('Só aceitamos PDF, JPG ou PNG. Se a foto for HEIC, mude a câmera para "Mais compatível" ou mande uma captura de tela.');
+    if (arquivo.size > 30 * 1024 * 1024) throw new Error('Foto grande demais.');
+    let img;
+    try { img = await root.createImageBitmap(arquivo); } catch (x) { throw new Error('Não consegui abrir a foto. Tente outra.'); }
+    const k = Math.min(1, 1600 / Math.max(img.width, img.height)), tela = root.document.createElement('canvas');
+    tela.width = Math.max(1, Math.round(img.width * k)); tela.height = Math.max(1, Math.round(img.height * k));
+    const ctx = tela.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, tela.width, tela.height); ctx.drawImage(img, 0, 0, tela.width, tela.height);
+    const blob = await new Promise((ok) => tela.toBlob(ok, 'image/jpeg', 0.82));
+    if (!blob) throw new Error('Não consegui reduzir a foto.');
+    return blob;
+  }
+  async function anexar(l, arquivo) {
+    const r = rasc(l.id); if (!arquivo || r.anexando) return;
+    r.anexando = true; r.erroAnexo = ''; redesenhar();
+    try {
+      const pronto = await prepararArquivo(arquivo);
+      await cfg.api('/api/vendedoras/solicitacao/anexo', { method: 'POST', body: comIds(l, { nome: arquivo.name, base64: await emBase64(pronto) }) });
+      C.toast('Arquivo anexado.'); await depoisDeAgir(l);
+    } catch (x) { r.erroAnexo = x.message; }
+    r.anexando = false; redesenhar();
+  }
+  async function baixarAnexo(l, a) {
+    try { await cfg.baixar('/api/vendedoras/solicitacao/anexo-baixar', comIds(l, { anexo: a.id }), 'anexo-' + (l.protocolo || '') + '.' + a.tipo); }
+    catch (x) { C.toast(x.message, 'erro'); }
+  }
+  function blocoConversa(l) {
+    const r = rasc(l.id), ativa = S.ATIVOS.includes(l.status), reabre = !ativa && l.podeReabrir, id = 'sv-msg-' + l.id;
+    return h('section', { class: 'sol-bloco-conversa', 'aria-label': 'Conversa com a logística' }, h('p', { class: 'bloco-titulo', text: 'Conversa com a logística' }), S.listaMensagens(l.mensagens, 'vendedora'),
+      ativa || reabre ? h('form', { class: 'sol-conversa-form', novalidate: true, onsubmit: (ev) => { ev.preventDefault(); conversar(l, reabre ? 'reabrir' : 'mensagem'); } },
+        reabre ? h('p', { class: 'dica', text: 'Não resolveu? Diga o motivo e reabra (até 7 dias depois de encerrada, no máximo 2 vezes).' }) : null,
+        h('label', { class: 'rotulo', for: id, text: reabre ? 'Por que está reabrindo?' : l.status === 'aguardando_vendedora' ? 'Sua resposta' : 'Escreva uma mensagem' }),
+        h('textarea', { id, class: 'entrada', rows: '2', maxlength: String(S.MAX_TEXTO_MENSAGEM), oninput: (ev) => { r.msg = ev.target.value; } }, r.msg),
+        r.erro ? h('div', { class: 'erro', role: 'alert' }, ic('alerta'), r.erro) : null,
+        h('button', { id: 'sv-msg-enviar-' + l.id, class: 'btn peq primario', type: 'submit', disabled: r.enviando }, ic(reabre ? 'atualizar' : 'enviar'), r.enviando ? 'Enviando…' : reabre ? 'Reabrir' : 'Enviar mensagem'))
+        : h('p', { class: 'dica', text: 'Conversa encerrada. Se precisar de algo, faça uma solicitação nova.' }));
+  }
+  function blocoAnexos(l) {
+    const r = rasc(l.id), ativa = S.ATIVOS.includes(l.status), lista = l.anexos || [], id = 'sv-anexo-' + l.id;
+    const podeEnviar = ativa && lista.length < S.MAX_ANEXOS && !(e.lista && e.lista.anexosAtivos === false);
+    if (!lista.length && !podeEnviar) return null;
+    return h('section', { class: 'sol-bloco-conversa', 'aria-label': 'Anexos' }, h('p', { class: 'bloco-titulo', text: 'Anexos (' + lista.length + ' de ' + S.MAX_ANEXOS + ')' }),
+      S.listaAnexos(lista, (a) => h('button', { class: 'btn peq', type: 'button', 'aria-label': 'Baixar ' + a.nome, onclick: () => baixarAnexo(l, a) }, ic('baixar'), 'Baixar')),
+      podeEnviar ? h('div', { class: 'sol-campo' }, h('label', { class: 'rotulo', for: id, text: 'Anexar PDF ou foto' }),
+        h('input', { id, class: 'entrada', type: 'file', accept: 'application/pdf,image/jpeg,image/png', disabled: r.anexando, onchange: (ev) => { const f = ev.target.files && ev.target.files[0]; anexar(l, f); } }),
+        h('p', { class: 'dica', text: 'PDF até 5 MB; a foto é reduzida no aparelho. Não envie documento pessoal sensível (RG, CPF, cartão, dados de saúde). Os arquivos são apagados após ' + S.DIAS_ANEXO + ' dias.' }),
+        r.anexando ? h('p', { class: 'dica', role: 'status', text: 'Enviando o arquivo…' }) : null) : null,
+      r.erroAnexo ? h('div', { class: 'erro', role: 'alert' }, ic('alerta'), r.erroAnexo) : null);
+  }
   const orbe = (t, extra) => h('span', { class: 'sol-orbe tom-' + t.tom + (extra ? ' ' + extra : '') }, ic(t.icone));
   function campo(tipo, c) {
     const d = formDe(tipo).dados, id = 'sv-' + c.id, v = d[c.id] == null ? '' : d[c.id];
@@ -353,21 +424,24 @@
       pedidoDoTipo && (l.etapa || l.aviso) ? h('div', { class: 'sol-etapa ' + tom, role: 'status' }, ic(tom === 'ok' ? 'okCirculo' : tom === 'info' ? 'info' : 'alerta'),
         h('div', null, h('b', { text: tom === 'ok' ? 'Ainda dá tempo' : tom === 'info' ? 'Pedido não encontrado no SC9' : 'A logística vai avaliar' }), l.etapa ? h('span', { class: 'sol-etapa-nome', text: 'Situação do pedido agora: ' + (S.ETAPA[l.etapa] || l.etapa) }) : null, l.aviso ? h('p', { text: l.aviso }) : null)) : null,
       l.tipo === 'transferencia_peca' && d.itens ? h('div', { class: 'sol-enviado-transf' }, S.rotaTransf(d), S.tabelaItens(d, { saldo: true }), d.acimaDoSaldo ? h('div', { class: 'aviso' }, ic('alerta'), h('div', null, h('b', { text: 'Algum produto passa do saldo. ' }), 'A logística vai conferir e avisar se não der para atender tudo.')) : null) : null,
-      h('div', { class: 'resumo-lista' }, [['Assunto', t.rotulo], l.pedido ? ['Pedido', l.pedido] : null, l.paraQuando ? ['Para quando', S.paraQuandoTxt(l.paraQuando)] : null, ['Enviada em', C.dataHora(l.criadoEm)], ['Status', S.STATUS[l.status] || l.status]].filter(Boolean).map(([a, v]) => h('div', null, h('span', { text: a }), h('b', { text: v })))),
+      h('div', { class: 'resumo-lista' }, [['Assunto', t.rotulo], l.pedido ? ['Pedido', l.pedido] : null, l.paraQuando ? ['Para quando', S.paraQuandoTxt(l.paraQuando)] : null, ['Enviada em', C.dataHora(l.criadoEm)], ['Status', S.statusVend(l.status)]].filter(Boolean).map(([a, v]) => h('div', null, h('span', { text: a }), h('b', { text: v })))),
       h('div', { class: 'processo compacta forte', role: 'status' }, ic('relogio'), h('p', null, h('b', { text: 'Agora é só aguardar. ' }), prazoTxt(t) + '. A resposta aparece em "Minhas solicitações".')),
       l.foraDoSc9 ? h('div', { class: 'aviso', style: 'width:100%' }, ic('atualizar'), h('div', null, h('b', { text: 'Este pedido ainda não está no SC9. ' }), 'A equipe também foi avisada. Se o número estava errado, fale com a logística.')) : null,
-      h('div', { class: 'acoes', style: 'justify-content:center' }, h('button', { class: 'btn primario', type: 'button', onclick: () => { e.sub = 'minhas'; e.enviado = null; redesenhar(); root.scrollTo(0, 0); } }, ic('lista'), 'Ver minhas solicitações'), h('button', { class: 'btn', type: 'button', onclick: () => { e.enviado = null; redesenhar(); } }, 'Fazer outra solicitação'))));
+      h('div', { class: 'acoes', style: 'justify-content:center' }, e.lista && e.lista.anexosAtivos === false ? null : h('button', { class: 'btn', type: 'button', onclick: () => { e.sub = 'minhas'; e.aberta = l.id; e.gavAnim = null; e.enviado = null; carregar(true); redesenhar(); root.scrollTo(0, 0); } }, ic('nota'), 'Anexar arquivo'), h('button', { class: 'btn primario', type: 'button', onclick: () => { e.sub = 'minhas'; e.enviado = null; redesenhar(); root.scrollTo(0, 0); } }, ic('lista'), 'Ver minhas solicitações'), h('button', { class: 'btn', type: 'button', onclick: () => { e.enviado = null; redesenhar(); } }, 'Fazer outra solicitação'))));
   }
 
   /* ---------- minhas solicitações ---------- */
   function cartaoMinha(l) {
     const t = S.tipoDe(l), ativa = S.ATIVOS.includes(l.status), r = S.resumo(l);
     return h('button', { class: 'cartao-lista sol-minha st-' + l.status, type: 'button', onclick: () => { e.aberta = l.id; redesenhar(); } },
-      h('div', { class: 'l1' }, orbe(t, 'pequena'), h('b', { text: t.rotulo }), l.pedido ? h('span', { class: 'num mudo', text: 'Pedido ' + l.pedido + (l.pedidos && l.pedidos.length > 1 ? ' +' + (l.pedidos.length - 1) : '') }) : null, C.selo(S.STATUS[l.status] || l.status, l.status), h('span', { class: 'mudo peq', style: 'margin-left:auto', text: l.protocolo || '' })),
+      h('div', { class: 'l1' }, orbe(t, 'pequena'), h('b', { text: t.rotulo }), l.pedido ? h('span', { class: 'num mudo', text: 'Pedido ' + l.pedido + (l.pedidos && l.pedidos.length > 1 ? ' +' + (l.pedidos.length - 1) : '') }) : null, C.selo(S.statusVend(l.status), l.status), h('span', { class: 'mudo peq', style: 'margin-left:auto', text: l.protocolo || '' })),
       r ? h('p', { class: 'sol-resumo', text: r }) : null,
       h('div', { class: 'l2' }, S.progressoLote(l) ? h('span', { class: 'forte', text: S.progressoLote(l) }) : null, l.paraQuando ? h('span', { text: 'Para quando: ' + S.paraQuandoTxt(l.paraQuando) }) : null, h('span', { text: 'Enviada em ' + C.dataHora(l.criadoEm) }),
         l.resposta ? h('span', { class: 'sol-resposta-previa', text: 'Logística: ' + l.resposta }) : null,
-        ativa && !l.resposta ? h('span', { class: 'aguarde', text: l.status === 'recebida' ? 'Aguarde: a logística ainda vai ver.' : l.status === 'aguardando_aprovacao' ? 'Aguardando a aprovação da equipe.' : 'Em andamento: a logística está cuidando.' }) : null,
+        l.status === 'aguardando_vendedora' ? h('span', { class: 'sol-esperando', text: 'A logística está esperando sua resposta: toque para responder.' }) : null,
+        (l.anexos || []).length ? h('span', { text: (l.anexos.length === 1 ? '1 anexo' : l.anexos.length + ' anexos') }) : null,
+        S.ultimaDe(l) === 'equipe' && l.status !== 'aguardando_vendedora' ? h('span', { class: 'sol-resposta-previa', text: 'Mensagem da logística: ' + l.mensagens[l.mensagens.length - 1].texto }) : null,
+        ativa && !l.resposta && !(l.mensagens || []).length && l.status !== 'aguardando_vendedora' ? h('span', { class: 'aguarde', text: l.status === 'recebida' ? 'Aguarde: a logística ainda vai ver.' : l.status === 'aguardando_aprovacao' ? 'Aguardando a aprovação da equipe.' : 'Em andamento: a logística está cuidando.' }) : null,
         l.foraDoSc9 ? h('span', { class: 'aguarde', text: 'Pedido ainda fora do SC9: a equipe foi avisada.' }) : null));
   }
   function gaveta(l) {
@@ -376,7 +450,7 @@
     const pedidoDoTipo = l.tipo === 'cancelar_pedido' || l.tipo === 'segurar_pedido', tom = S.etapaTom(l), dados = S.dadosLegiveis(l), d = l.dados || {};
     return [h('div', { class: 'gaveta-fundo' + abre, onclick: fecha }),
       h('aside', { class: 'gaveta' + abre, role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Solicitação ' + (l.protocolo || t.rotulo) },
-        h('div', { class: 'gaveta-cab' }, h('div', null, h('p', { class: 'mudo peq', text: l.protocolo || 'Solicitação' }), h('h3', { text: t.rotulo }), h('div', { class: 'sol-selos' }, l.pedido ? C.selo('Pedido ' + l.pedido, 'normal', true) : null, C.selo(S.STATUS[l.status] || l.status, l.status))), h('button', { class: 'btn peq fantasma', type: 'button', 'aria-label': 'Fechar', onclick: fecha }, ic('fechar'))),
+        h('div', { class: 'gaveta-cab' }, h('div', null, h('p', { class: 'mudo peq', text: l.protocolo || 'Solicitação' }), h('h3', { text: t.rotulo }), h('div', { class: 'sol-selos' }, l.pedido ? C.selo('Pedido ' + l.pedido, 'normal', true) : null, C.selo(S.statusVend(l.status), l.status))), h('button', { class: 'btn peq fantasma', type: 'button', 'aria-label': 'Fechar', onclick: fecha }, ic('fechar'))),
         h('div', { class: 'gaveta-corpo' },
           pedidoDoTipo && (l.etapa || l.aviso) ? h('div', { class: 'sol-etapa ' + tom }, ic(tom === 'ok' ? 'okCirculo' : tom === 'info' ? 'info' : 'alerta'), h('div', null, l.etapa ? h('b', { text: 'Pedido: ' + (S.ETAPA[l.etapa] || l.etapa) }) : null, l.aviso ? h('p', { text: l.aviso }) : null)) : null,
           l.foraDoSc9 ? h('div', { class: 'aviso' }, ic('atualizar'), h('div', null, h('b', { text: 'Este pedido ainda não está no SC9. ' }), 'A equipe foi avisada para recarregar.')) : null,
@@ -384,10 +458,12 @@
           l.pedidos && l.pedidos.length > 1 ? h('div', null, h('p', { class: 'bloco-titulo', text: 'Pedidos desta solicitação (' + S.progressoLote(l) + ')' }), h('ul', { class: 'sol-lote-lista' }, l.pedidos.map((x) => h('li', { class: x.concluido ? 'feito' : '' }, h('b', { class: 'num', text: x.pedido }), h('span', { class: 'mudo', text: x.concluido ? 'Atendido' : x.naoAchado ? 'Ainda fora do SC9' : x.etapa ? S.ETAPA[x.etapa] || '' : 'Em andamento' }))))) : null,
           l.tipo === 'falta_item' && d.itens ? S.tabelaItens(d, { semLote: true }) : null,
           dados.length || l.paraQuando ? h('div', { class: 'resumo-lista', style: 'margin-top:0' }, (l.paraQuando ? [['Para quando', S.paraQuandoTxt(l.paraQuando)]] : []).concat(dados).map(([a, v]) => h('div', null, h('span', { text: a }), h('b', { text: v })))) : null,
+          l.status === 'aguardando_vendedora' ? h('div', { class: 'aviso', role: 'status' }, ic('comentario'), h('div', null, h('b', { text: 'Aguardando você. ' }), 'A logística fez uma pergunta. Responda na conversa abaixo para o pedido andar.')) : null,
           l.resposta ? h('div', { class: 'ok sol-resposta' }, ic('comentario'), h('div', null, h('b', { style: 'display:block', text: 'Resposta da logística' }), l.resposta)) : null,
+          blocoConversa(l), blocoAnexos(l),
           h('div', { class: 'resumo-lista', style: 'margin-top:0' }, [['Enviada em', C.dataHora(l.criadoEm)], ['Última atualização', C.dataHora(l.atualizadoEm)]].map(([a, v]) => h('div', null, h('span', { text: a }), h('b', { text: v || '—' })))),
           cfg && cfg.repetir ? h('div', { class: 'acoes' }, h('button', { class: 'btn peq', type: 'button', onclick: () => { e.aberta = null; e.gavAnim = null; cfg.repetir(l); } }, ic('atualizar'), 'Pedir de novo')) : null,
-          h('div', null, h('p', { class: 'bloco-titulo', text: 'Histórico' }), h('ol', { class: 'hist', 'aria-label': 'Histórico da solicitação' }, (l.historico || []).filter((x) => x.acao !== 'interno').slice().reverse().map((x) => h('li', null, h('span', { class: 'hora', text: C.dataHora(x.em) }), ' ', h('b', { text: x.status ? S.STATUS[x.status] || x.status : S.ACAO[x.acao] || '' }), x.texto ? ' · ' + x.texto : ''))))))];
+          h('div', null, h('p', { class: 'bloco-titulo', text: 'Histórico' }), h('ol', { class: 'hist', 'aria-label': 'Histórico da solicitação' }, (l.historico || []).filter((x) => x.acao !== 'interno').slice().reverse().map((x) => h('li', null, h('span', { class: 'hora', text: C.dataHora(x.em) }), ' ', h('b', { text: x.status ? S.statusVend(x.status) : S.ACAO[x.acao] || '' }), x.texto ? ' · ' + x.texto : ''))))))];
   }
   function telaMinhas() {
     const a = ativas(), r = recentes(), blocos = [];
@@ -444,5 +520,5 @@
   // Para a aba "Minhas" de vendedoras.js, que mostra tudo numa lista só: cartão, painel da solicitação aberta e a lista inteira (ativas + recentes).
   const todasMinhas = () => ativas().concat(recentes());
   const gavetaAberta = () => { const l = e.aberta && todasMinhas().find((x) => x.id === e.aberta); return l ? gaveta(l) : []; };
-  root.SolicitacoesVend = { abrirSub: (sub) => { e.sub = sub; e.enviado = null; e.erro = ''; e.t.rev = false; }, repetir, abertaId: () => e.aberta, ligar, tela, carregar, idsGuardados: () => lerLS(LS_IDS, []), cartao: cartaoMinha, gavetaAberta, fechar: () => { e.aberta = null; e.gavAnim = null; }, todas: todasMinhas, carregada: () => Boolean(e.lista), erro: () => e.listaErro };
+  root.SolicitacoesVend = { abrirSolicitacao: (id) => { e.aberta = id; e.gavAnim = null; }, abrirSub: (sub) => { e.sub = sub; e.enviado = null; e.erro = ''; e.t.rev = false; }, repetir, abertaId: () => e.aberta, ligar, tela, carregar, idsGuardados: () => lerLS(LS_IDS, []), cartao: cartaoMinha, gavetaAberta, fechar: () => { e.aberta = null; e.gavAnim = null; }, todas: todasMinhas, carregada: () => Boolean(e.lista), erro: () => e.listaErro };
 })(window);

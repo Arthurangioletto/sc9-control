@@ -254,3 +254,17 @@ button.blq-num { cursor: pointer; } button.blq-num:hover { border-color: var(--a
 .blq-abrir { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 13px; font-weight: 800; color: var(--azul); }
 .blq-atalho { width: 100%; }
 @media (max-width: 640px) { .blq-resumo { grid-template-columns: repeat(2, minmax(0, 1fr)); } .blq-resumo > :first-child { grid-column: 1 / -1; } }
+
+/* ---------- conversa e anexos da solicitação ---------- */
+.selo.aguardando_vendedora { background: var(--laranja-claro); color: #8a4207; }
+.sol-bloco-conversa { display: flex; flex-direction: column; gap: 8px; }
+.sol-conversa { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.sol-msg { max-width: 92%; align-self: flex-start; padding: 8px 12px; border-radius: 14px 14px 14px 4px; background: var(--suave); border: 1px solid var(--linha); }
+.sol-msg.minha { align-self: flex-end; border-radius: 14px 14px 4px 14px; background: var(--azul-claro); border-color: var(--azul-borda); }
+.sol-msg-quem { margin: 0 0 2px; font-size: 12px; color: var(--mudo); } .sol-msg-texto { margin: 0; font-size: 14.5px; line-height: 1.4; overflow-wrap: anywhere; white-space: pre-wrap; }
+.sol-conversa-form { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; align-items: stretch; } .sol-conversa-form .dica { margin: 0; }
+.sol-conversa-form textarea.entrada { min-height: 64px; } .sol-conversa-form .btn { align-self: flex-start; } .sol-conversa-form .sol-check { min-height: 44px; }
+.sol-anexos { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.sol-anexos li { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border: 1px solid var(--linha); border-radius: var(--raio-sm); background: #fff; flex-wrap: wrap; }
+.sol-anexo-nome { display: flex; flex-direction: column; flex: 1 1 160px; min-width: 0; } .sol-anexo-nome b { font-size: 14px; overflow-wrap: anywhere; } .sol-anexo-nome small { font-size: 12px; color: var(--mudo); }
+.sol-esperando { color: #8a4207; font-weight: 800; }

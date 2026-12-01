@@ -33,6 +33,15 @@
     if (!r.ok) { const e = new Error(j.error || 'Não consegui falar com o servidor. Tente de novo em instantes.'); e.status = r.status; throw e; }
     return j;
   };
+  // Anexo: o arquivo vem na resposta (com o login no cabeçalho) e é salvo pelo próprio navegador.
+  async function baixarArquivo(caminho, corpo, nome) {
+    const cab = { 'Content-Type': 'application/json', 'X-SC9-App': '1' };
+    if (estado.conta && estado.conta.token) cab['X-Vend-Token'] = estado.conta.token;
+    const r = await root.fetch(caminho + '?k=' + encodeURIComponent(chaveLink), { method: 'POST', cache: 'no-store', credentials: 'omit', headers: cab, body: corpo });
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || 'Não consegui baixar o arquivo.'); }
+    const url = root.URL.createObjectURL(await r.blob()), a = h('a', { href: url, download: nome, style: 'display:none' });
+    root.document.body.appendChild(a); a.click(); a.remove(); root.setTimeout(() => root.URL.revokeObjectURL(url), 4000);
+  }
   const hojeISO = () => C.diaSP(new Date().toISOString());
   const soNumeros = (t) => String(t || '').replace(/\D/g, '').replace(/^0+/, '');
   const idadeBaseH = () => (estado.atualizadoEm ? (Date.now() - new Date(estado.atualizadoEm).getTime()) / 36e5 : 0);
@@ -545,7 +554,7 @@
   const FINAIS_MINHAS = ['concluida', 'negada', 'nao_aprovada', 'aprovada', 'resolvido'];
   function itensComResposta() {
     const SV = root.SolicitacoesVend, lista = [];
-    const pos = (tipo, l) => { if (l && l.id && (l.resposta || FINAIS_MINHAS.includes(l.status))) lista.push({ chave: tipo + ':' + l.id, quando: l.atualizadoEm || l.criadoEm || '' }); };
+    const pos = (tipo, l) => { if (l && l.id && (l.resposta || FINAIS_MINHAS.includes(l.status) || l.status === 'aguardando_vendedora' || (l.mensagens || []).some((m) => m.de === 'equipe'))) lista.push({ chave: tipo + ':' + l.id, quando: l.atualizadoEm || l.criadoEm || '' }); };
     ((estado.prio && estado.prio.meus) || []).forEach((l) => pos('p', l)); ((estado.avisos && estado.avisos.meus) || []).forEach((l) => pos('a', l)); (SV ? SV.todas() : []).forEach((l) => pos('s', l));
     return lista;
   }
@@ -620,6 +629,7 @@
 
   /* ---------- Central de solicitações (solicitacoes-vend.js): aba "Solicitar" ---------- */
   const cfgSolic = {
+    baixar: baixarArquivo, visto: (id) => marcarVistos(['s:' + id]),
     bloqueados: () => (root.BloqueadosUI ? root.BloqueadosUI.total(ctxBloqueados) : null),
     api, conta: () => estado.conta, redesenhar: () => desenhar(), faixa: (modo) => faixaProcesso(modo), aoCarregar: () => { atualizarSelo(); return ['minhas', 'exportar'].includes(estado.tela); },
     irPara: (tela, sub) => { if (sub && root.SolicitacoesVend) root.SolicitacoesVend.abrirSub(sub); estado.tela = tela; estado.aberta = null; if (tela === 'minhas') { carregarAvisos(true); if (!estado.prio) carregarPrioridades(true); } desenhar(); root.scrollTo(0, 0); },
@@ -655,6 +665,7 @@
   function desenhar() {
     const foco = root.document.activeElement && root.document.activeElement.id ? root.document.activeElement.id : '';
     const y = root.scrollY;
+    const gav = root.document.querySelector('.gaveta-corpo'), gavY = gav ? gav.scrollTop : 0, gavNome = gav ? gav.parentNode.getAttribute('aria-label') : '';
     const topo = h('header', { class: 'topo' }, h('div', { class: 'topo-in' }, C.marca('Acompanhamento de pedidos'),
       chaveLink ? h('nav', { class: 'nav', 'aria-label': 'Principal' }, NAV.map(([id, i, nome, curto]) => h('button', { type: 'button', 'aria-label': nome, 'aria-current': (id === 'inicio' ? DO_INICIO.includes(estado.tela) : estado.tela === id) ? 'page' : null, onclick: () => { estado.tela = id; estado.aberta = null; if (root.SolicitacoesVend) root.SolicitacoesVend.fechar(); if ((id === 'minhas' || id === 'exportar') && !estado.prio) carregarPrioridades(); if (id === 'minhas' || id === 'exportar') { carregarAvisos(true); if (root.SolicitacoesVend) root.SolicitacoesVend.carregar(true); } desenhar(); root.scrollTo(0, 0); } }, ic(i), h('span', { class: 'longo', text: nome }), h('span', { class: 'curto', text: curto }), id === 'minhas' ? h('span', { class: 'selo-nav', id: 'selo-minhas', hidden: !novosMinhas().length, role: 'status', 'aria-label': 'respostas novas', text: String(novosMinhas().length) }) : null))) : null,
       chaveLink ? h('div', { class: 'topo-lado' }, estado.atualizadoEm ? h('span', { class: 'atualizado' + (idadeBaseH() > LIMITE_BASE_VELHA_H ? ' velha' : ''), title: 'Base do SC9 atualizada em ' + C.dataHora(estado.atualizadoEm) }, h('i', { class: 'ponto' }), h('span', { class: 'rotulo-hora', text: 'Atualizado às ' }), C.horaBR(estado.atualizadoEm)) : null,
@@ -668,7 +679,9 @@
     estado.animada = estado.tela;
     root.document.title = (novosMinhas().length ? '(' + novosMinhas().length + ') ' : '') + ({ inicio: 'O que você precisa?', bloqueados: 'Pedidos bloqueados', solicitar: 'Solicitar à logística', prioridade: 'Solicitar prioridade', avisar: 'Avisar a expedição', minhas: 'Minhas solicitações', exportar: 'Exportar', conta: 'Seu acesso' }[estado.tela] || 'Acompanhe seus pedidos') + ' · ' + C.NOME;
     root.scrollTo(0, y);
-    if (foco) { const e = root.document.getElementById(foco); if (e && e.focus) { e.focus({ preventScroll: true }); if (e.setSelectionRange && e.type === 'text') { try { e.setSelectionRange(e.value.length, e.value.length); } catch (x) { /* ok */ } } } }
+    const gavN = gavY ? root.document.querySelector('.gaveta-corpo') : null; // painel aberto continua onde ela estava lendo
+    if (gavN && gavN.parentNode.getAttribute('aria-label') === gavNome) gavN.scrollTop = gavY;
+    if (foco) { const e = root.document.getElementById(foco); if (e && e.focus) { e.focus({ preventScroll: true }); if (e.setSelectionRange && (e.type === 'text' || e.type === 'textarea')) { try { e.setSelectionRange(e.value.length, e.value.length); } catch (x) { /* ok */ } } } }
   }
 
   root.setInterval(() => {

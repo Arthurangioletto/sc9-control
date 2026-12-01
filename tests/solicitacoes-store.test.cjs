@@ -17,7 +17,7 @@ test('tipos, prazos (SLA) e áreas seguem o contrato', () => {
   assert.deepEqual(S.TIPOS_IDS.slice(0, 7).map((t) => S.TIPOS[t].sla), [30, 60, 240, 60, 120, 120, 240]);
   assert.deepEqual(S.TIPOS_IDS.slice(0, 7).map((t) => S.TIPOS[t].area), ['estoque', 'estoque', 'estoque', 'estoque', 'expedicao', 'faturamento', 'expedicao']);
   assert.deepEqual(S.TIPOS_IDS.slice(0, 7).map((t) => S.TIPOS[t].pedido), [true, true, false, false, true, true, false]);
-  assert.deepEqual(S.ATIVOS, ['recebida', 'em_analise', 'em_andamento', 'aguardando_aprovacao'], 'aguardando_aprovacao (motoboy) foi acrescentado no fim');
+  assert.deepEqual(S.ATIVOS, ['recebida', 'em_analise', 'em_andamento', 'aguardando_aprovacao', 'aguardando_vendedora'], 'os estados novos entram no fim');
 });
 
 test('criar: protocolo S-AAMMDD-NNN, validações rígidas e limite por vendedora/dia', () => {
