@@ -261,7 +261,7 @@
   function abas() {
     const nAv = estado.avisos ? estado.avisos.ativos.filter((l) => l.status === 'recebido').length : 0;
     const nSol = root.SolicitacoesUI ? root.SolicitacoesUI.contagem() : 0; // Central de solicitações (solicitacoes-ui.js)
-    const lista = [['fila', 'lista', 'Solicitações'], ['avisos', 'comentario', 'Avisos das vendedoras' + (nAv ? ' (' + nAv + ')' : '')], ['solic', 'caixaEntrada', 'Caixa de entrada' + (nSol ? ' (' + nSol + ')' : '')], ['dash', 'grafico', 'Dashboard'], ['armazens', 'predio', 'Armazéns'], ['bloqueados', 'cadeado', 'Bloqueados'], ['exportar', 'baixar', 'Exportar']].concat(estado.sessao.admin ? [['acessos', 'usuarioCheck', 'Acessos das vendedoras']] : []);
+    const lista = [['fila', 'lista', 'Solicitações'], ['avisos', 'comentario', 'Avisos das vendedoras' + (nAv ? ' (' + nAv + ')' : '')], ['solic', 'caixaEntrada', 'Caixa de entrada' + (nSol ? ' (' + nSol + ')' : '')], ['dash', 'grafico', 'Dashboard'], ['risco', 'relogio', 'Em risco hoje' + (root.PainelExtras && root.PainelExtras.contagemRisco() ? ' (' + root.PainelExtras.contagemRisco() + ')' : '')], ['armazens', 'predio', 'Armazéns'], ['bloqueados', 'cadeado', 'Bloqueados'], ['exportar', 'baixar', 'Exportar']].concat(estado.sessao.admin ? [['acessos', 'usuarioCheck', 'Acessos das vendedoras']] : []);
     return h('div', { class: 'cx-abas', role: 'group', 'aria-label': 'Seções do painel' }, lista.map(([id, i, nome]) => h('button', { type: 'button', 'aria-pressed': String(estado.aba === id), onclick: () => { estado.aba = id; estado.aberta = null; if (id === 'acessos' && !estado.contas) carregarContas(); desenhar(); } }, ic(i), nome)));
   }
 
@@ -269,6 +269,7 @@
   const CABECALHOS = {
     avisos: ['comentario', 'Avisos das vendedoras', 'O que as vendedoras informam à expedição sobre um pedido. Atualiza sozinho a cada 20 segundos.'],
     armazens: ['predio', 'Armazéns das vendedoras', 'A lista de armazéns que as vendedoras podem escolher em cada filial.'],
+    risco: ['relogio', 'Em risco hoje', 'Pedidos que, pela etapa e pela hora, podem não cumprir o corte de saída do dia. Só consulta: nada aqui muda as contas.'],
     bloqueados: ['cadeado', 'Pedidos bloqueados', 'Pedidos com linha bloqueada por crédito ou estoque no SC9. Só consulta: nada aqui muda as contas.'],
     exportar: ['baixar', 'Exportar', 'Planilhas (CSV) do que as vendedoras pediram.'],
     acessos: ['usuarioCheck', 'Acessos das vendedoras', 'Os logins que as vendedoras criaram e o que consultaram.']
@@ -379,6 +380,7 @@
     root.document.body.appendChild(a); a.click(); a.remove(); root.setTimeout(() => root.URL.revokeObjectURL(blob), 4000);
   }
   const ctxSolic = { pedir, baixar: baixarDoServidor, redesenhar: () => desenhar(), sessao: () => estado.sessao, irPara: (a) => { estado.aba = a; estado.aberta = null; desenhar(); } };
+  const ctxExtras = { pode: () => Boolean(estado.sessao && estado.sessao.pode), aba: () => estado.aba, redesenhar: () => desenhar(), irPara: (a) => { estado.aba = a; estado.aberta = null; desenhar(); } };
   const ctxBloqueados = { chave: 'equipe', exportar: true, pedir: (consulta) => pedir('/api/bloqueados' + consulta), redesenhar: () => desenhar() };
   function desenhar() {
     const foco = root.document.activeElement && root.document.activeElement.id ? root.document.activeElement.id : '';
@@ -399,11 +401,14 @@
           h('button', { class: 'btn peq', type: 'button', onclick: () => { estado.carregando = true; carregar(); } }, ic('atualizar'), 'Atualizar agora')),
         faixaSc9(),
         faixaAvisos(),
+        root.PainelExtras ? root.PainelExtras.faixas(ctxExtras) : null,
         abas(),
         estado.erro ? h('div', { class: 'erro', role: 'alert' }, ic('alerta'), estado.erro) : null,
         estado.mostraLink && estado.sessao.admin ? cartaoLink() : null,
         sol,
         estado.aba === 'armazens' && root.ArmazensUI ? root.ArmazensUI.tela(ctxSolic) : null,
+        estado.aba === 'risco' && root.PainelExtras ? root.PainelExtras.telaRisco() : null,
+        estado.aba === 'bloqueados' && root.PainelExtras ? root.PainelExtras.resumoBloqueios() : null,
         estado.aba === 'bloqueados' && root.BloqueadosUI ? root.BloqueadosUI.tela(ctxBloqueados) : null,
         estado.aba === 'avisos' ? telaAvisos() : estado.aba === 'exportar' ? (d ? telaExportar(linhas) : C.esqueleto(2)) : estado.aba === 'acessos' && estado.sessao.admin ? [telaAcessos(), cartaoConsultas()] : null,
         estado.aba !== 'fila' ? null : d ? indicadores() : C.esqueleto(2),

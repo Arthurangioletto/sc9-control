@@ -184,6 +184,8 @@
       ocorrencia
     };
     resultado.mensagemCliente = mensagemParaCliente(resultado);
+    // acréscimos (retirada pronta e aviso de corte do dia): só somam campos; se falharem, o rastreio segue como era
+    try { if (typeof require === 'function') require('./rastreio-extras.js').decorar(resultado, { agora, enviado: linhas.every((o) => o.status === 'Enviado') }); } catch (e) { /* sem os acréscimos */ }
     return resultado;
   }
 

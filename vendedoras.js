@@ -81,7 +81,7 @@
   const chaveDe = (r) => {
     if (!r || !r.achado) return 'fora';
     const atual = (r.etapas || []).find((e) => e.estado === 'atual');
-    return [atual ? atual.cod : 'fim', r.resumo.nivel, r.ocorrencia ? (r.ocorrencia.resolvida ? 'oc-res' : 'oc-' + (r.ocorrencia.tipo || 'x')) : ''].join('|');
+    return [atual ? atual.cod : 'fim', r.resumo.nivel, r.ocorrencia ? (r.ocorrencia.resolvida ? 'oc-res' : 'oc-' + (r.ocorrencia.tipo || 'x')) : ''].concat(r.riscoHoje ? ['risco-' + r.riscoHoje.nivel] : [], r.retirada ? ['ret-' + r.retirada.estado] : []).join('|'); // aviso de corte e retirada pronta também contam como "mudou"
   };
   const seguindoPedido = (p) => estado.seguindo.find((x) => x.pedido === p);
   function salvarSeguindo() { gravarLS(LS.seguindo, estado.seguindo); }
@@ -119,6 +119,7 @@
         return h('div', { class: 'seg-card tilt ' + tomDe(r) + (mdd ? ' mudou' : '') },
           h('div', { class: 'l1' }, h('b', { class: 'num', text: 'Pedido ' + s.pedido }), r ? (r.achado ? C.selo(rotuloResumo(r), r.resumo.nivel) : r.bloqueio ? C.selo('Bloqueado', 'alta') : C.selo('Fora do SC9', 'alta')) : C.selo('Carregando…', 'normal'), mdd ? C.selo('Mudou', 'laranja mudou') : null),
           h('p', { class: 'quem', text: (s.cliente ? s.cliente + ' · ' : '') + (r ? (r.achado ? r.resumo.texto : r.bloqueio ? r.bloqueio.texto : 'Ainda não está no SC9.') : 'Buscando a situação…') }),
+          r && r.achado && r.riscoHoje ? h('p', { class: 'quem', style: 'color:var(--vermelho);font-weight:700', text: 'Atenção: ' + r.riscoHoje.texto }) : null,
           r && r.achado ? miniProgresso(r) : null,
           h('div', { class: 'acoes' },
             h('button', { class: 'btn peq' + (mdd ? '' : ' primario'), type: 'button', onclick: () => { marcarVisto(s.pedido); estado.tela = 'rastrear'; estado.digitado = s.pedido; consultar(s.pedido); root.scrollTo(0, 0); } }, ic('busca'), 'Ver o andamento'),
@@ -137,7 +138,7 @@
     partes.push('Consulta em ' + C.dataHora(new Date().toISOString()) + '.');
     return partes.join(' ');
   }
-  const rotuloResumo = (r) => (r.resumo.nivel === 'atraso' ? 'Atrasado' : r.resumo.nivel === 'concluido' ? 'Despachado' : r.resumo.nivel === 'pronto' ? 'Pronto para despacho' : 'Em andamento');
+  const rotuloResumo = (r) => (r.retirada && r.retirada.estado === 'pronto' ? 'Pronto para retirar' : r.resumo.nivel === 'atraso' ? 'Atrasado' : r.resumo.nivel === 'concluido' ? 'Despachado' : r.resumo.nivel === 'pronto' ? 'Pronto para despacho' : 'Em andamento');
   const iconeResumo = (r) => (r.resumo.nivel === 'atraso' ? 'alerta' : r.resumo.nivel === 'concluido' || r.resumo.nivel === 'pronto' ? 'caminhao' : 'relogio');
 
   function formBusca(compacto) {
@@ -176,6 +177,8 @@
             h('div', { class: 'trilha-leg' }, h('span', { text: 'Etapas do pedido' }), h('span', { text: feitas + ' de ' + et.length + ' concluídas' }))) : null,
           h('div', { class: 'fatos' }, C.fato('predio', 'Filial', d.armazem), C.fato('pacote', 'Itens', (d.pecas ? d.pecas + (d.pecas === 1 ? ' peça' : ' peças') : '') + (d.linhas ? ' · ' + d.linhas + (d.linhas === 1 ? ' item' : ' itens') : '')), C.fato('calendario', 'Liberado em', d.liberadoEm ? C.dataHora(d.liberadoEm) : ''), C.fato('caminhao', 'Transportadora', d.transportadora),
             C.fato('pessoa', 'Cliente', d.cliente), C.fato('nota', 'Nota fiscal', d.nf || 'ainda não emitida'), C.fato('relogio', 'Dias desde a liberação', d.diasDesdeLiberacao != null ? String(d.diasDesdeLiberacao) : ''), C.fato('okCirculo', 'Despachado em', d.despachadoEm ? C.dataBR(d.despachadoEm) : 'ainda não')),
+          r.retirada && r.retirada.estado === 'pronto' ? h('div', { class: 'ok rx-retirada', role: 'status' }, ic('okCirculo'), h('div', null, h('b', { text: 'Pronto para retirar. ' }), h('span', { text: 'Use "Copiar mensagem para a cliente" abaixo para avisar que já pode buscar.' }))) : null,
+          r.riscoHoje ? h('div', { class: 'aviso rx-aviso-risco', role: 'note' }, ic('relogio'), h('div', null, h('b', { text: 'Atenção ao prazo de hoje. ' }), h('span', { text: r.riscoHoje.texto }))) : null,
           r.bloqueio ? h('div', { class: 'ocorrencia', role: 'note' }, ic('alerta'), h('div', null, h('b', { text: 'Parte do pedido está bloqueada. ' }), h('span', { style: 'display:block', text: r.bloqueio.texto + ' Só as linhas liberadas aparecem acima; o que está bloqueado não anda até o bloqueio sair.' }))) : null,
           r.ocorrencia ? h('div', { class: 'ocorrencia', role: 'note' }, ic('alerta'), h('div', null, h('b', { text: 'Ocorrência da expedição: ' + r.ocorrencia.status + (r.ocorrencia.tipoTexto ? ' · ' + r.ocorrencia.tipoTexto : '') }), r.ocorrencia.quem && !r.ocorrencia.resolvida ? h('span', { style: 'display:block', text: r.ocorrencia.quem }) : null, r.ocorrencia.detalhes ? h('span', { text: r.ocorrencia.detalhes }) : null, r.ocorrencia.solucao ? h('span', { style: 'display:block;margin-top:4px', text: 'Solução: ' + r.ocorrencia.solucao + (r.ocorrencia.dataSolucao ? ' (' + C.dataBR(r.ocorrencia.dataSolucao + 'T12:00:00Z') + ')' : '') }) : null)) : null,
           h('div', { class: 'acoes' },

@@ -360,3 +360,16 @@ table.tabela { width: 100%; border-collapse: separate; border-spacing: 0; font-s
 }
 @media (min-width: 901px) { .vend .seg-lista { grid-template-columns: repeat(2, 1fr); } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* ---------- pesquisa: em risco hoje, saúde das cargas, o que mudou nos bloqueios, retirada e sair hoje ---------- */
+.rx-vermelha { background: var(--vermelho-claro); border-color: var(--vermelho); color: #8d1d13; } .rx-vermelha .bola { color: var(--vermelho); }
+.rx-faixa { margin-bottom: 0; }
+.rx-sem { list-style: none; margin: 10px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+.rx-sem li { display: flex; justify-content: space-between; gap: 8px; padding: 9px 12px; background: var(--suave); border: 1px solid var(--linha); border-radius: var(--raio-sm); font-size: 14px; }
+.rx-sem li span { color: var(--mudo); white-space: nowrap; }
+.sol-kpis.rx-k3 { grid-template-columns: repeat(3, 1fr); margin: 4px 0 12px; } .sol-kpis.rx-k6 { grid-template-columns: repeat(3, 1fr); }
+.rx-sub { font-size: 14px; font-weight: 800; margin: 14px 0 6px; }
+.rx-mudou .sol-detalhes { margin-top: 12px; }
+.rx-aviso-risco { margin-top: 10px; }
+.rx-retirada { background: #dcf5ee; border: 1px solid #a8dcc2; color: #0a6354; }
+@media (max-width: 640px) { .sol-kpis.rx-k3, .sol-kpis.rx-k6 { grid-template-columns: repeat(2, 1fr); } .rx-k3 .sol-kpi:first-child { grid-column: 1 / -1; } }
