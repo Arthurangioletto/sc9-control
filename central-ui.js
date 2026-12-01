@@ -139,7 +139,10 @@
   function toast(texto, tipo) {
     if (!caixaToasts) { caixaToasts = h('div', { class: 'toasts', role: 'status', 'aria-live': 'polite' }); root.document.body.appendChild(caixaToasts); }
     const t = h('div', { class: 'toast ' + (tipo === 'erro' ? 'erro' : '') }, icone(tipo === 'erro' ? 'alerta' : 'okCirculo'), h('span', { text: texto }));
+    // no celular a pilha cobria os botões: sem texto repetido e no máximo 2 de uma vez
+    Array.from(caixaToasts.children).filter((x) => x.textContent === t.textContent).forEach((x) => x.remove());
     caixaToasts.appendChild(t);
+    while (caixaToasts.children.length > 2) caixaToasts.firstChild.remove();
     root.setTimeout(() => t.remove(), tipo === 'erro' ? 5000 : 3000);
   }
   async function copiar(texto, aviso) {

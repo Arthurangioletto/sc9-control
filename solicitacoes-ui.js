@@ -60,6 +60,10 @@
     const pedirResposta = S.ATIVOS.includes(l.status) && Boolean(u.esperar[l.id]);
     if (await agir(l, { acao: 'mensagem', texto, pedirResposta }, pedirResposta ? 'Mensagem enviada. Aguardando a vendedora.' : 'Mensagem enviada para a vendedora.')) { delete u.msg[l.id]; delete u.esperar[l.id]; redesenhar(); }
   }
+  async function baixarAnexo(l, a) {
+    try { await u.ctx.baixar('/api/solicitacoes/anexo?id=' + encodeURIComponent(l.id) + '&anexo=' + encodeURIComponent(a.id), 'anexo-' + (l.protocolo || '') + '.' + a.tipo); }
+    catch (x) { C.toast(x.name === 'TypeError' ? 'Não consegui baixar. Confira a internet e tente de novo.' : x.message, 'erro'); }
+  }
   function blocoConversa(l, ativa, ocupado) {
     const id = 'sm-' + l.id;
     return [h('div', null, h('p', { class: 'bloco-titulo', text: 'Conversa com a vendedora' }), S.listaMensagens(l.mensagens, 'equipe'),
@@ -68,7 +72,7 @@
         ativa ? h('label', { class: 'sol-check', for: id + '-e' }, h('input', { id: id + '-e', type: 'checkbox', checked: Boolean(u.esperar[l.id]), onchange: (ev) => { u.esperar[l.id] = ev.target.checked; } }), h('span', { text: 'Esperar a resposta dela (status "Aguardando a vendedora")' })) : null,
         h('button', { class: 'btn peq', type: 'button', disabled: ocupado, onclick: () => enviarMensagem(l) }, ic('enviar'), 'Enviar mensagem'))),
     (l.anexos || []).length ? h('div', null, h('p', { class: 'bloco-titulo', text: 'Anexos da vendedora' }),
-      S.listaAnexos(l.anexos, (a) => [h('a', { class: 'btn peq', href: '/api/solicitacoes/anexo?id=' + encodeURIComponent(l.id) + '&anexo=' + encodeURIComponent(a.id), download: '', 'aria-label': 'Baixar ' + a.nome }, ic('baixar'), 'Baixar'),
+      S.listaAnexos(l.anexos, (a) => [h('button', { class: 'btn peq', type: 'button', 'aria-label': 'Baixar ' + a.nome, onclick: () => baixarAnexo(l, a) }, ic('baixar'), 'Baixar'),
         h('button', { class: 'btn peq fantasma perigo', type: 'button', disabled: ocupado, 'aria-label': 'Apagar o anexo ' + a.nome, onclick: () => { if (root.confirm('Apagar este anexo de vez? Não dá para desfazer.')) agir(l, { acao: 'apagar_anexo', anexo: a.id }, 'Anexo apagado.'); } }, ic('fechar'), 'Apagar')]),
       h('p', { class: 'dica', text: 'Arquivo enviado de fora: abra só o que fizer sentido para o pedido.' })) : null];
   }

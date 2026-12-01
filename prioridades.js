@@ -265,6 +265,15 @@
     return h('div', { class: 'cx-abas', role: 'group', 'aria-label': 'Seções do painel' }, lista.map(([id, i, nome]) => h('button', { type: 'button', 'aria-pressed': String(estado.aba === id), onclick: () => { estado.aba = id; estado.aberta = null; if (id === 'acessos' && !estado.contas) carregarContas(); desenhar(); } }, ic(i), nome)));
   }
 
+  // Título e frase das abas que não são a fila de prioridades nem a Central.
+  const CABECALHOS = {
+    avisos: ['comentario', 'Avisos das vendedoras', 'O que as vendedoras informam à expedição sobre um pedido. Atualiza sozinho a cada 20 segundos.'],
+    armazens: ['predio', 'Armazéns das vendedoras', 'A lista de armazéns que as vendedoras podem escolher em cada filial.'],
+    bloqueados: ['cadeado', 'Pedidos bloqueados', 'Pedidos com linha bloqueada por crédito ou estoque no SC9. Só consulta: nada aqui muda as contas.'],
+    exportar: ['baixar', 'Exportar', 'Planilhas (CSV) do que as vendedoras pediram.'],
+    acessos: ['usuarioCheck', 'Acessos das vendedoras', 'Os logins que as vendedoras criaram e o que consultaram.']
+  };
+
   /* ---------- aviso: pedidos pedidos pelas vendedoras que ainda não estão no SC9 ---------- */
   // Calculado ao vivo: some sozinho quando o SC9 é recarregado e o pedido entra na base.
   // Se o pedido foi pedido DEPOIS da última carga, é só recarregar; se já era mais velho que a carga e continua fora, o número deve estar errado.
@@ -362,7 +371,14 @@
   }
 
   // Ponte com a Central de solicitações (solicitacoes-ui.js)
-  const ctxSolic = { pedir, redesenhar: () => desenhar(), sessao: () => estado.sessao, irPara: (a) => { estado.aba = a; estado.aberta = null; desenhar(); } };
+  // Anexo: se der erro (limite, arquivo apagado, sessão vencida) vira aviso, em vez de salvar a resposta de erro como arquivo.
+  async function baixarDoServidor(url, nome) {
+    const r = await root.fetch(url, { cache: 'no-store', credentials: 'same-origin' });
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || 'Não consegui baixar o arquivo.'); }
+    const blob = root.URL.createObjectURL(await r.blob()), a = h('a', { href: blob, download: nome, style: 'display:none' });
+    root.document.body.appendChild(a); a.click(); a.remove(); root.setTimeout(() => root.URL.revokeObjectURL(blob), 4000);
+  }
+  const ctxSolic = { pedir, baixar: baixarDoServidor, redesenhar: () => desenhar(), sessao: () => estado.sessao, irPara: (a) => { estado.aba = a; estado.aberta = null; desenhar(); } };
   const ctxBloqueados = { chave: 'equipe', exportar: true, pedir: (consulta) => pedir('/api/bloqueados' + consulta), redesenhar: () => desenhar() };
   function desenhar() {
     const foco = root.document.activeElement && root.document.activeElement.id ? root.document.activeElement.id : '';
@@ -379,7 +395,7 @@
       const d = estado.dados, linhas = d ? ordenadas() : [];
       const sol = root.SolicitacoesUI ? root.SolicitacoesUI.tela(estado.aba, ctxSolic) : null; // abas "Caixa de entrada" e "Dashboard"
       corpo = h('main', { class: 'pagina' },
-        h('div', { class: 'card-titulo', style: 'margin:0' }, estado.aba === 'bloqueados' ? C.cabecalho('cadeado', 'Pedidos bloqueados', 'Pedidos com linha bloqueada por crédito ou estoque no SC9. Só consulta: nada aqui muda as contas.') : estado.aba === 'solic' || estado.aba === 'dash' ? C.cabecalho(estado.aba === 'dash' ? 'grafico' : 'caixaEntrada', estado.aba === 'dash' ? 'Dashboard da logística' : 'Central de solicitações', estado.aba === 'dash' ? 'O que as vendedoras pedem, quanto tempo a logística leva e onde estão os gargalos.' : 'Transferências, cancelamentos e outros pedidos das vendedoras. Atualiza sozinho a cada 20 segundos.') : C.cabecalho('lista', 'Solicitações de prioridade', 'Quem decide é a logística: analise, aprove e responda. Atualiza sozinho a cada 20 segundos.'),
+        h('div', { class: 'card-titulo', style: 'margin:0' }, CABECALHOS[estado.aba] ? C.cabecalho(...CABECALHOS[estado.aba]) : estado.aba === 'solic' || estado.aba === 'dash' ? C.cabecalho(estado.aba === 'dash' ? 'grafico' : 'caixaEntrada', estado.aba === 'dash' ? 'Dashboard da logística' : 'Central de solicitações', estado.aba === 'dash' ? 'O que as vendedoras pedem, quanto tempo a logística leva e onde estão os gargalos.' : 'Transferências, cancelamentos e outros pedidos das vendedoras. Atualiza sozinho a cada 20 segundos.') : C.cabecalho('lista', 'Solicitações de prioridade', 'Quem decide é a logística: analise, aprove e responda. Atualiza sozinho a cada 20 segundos.'),
           h('button', { class: 'btn peq', type: 'button', onclick: () => { estado.carregando = true; carregar(); } }, ic('atualizar'), 'Atualizar agora')),
         faixaSc9(),
         faixaAvisos(),
