@@ -167,13 +167,120 @@ test("polls pausam com a aba oculta (telas que atualizam sozinhas)", () => {
     ["historico-atraso.js", /if \(!estado\.p \|\| document\.hidden\) return/],
   ];
   for (const [f, re] of casos) assert.match(ler(f), re, f + " precisa pausar com a aba oculta");
+  // ao voltar à aba (visível), atualiza na hora
+  assert.match(ler("pedidos-fixados.js"), /addEventListener\('visibilitychange', \(\) => \{ if \(!document\.hidden\) carregar\(\); \}\)/);
+  assert.match(ler("ocorrencias-ui.js"), /const volta = \(\) => \{ if \(!root\.document\.hidden\) carregar\(\); \};[\s\S]*addEventListener\('visibilitychange', volta\)[\s\S]*removeEventListener\('visibilitychange', volta\)/);
+  assert.match(ler("receiving-ui.js"), /volta=\(\)=>\{if\(!document\.hidden\)reload\(\);\};document\.addEventListener\('visibilitychange',volta\)[\s\S]*removeEventListener\('visibilitychange',volta\)/);
 });
 
-test("Saída e Recebimento do painel: recuam (até 15 s) depois de muito tempo sem mudança e voltam ao normal quando muda", () => {
+test("Saída e Recebimento do painel: recuam (até 15 s) depois de ~10 min sem mudança e voltam ao normal quando muda", () => {
   const b = ler("bundle.js");
-  assert.match(b, /Math\.min\(15e3,4e3\*\(1\+Math\.floor\(\(window\.__sc9OcS\|\|0\)\/150\)\)\)/);
-  assert.match(b, /Math\.min\(15e3,5e3\*\(1\+Math\.floor\(\(window\.__sc9OcR\|\|0\)\/120\)\)\)/);
+  assert.match(b, /Math\.min\(15e3,4e3\*\(1\+Math\.floor\(\(window\.__sc9OcS\|\|0\)\/25\)\)\)/);
+  assert.match(b, /Math\.min\(15e3,5e3\*\(1\+Math\.floor\(\(window\.__sc9OcR\|\|0\)\/40\)\)\)/);
   assert.match(b, /window\.__sc9OcS=0,B\.current=Ee\.versao/); assert.match(b, /window\.__sc9OcR=0,Nt\.current=fe\.versao/);
-  // o ritmo base (4 s / 5 s) é o de sempre: 150 e 120 consultas iguais = 10 min parado
-  assert.equal(4 * 150, 600); assert.equal(5 * 120, 600);
+  // tempo PARADO até chegar a 15 s, somando cada degrau (simula o mesmo cálculo do bundle): ~10 min nos dois
+  const ate15 = (base, n) => { let t = 0, c = 0; for (;;) { const iv = Math.min(15e3, base * (1 + Math.floor(c / n))); if (iv >= 15e3) return t; t += iv; c++; } };
+  assert.ok(Math.abs(ate15(4e3, 25) - 600e3) <= 15e3, "Saída chega a 15 s em ~10 min: " + ate15(4e3, 25) / 1e3 + " s");
+  assert.ok(Math.abs(ate15(5e3, 40) - 600e3) <= 15e3, "Recebimento chega a 15 s em ~10 min: " + ate15(5e3, 40) / 1e3 + " s");
+});
+
+// ---- correções da revisão independente ----
+test("corrida: leitura lenta de conferência do índice não sobrescreve o /api/save novo (pedido novo não vira 'não existe')", async () => {
+  const amb = await subir(raiz, { env: { SNAPSHOT_TTL_MS: "300", ENABLE_DEBUG: "1" } });
+  try {
+    await semear(amb, snapPequeno);
+    const novo = require("../scripts/medir-consumo/gerar-dados.cjs").snapshot({ ...snapPequeno, pedidos: 81 });
+    const ped = novo.orders[80].pedido;
+    const noIndice = async () => (await amb.api("/api/debug-pedido?pedido=" + ped, { cookie: amb.cookie })).dados.noIndice;
+    assert.ok(!(await noIndice()), "antes do SC9 novo o pedido não existe");
+    await dormir(400); // passa o prazo curto: a próxima consulta confere no armazenamento
+    amb.fake.atrasarProximoGet("pedidos-indice.json", 900); // e essa conferência volta devagar, com o índice ANTIGO
+    const lenta = noIndice();
+    await dormir(150);
+    const r = await amb.api("/api/save", { corpo: novo, cookie: amb.cookie, gzip: true });
+    assert.equal(r.status, 200);
+    await lenta; await dormir(50);
+    assert.ok(await noIndice(), "o pedido do SC9 novo continua existindo (a leitura lenta não restaurou o índice antigo)");
+  } finally { await amb.parar(); }
+});
+
+test("gravar confere com o armazenamento antes: o que foi escrito FORA do app não é sobrescrito (304 quando nada mudou)", async () => {
+  const amb = await subir(raiz);
+  try {
+    const fixar = (pedido) => amb.api("/api/pedidos-fixados", { corpo: { acao: "fixar", pedido }, cookie: amb.cookie });
+    assert.equal((await fixar("111111")).status, 200);
+    assert.equal((await fixar("222222")).status, 200); // 2ª gravação: a 1ª conferência baixa e guarda o ETag
+    amb.fake.zerar();
+    assert.equal((await fixar("333333")).status, 200);
+    // alguém escreve direto no bucket (outro item) e depois o app grava
+    const atual = JSON.parse(amb.fake.objetos.get("pedidos-fixados.json").toString("utf8").startsWith("{") ? amb.fake.objetos.get("pedidos-fixados.json").toString("utf8") : zlib.gunzipSync(amb.fake.objetos.get("pedidos-fixados.json")).toString("utf8"));
+    atual.itens.push({ pedido: "999999", nota: "escrito por fora", por: "outra pessoa", em: new Date().toISOString() });
+    amb.fake.guardar("pedidos-fixados.json", Buffer.from(JSON.stringify(atual)));
+    const r = await fixar("444444");
+    assert.equal(r.status, 200);
+    const peds = r.dados.itens.map((i) => i.pedido).sort();
+    assert.deepEqual(peds, ["111111", "222222", "333333", "444444", "999999"], "os itens de fora e os do app ficam juntos");
+    // sem mudança por fora: a conferência é 304 (nada baixado). Depois de uma gravação do app o ETag ainda não é conhecido (1ª conferência baixa);
+    // "nota" de pedido não fixado não grava nada, então as conferências seguintes são condicionais.
+    const semGravar = () => amb.api("/api/pedidos-fixados", { corpo: { acao: "nota", pedido: "777777", nota: "x" }, cookie: amb.cookie });
+    assert.equal((await semGravar()).status, 400);
+    amb.fake.zerar();
+    assert.equal((await semGravar()).status, 400);
+    assert.equal((await semGravar()).status, 400);
+    assert.ok(get304(amb, "pedidos-fixados.json") >= 2, "conferência condicional respondida com 304");
+    assert.equal(((amb.fake.foto()["pedidos-fixados.json"] || {}).getBytes || 0), 0, "304 não baixa corpo");
+  } finally { await amb.parar(); }
+});
+
+test("OBJ_CACHE=0 desliga também a cópia do SC9 e a do índice (cada consulta lê do armazenamento)", async () => {
+  const amb = await subir(raiz, { env: { OBJ_CACHE: "0" } });
+  try {
+    const { snap } = await semear(amb, snapPequeno);
+    const k = await comLink(amb);
+    amb.fake.zerar();
+    const ped = snap.orders[0].pedido;
+    for (let i = 0; i < 4; i++) assert.equal((await amb.api("/api/vendedoras/pedido?k=" + k + "&pedido=" + ped)).dados.achado, true);
+    assert.ok(gets(amb, "latest.json") + get304(amb, "latest.json") >= 4 || gets(amb, "pedidos-indice.json") >= 4, "SC9/índice lidos do armazenamento a cada consulta: latest " + gets(amb, "latest.json") + ", índice " + gets(amb, "pedidos-indice.json"));
+  } finally { await amb.parar(); }
+});
+
+// carrega só o trecho de leitura/gravação do armazenamento do server.js (sem subir o servidor) para testar corridas com atrasos controlados
+async function comObj(fn) {
+  const fake = await require("../scripts/medir-consumo/fake-supabase.cjs").iniciar();
+  const src = fs.readFileSync(path.join(raiz, "server.js"), "utf8").replace(/\r\n/g, "\n");
+  const trecho = src.slice(src.indexOf("const objUrl ="), src.indexOf("const loadControle")) + "\n" + src.slice(src.indexOf("async function objDelete"), src.indexOf("// Índice dos dias que têm bipe guardado"));
+  const antigo = process.env.OBJ_CACHE; delete process.env.OBJ_CACHE;
+  const mod = new Function("SB_URL", "SB_KEY", "SB_BUCKET", "LOCAL_DIR", "crypto", "zlib", "util", "fs", "path", "fetch", trecho + "\nreturn { objLoad, objSave, objDelete, objLoadParaGravar };")(fake.url, "k", "b", "/tmp/nao-usado", require("node:crypto"), zlib, require("node:util"), fs, path, globalThis.fetch);
+  if (antigo !== undefined) process.env.OBJ_CACHE = antigo;
+  try { await fn(mod, fake); } finally { await fake.fechar(); }
+}
+test("apagar: leitura que cruzou o DELETE não guarda o conteúdo apagado", async () => {
+  await comObj(async (o, fake) => {
+    // (a) leitura começa antes do DELETE e volta depois dele
+    fake.guardar("x.json", Buffer.from('{"a":1}'));
+    fake.atrasarProximoGet("x.json", 300);
+    const lenta = o.objLoad("x.json");
+    await dormir(40);
+    await o.objDelete("x.json");
+    assert.deepEqual(await lenta, { a: 1 }); // quem já estava lendo recebe o que leu...
+    assert.equal(await o.objLoad("x.json"), null, "...mas a cópia não guardou o apagado");
+    // (b) leitura começa DURANTE o DELETE, devolve o conteúdo antigo e termina antes dele
+    fake.guardar("y.json", Buffer.from('{"b":2}'));
+    fake.atrasarProximoDelete("y.json", 300);
+    const apagando = o.objDelete("y.json");
+    await dormir(40);
+    assert.deepEqual(await o.objLoad("y.json"), { b: 2 });
+    await apagando;
+    assert.equal(await o.objLoad("y.json"), null, "depois do DELETE a cópia feita durante ele foi descartada");
+  });
+});
+
+test("consulta comum da saída dos pedidos (fixados/rastreio) não confere o armazenamento a cada vez: só quem vai gravar confere", async () => {
+  const amb = await subir(raiz);
+  try {
+    assert.equal((await amb.api("/api/pedidos-fixados", { corpo: { acao: "fixar", pedido: "123456" }, cookie: amb.cookie })).status, 200);
+    amb.fake.zerar();
+    for (let i = 0; i < 5; i++) assert.equal((await amb.api("/api/pedidos-fixados", { cookie: amb.cookie })).status, 200);
+    assert.equal(gets(amb, "atraso-saidas.json") + get304(amb, "atraso-saidas.json"), 0, "5 consultas, 0 idas ao armazenamento para atraso-saidas.json");
+  } finally { await amb.parar(); }
 });

@@ -69,10 +69,11 @@ const saveSnapshot = async data => {
   const info = await objSave("latest.json", data);
   snapshotGeneration++;
   snapshotEtag = null; // o ETag do que acabou de ser gravado só é conhecido na próxima leitura completa
-  snapshotCache = { data, at: Date.now() };
+  snapshotCache = OBJ_CACHE_ON ? { data, at: Date.now() } : null;
   return info;
 };
 const loadSnapshot = async () => {
+  if (!OBJ_CACHE_ON) return (await objLoadCondicional("latest.json", null)).dado; // OBJ_CACHE=0: cada pedido lê do armazenamento, como antes
   if (snapshotCache && Date.now() - snapshotCache.at < SNAPSHOT_TTL_MS) return snapshotCache.data;
   if (!snapshotRead) {
     const generation = snapshotGeneration, etag = snapshotCache && snapshotEtag;
@@ -113,7 +114,7 @@ async function desempacotarObj(buf) {
 // (write-through); gravação que falha ou apagar descarta a cópia. Por segurança, a cada OBJ_CACHE_TTL_MS (5 min) a cópia é
 // conferida de novo (GET condicional com If-None-Match: se o Supabase responde 304, não baixa nada) — cobre alguém mexendo no
 // bucket por fora. A cópia guarda o TEXTO do JSON e cada leitura faz JSON.parse: quem lê recebe um objeto só seu (pode alterar à vontade).
-// OBJ_CACHE=0 desliga tudo (volta a ler do Supabase a cada pedido, como antes).
+// OBJ_CACHE=0 desliga tudo: esta cópia, a do SC9 (latest.json) e a do índice de pedidos (volta a ler do Supabase a cada pedido, como antes).
 const OBJ_CACHE_ON = process.env.OBJ_CACHE !== "0";
 const OBJ_CACHE_TTL_MS = Number(process.env.OBJ_CACHE_TTL_MS) || 5 * 60 * 1000;
 const OBJ_CACHE_MAX_OBJ = 3 * 1024 * 1024; // objeto maior que isso (ex.: snapshot do SC9) tem cache próprio já parseado, não duplica aqui
@@ -172,7 +173,7 @@ async function objLoad(name, { fresh = false } = {}) {
     const c = OBJ_CACHE_ON ? objCache.get(name) : null;
     if (c && Date.now() - c.at < OBJ_CACHE_TTL_MS) { objStat(name).acertos++; return c.texto === null ? null : JSON.parse(c.texto); }
     // leituras iguais ao mesmo tempo (e sem gravação no meio) dividem UMA ida ao Supabase
-    const chave = objGrande.has(name) ? null : name + "|" + objGenDe(name) + "|" + (c ? "v" : "n"); // objeto grande: cada leitor recebe o seu (sem cópia a dividir)
+    const chave = !OBJ_CACHE_ON || objGrande.has(name) ? null : name + "|" + objGenDe(name) + "|" + (c ? "v" : "n"); // objeto grande: cada leitor recebe o seu (sem cópia a dividir)
     let p = chave && objEmVoo.get(chave);
     if (!p) { p = objBaixar(name, c || null); if (chave) { p = p.finally(() => objEmVoo.delete(chave)); objEmVoo.set(chave, p); p.catch(() => {}); } }
     const r = await p;
@@ -206,7 +207,14 @@ async function objLoadCondicional(name, etag) {
 
 // Leitura de quem vai GRAVAR em seguida: se a leitura falhar (queda do Supabase, JSON quebrado) o erro sobe e nada é gravado.
 // Com ".catch(() => null)" a falha virava "arquivo vazio" e a gravação seguinte apagava tudo o que já estava lá.
-const objLoadParaGravar = (name) => objLoad(name, { fresh: true });
+// Também CONFERE com o Supabase antes de devolver (If-None-Match com o ETag da cópia: 304 = usa a cópia, quase sem custo; 200 = atualiza a cópia),
+// para nunca gravar por cima de algo escrito fora do app. Só as leituras comuns usam a cópia sem conferir.
+async function objLoadParaGravar(name) {
+  if (!(SB_URL && SB_KEY)) return objLoad(name);
+  const r = await objBaixar(name, OBJ_CACHE_ON ? objCache.get(name) || null : null);
+  if (r.dado !== undefined) return r.dado;
+  return r.texto === null ? null : JSON.parse(r.texto);
+}
 async function objSave(name, obj) {
   if (SB_URL && SB_KEY) {
     const texto = JSON.stringify(obj);
@@ -1118,10 +1126,15 @@ async function dashboardAoVivo() {
 }
 let indiceCache = null, indiceEtag = null;
 // índice de pedidos (quem bipa consulta a cada bipe): o /api/save já o deixa pronto na memória; só é conferido de novo a cada 5 min (condicional)
+let indiceGeneration = 0; // muda a cada gravação do índice: leitura que começou antes não pode sobrescrever a cópia mais nova
+function indicePor(data) { indiceGeneration++; indiceEtag = null; indiceCache = OBJ_CACHE_ON ? { at: Date.now(), data } : null; }
 async function indiceCarregar() {
+  if (!OBJ_CACHE_ON) return (await objLoadCondicional(INDICE_OBJ, null)).dado; // OBJ_CACHE=0: sem cópia
   if (indiceCache && Date.now() - indiceCache.at < SNAPSHOT_TTL_MS) return indiceCache.data;
+  const geracao = indiceGeneration, etag = indiceCache && indiceEtag;
   try {
-    const r = await objLoadCondicional(INDICE_OBJ, indiceCache && indiceEtag);
+    const r = await objLoadCondicional(INDICE_OBJ, etag);
+    if (geracao !== indiceGeneration) return indiceCache ? indiceCache.data : r.dado; // houve /api/save no meio: vale o índice novo
     if (r.igual && indiceCache) indiceCache.at = Date.now(); else { indiceCache = { at: Date.now(), data: r.dado }; indiceEtag = r.etag || null; }
   }
   catch (e) { if (indiceCache) return indiceCache.data; throw e; }
@@ -1202,7 +1215,9 @@ async function saidaGravar(dia, novo) {
 async function objDelete(name) {
   if (SB_URL && SB_KEY) {
     objCacheSoltar(name); objGen.set(name, objGenDe(name) + 1);
-    const res = await fetch(objUrl(name), { method: "DELETE", headers: { Authorization: `Bearer ${SB_KEY}`, apikey: SB_KEY } });
+    let res;
+    try { res = await fetch(objUrl(name), { method: "DELETE", headers: { Authorization: `Bearer ${SB_KEY}`, apikey: SB_KEY } }); }
+    finally { objCacheSoltar(name); objGen.set(name, objGenDe(name) + 1); } // leitura iniciada durante o DELETE pode ter pego o conteúdo antigo: não vira cópia
     if (!res.ok && res.status !== 404 && res.status !== 400) {
       const txt = await res.text().catch(() => "");
       throw new Error(`Supabase Storage (apagar ${name}) falhou (${res.status}): ${txt}`);
@@ -2145,7 +2160,7 @@ async function handleApi(req, res, pathname) {
         const idx = montarIndicePedidos(payload);
         indiceSave = idx;
         await objSave(INDICE_OBJ, idx);
-        indiceCache = { at: Date.now(), data: idx }; indiceEtag = null;
+        indicePor(idx);
         saida = await saidaReconciliar(idx); // e revê os bipes já guardados com o SC9 novo
       } catch (e) { console.error("Erro ao montar índice / reconciliar a saída:", e); avisosSave.push("índice de pedidos não foi atualizado"); }
       try { // faturados por dia (pedidos com nota fiscal, no dia da emissão) saem da própria base: o histórico não depende mais de exportar
@@ -2308,21 +2323,29 @@ async function handleApi(req, res, pathname) {
     for (const m of Object.values(meses)) for (const r of Object.values(m.dias || {})) for (const it of r.itens || []) { const n = normalizarPedido(it[0]); if (n) procurados.add(n); }
     if (!procurados.size) return {};
     return comFila("atraso-saidas", async () => {
-      const dado = await objLoadParaGravar("atraso-saidas.json");
-      const guardado = Object.assign({}, (dado && dado.pedidos) || {});
-      let mudou = false;
-      for (const dia of await saidaDiasCarregar()) {
-        const d = await saidaCarregar(dia);
-        for (const e of d.entries) {
-          const n = normalizarPedido(e && e.pedido);
-          if (!n || !procurados.has(n) || !e.registradoEm) continue;
-          if (!guardado[n] || e.registradoEm < guardado[n]) { guardado[n] = e.registradoEm; mudou = true; }
+      const diasSaida = await saidaDiasCarregar();
+      const dadosDia = new Map();
+      for (const dia of diasSaida) dadosDia.set(dia, await saidaCarregar(dia));
+      const calcular = (dado) => {
+        const guardado = Object.assign({}, (dado && dado.pedidos) || {});
+        let mudou = false;
+        for (const dia of diasSaida) {
+          const d = dadosDia.get(dia);
+          for (const e of d.entries) {
+            const n = normalizarPedido(e && e.pedido);
+            if (!n || !procurados.has(n) || !e.registradoEm) continue;
+            if (!guardado[n] || e.registradoEm < guardado[n]) { guardado[n] = e.registradoEm; mudou = true; }
+          }
         }
-      }
-      const limite = new Date(Date.now() - 120 * 24 * 3600 * 1000).toISOString();
-      // só poda o que ninguém está procurando: senão o pedido antigo era reincluído e podado de novo a cada consulta (e a saída sumia da resposta)
-      for (const k of Object.keys(guardado)) if (guardado[k] < limite && !procurados.has(k)) { delete guardado[k]; mudou = true; }
-      if (mudou) await objSave("atraso-saidas.json", { pedidos: guardado });
+        const limite = new Date(Date.now() - 120 * 24 * 3600 * 1000).toISOString();
+        // só poda o que ninguém está procurando: senão o pedido antigo era reincluído e podado de novo a cada consulta (e a saída sumia da resposta)
+        for (const k of Object.keys(guardado)) if (guardado[k] < limite && !procurados.has(k)) { delete guardado[k]; mudou = true; }
+        return { guardado, mudou };
+      };
+      // consulta comum: lê da cópia; só quem vai GRAVAR confere com o armazenamento antes (não sobrescreve escrita feita fora do app)
+      let r = calcular(await objLoad("atraso-saidas.json"));
+      if (r.mudou) { r = calcular(await objLoadParaGravar("atraso-saidas.json")); if (r.mudou) await objSave("atraso-saidas.json", { pedidos: r.guardado }); }
+      const guardado = r.guardado;
       const saida = {};
       for (const n of procurados) if (guardado[n]) saida[n] = guardado[n];
       return saida;

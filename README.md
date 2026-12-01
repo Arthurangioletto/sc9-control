@@ -559,12 +559,12 @@ O que custa dinheiro: a **banda que SAI do servidor no Render** (respostas aos n
 
 ### O que foi feito
 
-- **Uma leitura por versão do dado, não por pessoa** (`objLoad` em `server.js`). O app roda em **uma instância só** (o plano gratuito do Render não escala; as memórias de saída, recebimento, gaveta etc. já assumiam isso) e toda gravação passa por `objSave`/`objDelete`. Então a leitura vem da memória; gravar atualiza a cópia (write-through); gravação que falha ou arquivo apagado descarta a cópia; leituras iguais simultâneas dividem uma só ida ao Supabase. A cada 5 min a cópia é conferida com `If-None-Match` (se o Supabase responde 304, nada é baixado) para pegar mudança feita por fora no bucket. Cada leitor recebe um objeto próprio (a cópia guarda o texto JSON). `OBJ_CACHE=0` desliga; `OBJ_CACHE_TTL_MS` muda os 5 min.
-- **SC9 (`latest.json`) e índice de pedidos** ficam na memória até o próximo `/api/save` (antes eram relidos inteiros a cada 30 s e a cada 60 s). Conferência de segurança a cada 5 min (`SNAPSHOT_TTL_MS`), também condicional.
+- **Uma leitura por versão do dado, não por pessoa** (`objLoad` em `server.js`). O app roda em **uma instância só** (o plano gratuito do Render não escala; as memórias de saída, recebimento, gaveta etc. já assumiam isso) e toda gravação passa por `objSave`/`objDelete`. Então a leitura vem da memória; gravar atualiza a cópia (write-through); gravação que falha ou arquivo apagado descarta a cópia; leituras iguais simultâneas dividem uma só ida ao Supabase. A cada 5 min a cópia é conferida com `If-None-Match` (se o Supabase responde 304, nada é baixado) para pegar mudança feita por fora no bucket. Cada leitor recebe um objeto próprio (a cópia guarda o texto JSON). **Quem vai gravar sempre confere antes** (`objLoadParaGravar`): pergunta ao Supabase com o ETag da cópia (304 = usa a cópia, quase nada trafega; 200 = atualiza a cópia), então nunca grava por cima de algo escrito fora do app; só as leituras comuns usam a cópia sem conferir. Depois de uma gravação do próprio app o ETag ainda é desconhecido e a primeira conferência baixa o arquivo uma vez. Uma leitura que começou antes de uma gravação/exclusão (inclusive durante um DELETE) não vira cópia. `OBJ_CACHE=0` desliga TUDO: esta cópia, a do SC9 (`latest.json`) e a do índice de pedidos (cada consulta lê do Supabase, como antes); `OBJ_CACHE_TTL_MS` muda os 5 min.
+- **SC9 (`latest.json`) e índice de pedidos** ficam na memória até o próximo `/api/save` (antes eram relidos inteiros a cada 30 s e a cada 60 s). Conferência de segurança a cada 5 min (`SNAPSHOT_TTL_MS`), também condicional; uma conferência lenta que volta depois de um `/api/save` novo é descartada (contador de geração), então o pedido do SC9 novo não vira "não existe".
 - **Histórico do painel**: `dashboard-historico.json` só é regravado quando um número do dia muda (ou a cada 5 min para a hora não ficar velha). Antes era regravado a cada consulta ao painel (a cada 4-6 s por tela aberta). O formato do arquivo não mudou.
 - **Respostas JSON sem CSP/Permissions-Policy** (só têm efeito em página HTML): ~700 bytes a menos em cada requisição. As páginas continuam com todos os cabeçalhos.
 - **Polls pausam com a aba oculta** em todas as telas que atualizam sozinhas (pedidos fixados, ocorrências, recebimento do controle, I 09 e Entradas TDC, que ainda consultavam a sessão a cada 20 s mesmo ocultas). As demais já pausavam.
-- **Saída e Recebimento do painel recuam quando nada muda**: depois de 10 min iguais passam de 4 s/5 s para até 15 s; qualquer mudança volta ao ritmo normal.
+- **Saída e Recebimento do painel recuam quando nada muda**: depois de ~10 min sem mudança chegam a 15 s, subindo em degraus (Saída 4→8→12→15 s a cada 25 consultas iguais; Recebimento 5→10→15 s a cada 40); qualquer mudança volta ao ritmo normal. Ao voltar à aba, pedidos fixados, ocorrências e recebimento atualizam na hora.
 - Já existiam e foram mantidos: gzip/brotli nos arquivos do app com ETag (304 vazio), gzip nas respostas da API, `/api/load` com ETag, versão `?v=` na Saída/Recebimento, gravações compactadas em gzip no Supabase.
 - `GET /api/consumo` (só administrador): leituras reais ao Supabase, acertos da memória, conferências 304 e gravações, por arquivo, desde que o servidor subiu.
 
@@ -576,11 +576,11 @@ Resultado da medição (janela de 10 min, uso típico acima, por hora):
 
 | Total por hora | Antes | Depois | Variação |
 |---|---:|---:|---:|
-| Saída do servidor aos navegadores (KB) | 9.117 | 6.424 | -30% |
-| Uploads ao Supabase (KB) | 2.667 | 2.590 | -3% |
-| **Banda que sai do Render (soma, KB)** | 11.784 | 9.014 | -24% |
-| Leituras de arquivos no Supabase (nº) | 6.095 | 192 | -97% |
-| **Egress do Supabase (KB baixados)** | 204.875 | 12.158 | -94% |
+| Saída do servidor aos navegadores (KB) | 9.117 | 6.433 | -29% |
+| Uploads ao Supabase (KB) | 2.667 | 2.589 | -3% |
+| **Banda que sai do Render (soma, KB)** | 11.784 | 9.022 | -23% |
+| Leituras de arquivos no Supabase (nº) | 6.095 | 213 | -97% |
+| **Egress do Supabase (KB baixados)** | 204.875 | 12.159 | -94% |
 | Gravações no Supabase (nº) | 802 | 214 | -73% |
 
 As 15 rotas que mais pesavam (por hora; KB que saem do servidor | leituras do Supabase e KB baixados):
@@ -589,21 +589,21 @@ As 15 rotas que mais pesavam (por hora; KB que saem do servidor | leituras do Su
 |---|---:|---:|---:|
 | `GET /api/atraso-geral` | 180 | 210 → 103 | 42 → 6 (61402 → 8771) |
 | `GET /api/vendedoras/avisos` | 305 | 283 → 102 | 646 → 7 (52661 → 0) |
-| `GET /api/dashboard` | 600 | 2779 → 2426 | 2400 → 30 (44389 → 444) |
+| `GET /api/dashboard` | 600 | 2779 → 2426 | 2400 → 42 (44389 → 445) |
 | `GET /api/vendedoras/pedido` | 60 | 95 → 60 | 150 → 0 (17558 → 0) |
-| `GET /api/saida` | 900 | 1072 → 538 | 36 → 6 (14699 → 0) |
-| `POST /api/saida/bipar` | 180 | 267 → 160 | 24 → 6 (11759 → 2940) |
+| `GET /api/saida` | 900 | 1072 → 537 | 36 → 6 (14699 → 0) |
+| `POST /api/saida/bipar` | 180 | 267 → 161 | 24 → 6 (11759 → 2940) |
 | `GET /api/vendedoras/produtos` | 60 | 73 → 38 | 72 → 6 (1881 → 0) |
 | `GET /api/load` | 1 | 1463 → 1462 | 0 → 0 (0 → 0) |
-| `GET /api/recebimento` | 714 | 920 → 490 | 18 → 18 (0 → 0) |
-| `GET /api/vendedoras/pedidos` | 305 | 578 → 398 | 629 → 1 (52 → 0) |
-| `GET /api/vendedoras/solicitacoes` | 305 | 301 → 120 | 610 → 1 (30 → 0) |
+| `GET /api/recebimento` | 714 | 920 → 500 | 18 → 18 (0 → 0) |
+| `GET /api/vendedoras/pedidos` | 305 | 578 → 397 | 629 → 7 (52 → 0) |
+| `GET /api/vendedoras/solicitacoes` | 305 | 301 → 120 | 610 → 7 (30 → 0) |
 | `GET /api/vendedoras/prioridades` | 305 | 301 → 120 | 629 → 6 (30 → 1) |
 | `GET /api/vendedoras/armazens` | 5 | 6 → 3 | 7 → 1 (313 → 0) |
 | `GET /api/solicitacoes` | 180 | 268 → 161 | 186 → 6 (0 → 0) |
 | `GET /api/prioridades` | 180 | 173 → 67 | 396 → 6 (66 → 0) |
 
-Leitura: o maior ganho é no **egress do Supabase** (−94%, de ~205 MB/h para ~12 MB/h neste cenário), porque o SC9 (`latest.json`), o índice de pedidos e o painel eram baixados de novo a cada consulta. Os ~12 MB/h que restam são as conferências de segurança (a cada 5 min) feitas depois de gravar: a primeira conferência de um arquivo recém-gravado baixa uma vez para guardar o ETag e as seguintes devem dar 304. A janela de 10 min só pega essa primeira conferência e a multiplica por 6, então o número é um teto para as conferências com 304. **Não foi possível testar contra o Supabase real**: se ele ignorar `If-None-Match`, cada conferência baixa o arquivo (12 por hora por arquivo; estimativa, não medida: ~25 MB/h neste cenário, ainda ~8x menos que antes). A **banda do Render** cai menos (−24%) porque o que sobra é a resposta ao navegador (painel a cada 6 s, abertura do SC9) e o envio do SC9 novo (1 por hora no teste). O total muda na mesma proporção se houver mais ou menos pessoas e telas abertas. Não entrou nos números o recuo dos polls da Saída/Recebimento (só aparece depois de 10 min parado).
+Leitura: o maior ganho é no **egress do Supabase** (−94%, de ~205 MB/h para ~12 MB/h neste cenário), porque o SC9 (`latest.json`), o índice de pedidos e o painel eram baixados de novo a cada consulta. Os ~12 MB/h que restam são as conferências de segurança (a cada 5 min) feitas depois de gravar: a primeira conferência de um arquivo recém-gravado baixa uma vez para guardar o ETag e as seguintes devem dar 304. A janela de 10 min só pega essa primeira conferência e a multiplica por 6, então o número é um teto para as conferências com 304. **Não foi possível testar contra o Supabase real**: se ele ignorar `If-None-Match`, cada conferência baixa o arquivo (12 por hora por arquivo; estimativa, não medida: ~25 MB/h neste cenário, ainda ~8x menos que antes). A **banda do Render** cai menos (−24%) porque o que sobra é a resposta ao navegador (painel a cada 6 s, abertura do SC9) e o envio do SC9 novo (1 por hora no teste). O total muda na mesma proporção se houver mais ou menos pessoas e telas abertas. As ~20 leituras a mais por hora (213 contra 192 antes de quem grava passar a conferir) são essas conferências antes de gravar: voltam 404 ou 304, ~0 KB. Consultas comuns (rastreio, pedidos fixados) leem da cópia e só conferem se forem gravar. Não entrou nos números o recuo dos polls da Saída/Recebimento (só aparece depois de ~10 min parado).
 
 ### O que ficou de fora (de propósito)
 
@@ -612,7 +612,7 @@ Leitura: o maior ganho é no **egress do Supabase** (−94%, de ~205 MB/h para ~
 - **Pré-calcular rastreio/bloqueados/consolidado no `/api/save`**: com o SC9 e o índice na memória essas consultas já não usam banda do Supabase; só CPU. Ficam para se a CPU do Render virar problema.
 - **Arquivos do app com cache longo e nome por hash**: hoje a página confere o ETag de cada arquivo (304 de poucos bytes). Cache longo exigiria renomear arquivos no HTML e no deploy.
 - **ETag nas listas pequenas das vendedoras** (menos de 1 KB cada): o ganho seria só alguns bytes, porque os cabeçalhos dominam.
-- **Vários processos/instâncias**: o cache de leitura só é válido com uma instância. Se um dia o app rodar em mais de uma, use `OBJ_CACHE=0`.
+- **Vários processos/instâncias**: o cache de leitura só é válido com uma instância. Se um dia o app rodar em mais de uma, use `OBJ_CACHE=0` (desliga a cópia geral, a do SC9 e a do índice).
 
 ### Passo a passo para olhar o uso
 
