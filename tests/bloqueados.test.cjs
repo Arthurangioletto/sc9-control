@@ -29,6 +29,28 @@ test('lista: resumo, ordem (mais parado primeiro, sem data no fim), parcial, IMP
   assert.deepEqual(f({ busca: '400001' }), ['400001']);
 });
 
+test('lista: pedido bloqueado em mais de uma filial mostra e filtra por todas; base antiga (só arm) continua valendo', () => {
+  const base = [['500001', bloq({ arm: 'Cambuci', fil: ['Cambuci', 'Tambore'] })], ['500002', bloq({ arm: 'BH' })], ['500003', bloq({ arm: 'Tambore', fil: ['Tambore', 'Tambore', ' ', 'Cambuci'] })]];
+  const r = B.listar({ bloqueioPorPedido: base, orders: [] }, { agora: AGORA });
+  const por = Object.fromEntries(r.pedidos.map((x) => [x.pedido, x]));
+  assert.deepEqual(por['500001'].filiais, ['Cambuci', 'Tambore']); assert.equal(por['500001'].filial, 'Cambuci');
+  assert.deepEqual(por['500002'].filiais, ['BH']);
+  assert.deepEqual(por['500003'].filiais, ['Tambore', 'Cambuci'], 'sem repetir nem vazio');
+  assert.deepEqual(r.filiais, ['BH', 'Cambuci', 'Tambore']);
+  const f = (o) => B.listar({ bloqueioPorPedido: base, orders: [] }, Object.assign({ agora: AGORA }, o)).pedidos.map((x) => x.pedido).sort();
+  assert.deepEqual(f({ filial: 'Tambore' }), ['500001', '500003']);
+  assert.deepEqual(f({ filial: 'Cambuci' }), ['500001', '500003']);
+  assert.deepEqual(f({ filial: 'BH' }), ['500002']);
+});
+
+test('contagem leve: soContagem devolve só o total (sem a lista) e igual ao da lista', () => {
+  const snap = { savedAt: '2026-12-01T10:00:00Z', orders: [], bloqueioPorPedido: BASE };
+  const leve = B.listar(snap, { agora: AGORA, soContagem: true }), cheia = B.listar(snap, { agora: AGORA });
+  assert.deepEqual(Object.keys(leve).sort(), ['atualizadoEm', 'resumo', 'semBase']);
+  assert.deepEqual(leve.resumo, { total: cheia.resumo.total }); assert.equal(leve.semBase, false);
+  assert.equal(B.listar({ orders: [] }, { soContagem: true }).semBase, true);
+});
+
 test('base sem o campo não é "lista vazia": semBase avisa; base nova sem bloqueio é vazia de verdade', () => {
   assert.equal(B.listar({ orders: [] }).semBase, true);
   assert.equal(B.listar(null).semBase, true);
@@ -48,6 +70,61 @@ test('tela: sem HTML cru, CSV com as colunas da lista, ganchos nas duas páginas
   assert.equal(t.diasTxt(0), 'desde hoje'); assert.equal(t.diasTxt(null), 'sem data');
   for (const p of ['vendedoras.html', 'prioridades.html']) assert.ok(ler(p).includes('/bloqueados-ui.js'), p);
   assert.ok(ler('prioridades.js').includes("['bloqueados'") && ler('vendedoras.js').includes('/api/vendedoras/bloqueados') && ler('vendedoras-inicio.js').includes("irPara('bloqueados')"));
+});
+
+// ---- tela com DOM de mentira: contagem leve, toques rápidos e foco ----
+function telaDeMentira() {
+  const h = (tag, props, ...filhos) => ({ tag, props: props || {}, filhos: filhos.flat(Infinity).filter((x) => x != null) });
+  const Central = new Proxy({ h, icone: () => null, selo: () => null, esqueleto: () => null, vazio: () => null, dataHora: () => '' }, { get: (o, k) => (k in o ? o[k] : () => null) });
+  const focos = [], elementos = new Map();
+  const doc = { activeElement: null, getElementById: (id) => elementos.get(id) || null, querySelector: () => null };
+  const win = { Central, document: doc, AbortController, setTimeout, clearTimeout };
+  win.window = win;
+  require('node:vm').runInNewContext(ler('bloqueados-ui.js'), win);
+  const achar = (no, f, saida = []) => { if (no && typeof no === 'object') { if (f(no)) saida.push(no); for (const c of no.filhos || []) achar(c, f, saida); } return saida; };
+  return { UI: win.BloqueadosUI, achar, focos, elementos, doc };
+}
+
+test('tela: cartão do Início pede só a contagem (?contar=1), nunca a lista inteira', async () => {
+  const { UI } = telaDeMentira();
+  const pedidos = [];
+  const ctx = { chave: 'cartao', pedir: (c) => { pedidos.push(c); return Promise.resolve({ resumo: { total: 7 }, semBase: false }); }, redesenhar: () => {} };
+  assert.equal(UI.total(ctx), null);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(pedidos, ['?contar=1']);
+  assert.equal(UI.total(ctx), 7);
+  assert.equal(pedidos.length, 1, 'dentro de 1 minuto não pede de novo');
+});
+
+test('tela: toques rápidos cancelam a consulta antiga, ignoram resposta velha e não repetem a mesma consulta', async () => {
+  const { UI, achar } = telaDeMentira();
+  const chamadas = [];
+  const ctx = {
+    chave: 'rapido', redesenhar: () => {},
+    pedir: (c, opc) => new Promise((resolve, reject) => {
+      const x = { consulta: c, signal: opc && opc.signal, resolve, reject, abortada: false };
+      if (x.signal) x.signal.addEventListener('abort', () => { x.abortada = true; reject(Object.assign(new Error('abortada'), { name: 'AbortError' })); });
+      chamadas.push(x);
+    })
+  };
+  const dados = (total) => ({ resumo: { total, credito: total, estoque: 0, ambos: 0, parciais: 0, pecas: 0 }, filiais: [], mostrando: total, total, pedidos: [], semBase: false, atualizadoEm: '' });
+  const arvore = UI.tela(ctx);
+  const select = achar({ filhos: arvore }, (n) => n.props && n.props.id === 'blq-motivo-rapido')[0];
+  assert.equal(chamadas.length, 1, 'abrir a tela pede a lista uma vez');
+  const espera = () => new Promise((r) => setTimeout(r, 10));
+  select.props.onchange({ target: { value: 'credito' } }); await espera();
+  select.props.onchange({ target: { value: 'estoque' } }); select.props.onchange({ target: { value: 'estoque' } }); await espera();
+  select.props.onchange({ target: { value: 'estoque' } }); await espera();
+  assert.deepEqual(chamadas.map((c) => c.consulta), ['', '?motivo=credito', '?motivo=estoque'], 'a mesma consulta repetida não vai de novo');
+  assert.deepEqual(chamadas.map((c) => c.abortada), [true, true, false], 'as antigas foram canceladas');
+  chamadas[2].resolve(dados(2));
+  await new Promise((r) => setTimeout(r, 10));
+  chamadas[0].resolve(dados(99)); // resposta velha chegando atrasada
+  await new Promise((r) => setTimeout(r, 10));
+  const lista = UI.tela(ctx);
+  const resumo = achar({ filhos: lista }, (n) => n.props && n.props.id === 'blq-num-todos-rapido')[0];
+  assert.equal(achar(resumo, (n) => n.props && n.props.class === 'num')[0].props.text, '2', 'vale a última consulta, não a resposta velha');
+  assert.equal(chamadas.length, 3);
 });
 
 async function subir() {
@@ -79,6 +156,10 @@ test('rotas: só equipe com perfil de ocorrências e o link das vendedoras; filt
     assert.equal((await call('/api/vendedoras/bloqueados?k=errado')).status, 401);
     const v = await call('/api/vendedoras/bloqueados?motivo=estoque&filial=BH&k=' + encodeURIComponent(k));
     assert.equal(v.status, 200); assert.deepEqual(v.data.pedidos.map((x) => x.pedido), ['400002']); assert.equal(v.headers.get('cache-control'), 'no-store');
+    const leve = await call('/api/vendedoras/bloqueados?contar=1&k=' + encodeURIComponent(k));
+    assert.equal(leve.status, 200); assert.deepEqual(Object.keys(leve.data).sort(), ['atualizadoEm', 'resumo', 'semBase']); assert.deepEqual(leve.data.resumo, { total: 3 });
+    assert.equal((await call('/api/bloqueados?contar=1')).status, 401, 'a contagem leve também exige login da equipe');
+    assert.deepEqual((await call('/api/bloqueados?contar=1', null, admin)).data.resumo, { total: 3 });
     const e = await call('/api/bloqueados?motivo=zzz', null, admin);
     assert.equal(e.data.resumo.total, 3);
     for (const [usuario, perfis, esperado] of [['qa_sem', ['transferencia'], 403], ['qa_com', ['ocorrencias'], 200]]) {

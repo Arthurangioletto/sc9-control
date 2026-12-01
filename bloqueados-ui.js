@@ -6,7 +6,7 @@
   const C = root.Central, h = C.h, ic = C.icone;
   const VELHO_MS = 60000, PAGINA = 100;
   const MOTIVOS = { credito: 'Crédito', estoque: 'Estoque', ambos: 'Crédito e estoque' };
-  const novoEstado = () => ({ ctx: null, dados: null, base: null, erro: '', carregando: false, em: 0, motivo: '', filial: '', busca: '', mostrar: PAGINA, seq: 0, timer: null });
+  const novoEstado = () => ({ ctx: null, dados: null, base: null, erro: '', carregando: false, em: 0, motivo: '', filial: '', busca: '', mostrar: PAGINA, seq: 0, timer: null, voo: null });
   const estados = {};
   const estadoDe = (ctx) => { const e = estados[ctx.chave] || (estados[ctx.chave] = novoEstado()); e.ctx = ctx; return e; };
   const temFiltro = (e) => Boolean(e.motivo || e.filial || e.busca.trim());
@@ -17,22 +17,34 @@
     if (e.busca.trim()) p.push('busca=' + encodeURIComponent(e.busca.trim()));
     return p.length ? '?' + p.join('&') : '';
   };
+  // Toques rápidos: a mesma consulta que já está a caminho não é pedida de novo; uma consulta nova cancela a anterior (e, se ela ainda chegar, a resposta velha é ignorada).
   async function carregar(e) {
-    const meu = ++e.seq;
+    const consulta = consultaDe(e);
+    if (e.voo && e.voo.consulta === consulta) return;
+    if (e.voo && e.voo.ctl) { try { e.voo.ctl.abort(); } catch (x) { /* já terminou */ } }
+    const meu = ++e.seq, ctl = typeof root.AbortController === 'function' ? new root.AbortController() : null;
+    e.voo = { consulta, ctl };
     e.carregando = true; e.erro = '';
+    marcarOcupado(e);
     try {
-      const j = await e.ctx.pedir(consultaDe(e));
+      const j = await e.ctx.pedir(consulta, ctl ? { signal: ctl.signal } : undefined);
       if (meu !== e.seq) return;
       e.dados = j;
     } catch (x) { if (meu !== e.seq) return; e.erro = x.message || 'Não consegui carregar os pedidos bloqueados.'; }
-    e.carregando = false; e.em = Date.now();
+    e.voo = null; e.carregando = false; e.em = Date.now();
     pintar(e);
   }
+  const marcarOcupado = (e) => { const caixa = root.document.getElementById('blq-miolo-' + e.ctx.chave); if (caixa) caixa.setAttribute('aria-busy', String(e.carregando)); };
+  // Foco do teclado: ao filtrar, a tela é refeita; o controle que estava com o foco (busca, motivo, filial, cartões de motivo, "Mostrar mais") o recebe de volta.
+  const focoAtual = () => { const a = root.document.activeElement; return a && a.id && a.id.indexOf('blq-') === 0 ? a.id : ''; };
+  const devolverFoco = (id) => { const x = id ? root.document.getElementById(id) : null; if (x && root.document.activeElement !== x && x.focus) x.focus({ preventScroll: true }); };
   // Repinta só o miolo (resumo + lista): o campo de busca não perde o foco enquanto a pessoa digita. Fora da tela, pede o redesenho da página.
   function pintar(e) {
     const caixa = root.document.getElementById('blq-miolo-' + e.ctx.chave);
-    if (caixa) { caixa.replaceChildren(...miolo(e).filter(Boolean)); pintarFiliais(e); }
-    else if (e.ctx.redesenhar) e.ctx.redesenhar();
+    if (caixa) {
+      const foco = caixa.contains(root.document.activeElement) ? focoAtual() : '';
+      caixa.replaceChildren(...miolo(e).filter(Boolean)); caixa.setAttribute('aria-busy', String(e.carregando)); pintarFiliais(e); devolverFoco(foco);
+    } else if (e.ctx.redesenhar) { const foco = focoAtual(); e.ctx.redesenhar(); if (foco) root.setTimeout(() => devolverFoco(foco), 0); }
   }
   const opcoesFilial = (e) => {
     const l = (e.dados && e.dados.filiais) || [];
@@ -43,7 +55,7 @@
     e[campo] = valor; e.mostrar = PAGINA;
     root.clearTimeout(e.timer);
     e.timer = root.setTimeout(() => carregar(e), espera || 0);
-    if (!espera && e.ctx.redesenhar) e.ctx.redesenhar();
+    if (!espera && e.ctx.redesenhar) { const foco = focoAtual(); e.ctx.redesenhar(); if (foco) root.setTimeout(() => devolverFoco(foco), 0); }
   }
 
   const diasTxt = (n) => (n == null ? 'sem data' : n === 0 ? 'desde hoje' : n === 1 ? 'há 1 dia' : 'há ' + n + ' dias');
@@ -61,7 +73,7 @@
     const dentro = [
       h('div', { class: 'l1' }, h('b', { class: 'num', text: 'Pedido ' + x.pedido }), C.selo(MOTIVOS[x.motivo] || x.motivo, x.motivo === 'ambos' ? 'vermelho' : x.motivo === 'credito' ? 'laranja' : 'azul'), x.parcial ? C.selo('Parcial', 'normal') : null, h('span', { class: 'blq-dias', title: AJUDA_DIAS, text: diasTxt(x.dias) })),
       h('p', { class: 'blq-cliente', text: x.cliente || 'Cliente não informado' }),
-      h('div', { class: 'l2' }, h('span', { text: 'Filial: ' + (x.filial || '—') }), h('span', { text: 'Código no Protheus: ' + codigosTxt(x) }), h('span', { text: x.linhas + (x.linhas === 1 ? ' linha bloqueada' : ' linhas bloqueadas') + ' · ' + x.pecas + (x.pecas === 1 ? ' peça' : ' peças') })),
+      h('div', { class: 'l2' }, h('span', { text: (x.filiais && x.filiais.length > 1 ? 'Filiais: ' : 'Filial: ') + ((x.filiais && x.filiais.length ? x.filiais.join(', ') : x.filial) || '—') }), h('span', { text: 'Código no Protheus: ' + codigosTxt(x) }), h('span', { text: x.linhas + (x.linhas === 1 ? ' linha bloqueada' : ' linhas bloqueadas') + ' · ' + x.pecas + (x.pecas === 1 ? ' peça' : ' peças') })),
       x.parcial ? h('p', { class: 'blq-parcial', text: 'Parte deste pedido está liberada e segue o andamento normal. Só o que está bloqueado aparece aqui.' }) : null
     ];
     return h('li', null, e.ctx.abrir
@@ -69,7 +81,7 @@
       : h('div', { class: 'cartao-lista blq-item parado' }, dentro));
   }
   const CAB_CSV = ['Pedido', 'Cliente', 'Filial', 'Motivo', 'Códigos de crédito', 'Códigos de estoque', 'Linhas bloqueadas', 'Peças bloqueadas', 'Data de liberação', 'Dias', 'Parcial'];
-  const linhaCsv = (x) => [x.pedido, x.cliente, x.filial, MOTIVOS[x.motivo] || x.motivo, x.credito.join(', '), x.estoque.join(', '), x.linhas, x.pecas, x.liberadoEm ? x.liberadoEm.split('-').reverse().join('/') : '', x.dias == null ? '' : x.dias, x.parcial ? 'Sim' : 'Não'];
+  const linhaCsv = (x) => [x.pedido, x.cliente, (x.filiais && x.filiais.length ? x.filiais.join(', ') : x.filial), MOTIVOS[x.motivo] || x.motivo, x.credito.join(', '), x.estoque.join(', '), x.linhas, x.pecas, x.liberadoEm ? x.liberadoEm.split('-').reverse().join('/') : '', x.dias == null ? '' : x.dias, x.parcial ? 'Sim' : 'Não'];
   function miolo(e) {
     if (e.erro && !e.dados) return [h('div', { class: 'erro', role: 'alert' }, ic('alerta'), e.erro), h('div', { class: 'acoes' }, h('button', { class: 'btn peq', type: 'button', onclick: () => { carregar(e); } }, ic('atualizar'), 'Tentar de novo'))];
     if (!e.dados) return [C.esqueleto(3)];
@@ -85,7 +97,7 @@
         d.total > d.mostrando ? h('p', { class: 'dica', text: 'A lista mostra os ' + d.mostrando + ' parados há mais tempo. Use os filtros para ver o resto.' }) : null,
         visiveis.length ? h('ul', { class: 'blq-lista' }, visiveis.map((x) => item(e, x)))
           : C.vazio('okCirculo', temFiltro(e) ? 'Nenhum pedido com este filtro' : 'Nenhum pedido bloqueado', temFiltro(e) ? 'Limpe a busca ou troque o motivo e a filial.' : 'Na última carga do SC9 não havia linha com bloqueio de crédito ou de estoque.'),
-        d.pedidos.length > visiveis.length ? h('div', { class: 'acoes' }, h('button', { id: 'blq-mais-' + e.ctx.chave, class: 'btn peq', type: 'button', onclick: () => { e.mostrar += PAGINA; pintar(e); } }, ic('lista'), 'Mostrar mais (' + (d.pedidos.length - visiveis.length) + ')')) : null,
+        d.pedidos.length > visiveis.length ? h('div', { class: 'acoes' }, h('button', { id: 'blq-mais-' + e.ctx.chave, class: 'btn peq', type: 'button', onclick: () => { const antes = e.mostrar; e.mostrar += PAGINA; pintar(e); const novo = root.document.querySelector('#blq-miolo-' + e.ctx.chave + ' .blq-lista li:nth-child(' + (antes + 1) + ') button'); if (novo) novo.focus({ preventScroll: true }); } }, ic('lista'), 'Mostrar mais (' + (d.pedidos.length - visiveis.length) + ')')) : null,
         h('p', { class: 'dica', style: 'margin-top:12px', text: 'Os códigos são os do Protheus, do jeito que vêm no SC9. ' + AJUDA_DIAS + ' Pedido bloqueado continua fora das contas e dos relatórios do SC9.' }))
     ];
   }
@@ -96,15 +108,16 @@
       h('div', null, h('label', { class: 'rotulo', for: 'blq-busca-' + k, text: 'Buscar pedido ou cliente' }), h('input', { id: 'blq-busca-' + k, class: 'entrada', type: 'search', maxlength: '40', autocomplete: 'off', value: e.busca, oninput: (ev) => mudarFiltro(e, 'busca', ev.target.value, 300) })),
       h('div', null, h('label', { class: 'rotulo', for: 'blq-motivo-' + k, text: 'Motivo' }), h('select', { id: 'blq-motivo-' + k, class: 'entrada', onchange: (ev) => mudarFiltro(e, 'motivo', ev.target.value) }, h('option', { value: '', text: 'Todos', selected: !e.motivo }), Object.entries(MOTIVOS).map(([v, t]) => h('option', { value: v, text: t, selected: e.motivo === v })))),
       h('div', null, h('label', { class: 'rotulo', for: 'blq-filial-' + k, text: 'Filial' }), h('select', { id: 'blq-filial-' + k, class: 'entrada', onchange: (ev) => mudarFiltro(e, 'filial', ev.target.value) }, opcoesFilial(e)))));
-    return [e.dados && e.dados.semBase ? null : filtros, h('div', { class: 'blq-miolo', id: 'blq-miolo-' + k }, miolo(e).filter(Boolean))].filter(Boolean);
+    return [e.dados && e.dados.semBase ? null : filtros, h('div', { class: 'blq-miolo', id: 'blq-miolo-' + k, 'aria-busy': String(e.carregando) }, miolo(e).filter(Boolean))].filter(Boolean);
   }
   // Contagem total (sem filtro) para o cartão "Pedidos bloqueados (N)" do Início. null enquanto não souber (ou sem a informação na base).
+  // Pede só o total (?contar=1, resposta de poucos bytes) em vez de baixar a lista inteira.
   const contagens = {};
   function total(ctx) {
     const c = contagens[ctx.chave] || (contagens[ctx.chave] = { n: null, em: 0, carregando: false });
     if (!c.carregando && Date.now() - c.em > VELHO_MS) {
       c.carregando = true;
-      ctx.pedir('').then((j) => { const n = j.semBase ? null : j.resumo.total, mudou = n !== c.n; c.n = n; return mudou; }, () => false).then((mudou) => { c.carregando = false; c.em = Date.now(); if (mudou && ctx.redesenhar) ctx.redesenhar(); });
+      ctx.pedir('?contar=1').then((j) => { const n = j.semBase ? null : j.resumo.total, mudou = n !== c.n; c.n = n; return mudou; }, () => false).then((mudou) => { c.carregando = false; c.em = Date.now(); if (mudou && ctx.redesenhar) ctx.redesenhar(); });
     }
     return c.n;
   }

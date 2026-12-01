@@ -641,7 +641,7 @@
   if (root.VendInicio) root.VendInicio.ligar(cfgSolic);
   /* ---------- pedidos bloqueados (bloqueados-ui.js) ---------- */
   const ctxBloqueados = {
-    chave: 'vend', pedir: (consulta) => api('/api/vendedoras/bloqueados' + consulta), redesenhar: () => { if (['bloqueados', 'inicio', 'rastrear'].includes(estado.tela)) desenhar(); },
+    chave: 'vend', pedir: (consulta, opc) => api('/api/vendedoras/bloqueados' + consulta, opc), redesenhar: () => { if (['bloqueados', 'inicio', 'rastrear'].includes(estado.tela)) desenhar(); },
     abrir: (pedido) => { estado.tela = 'rastrear'; estado.digitado = pedido; consultar(pedido); root.scrollTo(0, 0); }
   };
   function atalhoBloqueados() {

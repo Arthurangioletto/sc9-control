@@ -138,7 +138,7 @@
   let caixaToasts = null;
   function toast(texto, tipo) {
     if (!caixaToasts) { caixaToasts = h('div', { class: 'toasts', role: 'status', 'aria-live': 'polite' }); root.document.body.appendChild(caixaToasts); }
-    const t = h('div', { class: 'toast ' + (tipo === 'erro' ? 'erro' : '') }, icone(tipo === 'erro' ? 'alerta' : 'okCirculo'), h('span', { text: texto }));
+    const t = h('div', { class: 'toast ' + (tipo === 'erro' ? 'erro' : ''), title: 'Toque para dispensar', onclick: () => t.remove() }, icone(tipo === 'erro' ? 'alerta' : 'okCirculo'), h('span', { text: texto }));
     // no celular a pilha cobria os botões: sem texto repetido e no máximo 2 de uma vez
     Array.from(caixaToasts.children).filter((x) => x.textContent === t.textContent).forEach((x) => x.remove());
     caixaToasts.appendChild(t);
