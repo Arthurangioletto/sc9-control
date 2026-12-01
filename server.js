@@ -60,20 +60,28 @@ const transferenciaRecordsValid = records => Array.isArray(records) && records.e
   Number.isFinite(row.esperado) && row.esperado > 0);
 const transferenciaBaseValid = base => base && typeof base.arquivo === "string" && transferenciaRecordsValid(base.items);
 const usingSupabase = Boolean(SB_URL && SB_KEY);
-let snapshotCache = null, snapshotRead = null, snapshotGeneration = 0;
+// Snapshot do SC9 (o objeto mais pesado): fica na memória até o próximo /api/save (a gravação já o deixa pronto) e só é conferido de novo
+// a cada SNAPSHOT_TTL_MS (5 min, por segurança) com GET condicional — se o ETag é o mesmo, o Supabase responde 304 e nada é baixado.
+// Antes era relido por inteiro a cada 30 s enquanto alguém consultasse (≈120 downloads de MBs por hora).
+const SNAPSHOT_TTL_MS = Number(process.env.SNAPSHOT_TTL_MS) || 5 * 60 * 1000;
+let snapshotCache = null, snapshotRead = null, snapshotGeneration = 0, snapshotEtag = null;
 const saveSnapshot = async data => {
   const info = await objSave("latest.json", data);
   snapshotGeneration++;
+  snapshotEtag = null; // o ETag do que acabou de ser gravado só é conhecido na próxima leitura completa
   snapshotCache = { data, at: Date.now() };
   return info;
 };
 const loadSnapshot = async () => {
-  if (snapshotCache && Date.now() - snapshotCache.at < 30000) return snapshotCache.data;
+  if (snapshotCache && Date.now() - snapshotCache.at < SNAPSHOT_TTL_MS) return snapshotCache.data;
   if (!snapshotRead) {
-    const generation = snapshotGeneration;
-    snapshotRead = objLoad("latest.json").then(data => {
-      if (generation === snapshotGeneration) snapshotCache = { data, at: Date.now() };
-      return snapshotCache ? snapshotCache.data : data;
+    const generation = snapshotGeneration, etag = snapshotCache && snapshotEtag;
+    snapshotRead = objLoadCondicional("latest.json", etag).then(r => {
+      if (generation === snapshotGeneration) {
+        if (r.igual && snapshotCache) snapshotCache.at = Date.now();
+        else { snapshotCache = { data: r.dado, at: Date.now() }; snapshotEtag = r.etag || null; }
+      }
+      return snapshotCache && generation === snapshotGeneration ? snapshotCache.data : r.dado;
     }).finally(() => { snapshotRead = null; });
   }
   return snapshotRead;
@@ -88,8 +96,8 @@ const objUrl = (name) => `${SB_URL.replace(/\/$/, "")}/storage/v1/object/${SB_BU
 // SUPABASE_GZIP=0 volta a gravar JSON puro (a leitura continua aceitando os dois).
 const SB_GZIP = process.env.SUPABASE_GZIP !== "0";
 const gzipAsync = util.promisify(zlib.gzip), gunzipAsync = util.promisify(zlib.gunzip);
-async function empacotarObj(obj) {
-  const raw = Buffer.from(JSON.stringify(obj), "utf8");
+async function empacotarObj(obj, texto) {
+  const raw = Buffer.from(texto !== undefined ? texto : JSON.stringify(obj), "utf8");
   if (!SB_GZIP || raw.length < 1024) return raw;
   try { const gz = await gzipAsync(raw, { level: 6 }); return gz.length < raw.length ? gz : raw; } catch { return raw; }
 }
@@ -99,22 +107,101 @@ async function desempacotarObj(buf) {
   return JSON.parse((ehGzip ? await gunzipAsync(b) : b).toString("utf8"));
 }
 
+// ---- Cache de leitura do armazenamento: uma ida ao Supabase por VERSÃO do objeto, não por requisição/pessoa ----
+// O app roda em UMA instância só (plano gratuito do Render não escala; e as caches de saída, recebimento, gaveta etc. já assumem
+// isso) e TODA gravação passa por objSave/objDelete aqui. Então: leitura vem da memória; gravação bem-sucedida atualiza a cópia
+// (write-through); gravação que falha ou apagar descarta a cópia. Por segurança, a cada OBJ_CACHE_TTL_MS (5 min) a cópia é
+// conferida de novo (GET condicional com If-None-Match: se o Supabase responde 304, não baixa nada) — cobre alguém mexendo no
+// bucket por fora. A cópia guarda o TEXTO do JSON e cada leitura faz JSON.parse: quem lê recebe um objeto só seu (pode alterar à vontade).
+// OBJ_CACHE=0 desliga tudo (volta a ler do Supabase a cada pedido, como antes).
+const OBJ_CACHE_ON = process.env.OBJ_CACHE !== "0";
+const OBJ_CACHE_TTL_MS = Number(process.env.OBJ_CACHE_TTL_MS) || 5 * 60 * 1000;
+const OBJ_CACHE_MAX_OBJ = 3 * 1024 * 1024; // objeto maior que isso (ex.: snapshot do SC9) tem cache próprio já parseado, não duplica aqui
+const OBJ_CACHE_MAX_TOTAL = 60 * 1024 * 1024;
+const objCache = new Map(); // nome -> { texto (null = objeto não existe), etag, at }
+const objGen = new Map();   // nome -> contador: muda a cada gravação/exclusão; leitura iniciada antes não pode sobrescrever a cópia
+const INICIO_EM = new Date().toISOString();
+const objGrande = new Set(); // objetos que passaram do limite de cópia
+const objEmVoo = new Map(); // "nome|gen" -> promessa: leituras iguais ao mesmo tempo dividem UMA ida ao Supabase
+let objCacheBytes = 0;
+const objStats = new Map(); // nome -> { lidos, bytesLidos, acertos, validados, gravados, bytesGravados }
+const objStat = (n) => { let e = objStats.get(n); if (!e) { e = { lidos: 0, bytesLidos: 0, acertos: 0, validados: 0, gravados: 0, bytesGravados: 0 }; objStats.set(n, e); } return e; };
+const objGenDe = (n) => objGen.get(n) || 0;
+function objCacheSoltar(name) { const c = objCache.get(name); if (c) { objCacheBytes -= c.texto ? c.texto.length : 0; objCache.delete(name); } }
+function objCachePor(name, texto, etag) {
+  objCacheSoltar(name);
+  if (!OBJ_CACHE_ON || (texto && texto.length > OBJ_CACHE_MAX_OBJ)) return;
+  if (objCacheBytes + (texto ? texto.length : 0) > OBJ_CACHE_MAX_TOTAL) { for (const k of objCache.keys()) { objCacheSoltar(k); if (objCacheBytes < OBJ_CACHE_MAX_TOTAL / 2) break; } }
+  objCache.set(name, { texto, etag: etag || null, at: Date.now() });
+  objCacheBytes += texto ? texto.length : 0;
+}
+const objCacheLimpar = () => { objCache.clear(); objCacheBytes = 0; }; // só para testes
+// Baixa do Supabase e devolve { texto } (cópia compartilhável) ou { dado } (objeto grande, já lido, sem cópia). Sempre com cacheNonce
+// (ignora o cache de borda do Supabase, como o "fresh" fazia) e, se já temos a versão antiga, com If-None-Match: 304 = nada a baixar.
+async function objBaixar(name, antigo) {
+  const gen = objGenDe(name), st = objStat(name);
+  const headers = { Authorization: `Bearer ${SB_KEY}`, apikey: SB_KEY };
+  if (antigo && antigo.etag) headers["If-None-Match"] = antigo.etag;
+  const res = await fetch(objUrl(name) + "?cacheNonce=" + crypto.randomUUID(), { headers });
+  if (res.status === 304 && antigo) { // não mudou: nada foi baixado
+    st.validados++;
+    if (objGenDe(name) === gen && objCache.get(name) === antigo) antigo.at = Date.now();
+    return { texto: antigo.texto };
+  }
+  if (res.ok) {
+    const b = Buffer.from(await res.arrayBuffer());
+    st.lidos++; st.bytesLidos += b.length;
+    const ehGzip = b.length > 2 && b[0] === 0x1f && b[1] === 0x8b;
+    const texto = (ehGzip ? await gunzipAsync(b) : b).toString("utf8");
+    const dado = JSON.parse(texto); // JSON quebrado sobe como erro (nunca vira cópia)
+    if (!OBJ_CACHE_ON || texto.length > OBJ_CACHE_MAX_OBJ) { objGrande.add(name); return { dado }; }
+    objGrande.delete(name);
+    if (objGenDe(name) === gen) objCachePor(name, texto, res.headers.get("etag")); // houve gravação no meio: a cópia dessa leitura já nasceu velha
+    return { texto };
+  }
+  const txt = await res.text().catch(() => "");
+  let code = "";
+  try { code = String(JSON.parse(txt).statusCode || ""); } catch { /* corpo não é JSON */ }
+  // objeto ainda não existe (o Supabase responde 404, ou 400 com statusCode 404 no corpo). Qualquer outro erro SOBE: antes um 502 com
+  // "not found" no texto virava "arquivo vazio" e a gravação seguinte apagava o que já estava lá.
+  if (res.status === 404 || code === "404") { st.lidos++; if (OBJ_CACHE_ON && objGenDe(name) === gen) objCachePor(name, null, null); return { texto: null }; }
+  throw new Error(`Supabase Storage (leitura de ${name}) falhou (${res.status}): ${txt}`);
+}
 async function objLoad(name, { fresh = false } = {}) {
   if (SB_URL && SB_KEY) {
-    const url = objUrl(name) + (fresh ? "?cacheNonce=" + crypto.randomUUID() : "");
-    const res = await fetch(url, { headers: { Authorization: `Bearer ${SB_KEY}`, apikey: SB_KEY } });
-    if (res.ok) return await desempacotarObj(Buffer.from(await res.arrayBuffer()));
-    const txt = await res.text().catch(() => "");
-    let code = "";
-    try { code = String(JSON.parse(txt).statusCode || ""); } catch { /* corpo não é JSON */ }
-    // objeto ainda não existe (o Supabase responde 404, ou 400 com statusCode 404 no corpo). Qualquer outro erro SOBE: antes um 502 com
-    // "not found" no texto virava "arquivo vazio" e a gravação seguinte apagava o que já estava lá.
-    if (res.status === 404 || code === "404") return null;
-    throw new Error(`Supabase Storage (leitura de ${name}) falhou (${res.status}): ${txt}`);
+    const c = OBJ_CACHE_ON ? objCache.get(name) : null;
+    if (c && Date.now() - c.at < OBJ_CACHE_TTL_MS) { objStat(name).acertos++; return c.texto === null ? null : JSON.parse(c.texto); }
+    // leituras iguais ao mesmo tempo (e sem gravação no meio) dividem UMA ida ao Supabase
+    const chave = objGrande.has(name) ? null : name + "|" + objGenDe(name) + "|" + (c ? "v" : "n"); // objeto grande: cada leitor recebe o seu (sem cópia a dividir)
+    let p = chave && objEmVoo.get(chave);
+    if (!p) { p = objBaixar(name, c || null); if (chave) { p = p.finally(() => objEmVoo.delete(chave)); objEmVoo.set(chave, p); p.catch(() => {}); } }
+    const r = await p;
+    if (r.dado !== undefined) return r.dado;
+    return r.texto === null ? null : JSON.parse(r.texto);
   }
   const file = path.join(LOCAL_DIR, name);
   if (!fs.existsSync(file)) return null;
   return JSON.parse(fs.readFileSync(file, "utf8"));
+}
+
+// Para objetos grandes com cópia própria já parseada (snapshot, índice): confere com If-None-Match; { igual: true } = nada baixado.
+async function objLoadCondicional(name, etag) {
+  if (!(SB_URL && SB_KEY) || !OBJ_CACHE_ON) return { dado: await objLoad(name, { fresh: true }) };
+  const headers = { Authorization: `Bearer ${SB_KEY}`, apikey: SB_KEY };
+  if (etag) headers["If-None-Match"] = etag;
+  const gen = objGenDe(name), st = objStat(name);
+  const res = await fetch(objUrl(name) + "?cacheNonce=" + crypto.randomUUID(), { headers });
+  if (res.status === 304 && etag) { st.validados++; return { igual: true, etag }; }
+  if (res.ok) {
+    const b = Buffer.from(await res.arrayBuffer());
+    st.lidos++; st.bytesLidos += b.length;
+    const ehGzip = b.length > 2 && b[0] === 0x1f && b[1] === 0x8b;
+    return { dado: JSON.parse((ehGzip ? await gunzipAsync(b) : b).toString("utf8")), etag: objGenDe(name) === gen ? res.headers.get("etag") : null };
+  }
+  const txt = await res.text().catch(() => "");
+  let code = ""; try { code = String(JSON.parse(txt).statusCode || ""); } catch { /* corpo não é JSON */ }
+  if (res.status === 404 || code === "404") { st.lidos++; return { dado: null, etag: null }; }
+  throw new Error(`Supabase Storage (leitura de ${name}) falhou (${res.status}): ${txt}`);
 }
 
 // Leitura de quem vai GRAVAR em seguida: se a leitura falhar (queda do Supabase, JSON quebrado) o erro sobe e nada é gravado.
@@ -122,16 +209,25 @@ async function objLoad(name, { fresh = false } = {}) {
 const objLoadParaGravar = (name) => objLoad(name, { fresh: true });
 async function objSave(name, obj) {
   if (SB_URL && SB_KEY) {
-    const body = await empacotarObj(obj);
-    const res = await fetch(objUrl(name) + "?upsert=true", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${SB_KEY}`, apikey: SB_KEY, "Content-Type": "application/json", "x-upsert": "true" },
-      body,
-    });
+    const texto = JSON.stringify(obj);
+    const body = await empacotarObj(obj, texto);
+    objGen.set(name, objGenDe(name) + 1); // a partir daqui leituras já em andamento não podem virar cópia
+    let res;
+    try {
+      res = await fetch(objUrl(name) + "?upsert=true", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${SB_KEY}`, apikey: SB_KEY, "Content-Type": "application/json", "x-upsert": "true" },
+        body,
+      });
+    } catch (e) { objCacheSoltar(name); objGen.set(name, objGenDe(name) + 1); throw e; }
     if (!res.ok) {
+      objCacheSoltar(name); objGen.set(name, objGenDe(name) + 1); // não sabemos o que ficou lá: a próxima leitura confere no Supabase
       const txt = await res.text().catch(() => "");
       throw new Error(`Supabase Storage (gravação de ${name}) falhou (${res.status}): ${txt}`);
     }
+    const st = objStat(name); st.gravados++; st.bytesGravados += body.length;
+    objGen.set(name, objGenDe(name) + 1);
+    objCachePor(name, texto, null); // write-through: quem ler agora já recebe o que foi gravado, sem ir ao Supabase
     return;
   }
   fs.mkdirSync(LOCAL_DIR, { recursive: true });
@@ -394,7 +490,12 @@ function erroPublico(e, mensagemGenerica) {
 // compensam o custo de comprimir, então saem como sempre.
 const GZIP_MIN_BYTES = 1024;
 function aceitaGzip(req) { return Boolean(req) && /\bgzip\b/i.test(String(req.headers["accept-encoding"] || "")); }
+// CSP/Permissions-Policy só valem para documentos HTML; numa resposta JSON eram ~700 bytes inúteis em CADA requisição (e o app faz
+// milhares por hora). Ficam nas páginas; o JSON mantém nosniff, HSTS e as demais.
+const CABECALHOS_SO_DE_PAGINA = ["Content-Security-Policy", "Content-Security-Policy-Report-Only", "Permissions-Policy"];
+function enxugarCabecalhosJson(res) { for (const h of CABECALHOS_SO_DE_PAGINA) res.removeHeader(h); }
 function sendJson(res, status, obj) {
+  enxugarCabecalhosJson(res);
   const body = Buffer.from(JSON.stringify(obj), "utf8");
   const cabecalhos = { "Content-Type": "application/json; charset=utf-8", "Vary": "Accept-Encoding" };
   if (body.length >= GZIP_MIN_BYTES && aceitaGzip(res.req)) {
@@ -412,6 +513,7 @@ function sendJson(res, status, obj) {
 // Cache by immutable snapshot identity; a successful save replaces the object.
 const snapshotHttpCache = new WeakMap();
 async function sendCachedSnapshot(req, res, dados) {
+  enxugarCabecalhosJson(res);
   let cached = snapshotHttpCache.get(dados);
   if (!cached) {
     const body = Buffer.from(JSON.stringify(dados), 'utf8');
@@ -723,10 +825,15 @@ async function dashboardHistCarregar() {
 async function dashboardHistAtualizar(dash) {
   const dias = await dashboardHistCarregar();
   const hoje = diaSP();
-  const atualizacoes = (dias[hoje] && dias[hoje].atualizacoes) || 0;
+  const antes = dias[hoje], atualizacoes = (antes && antes.atualizacoes) || 0;
   dias[hoje] = { pedidosHoje: dash.pedidosHoje, pecasHoje: dash.pecasHoje, pecasExpedidasHoje: dash.pecasExpedidasHoje, atualizacoes, ultimaEm: dash.atualizadoEm };
   const chaves = Object.keys(dias).sort();
+  const podou = chaves.length > 14;
   for (const k of chaves.slice(0, Math.max(0, chaves.length - 14))) delete dias[k];
+  // só grava quando algum número do dia mudou (ou a cada 5 min, para "ultimaEm" não ficar velha): antes cada consulta ao painel
+  // (a cada 4-6 s, por tela aberta) regravava o arquivo inteiro só para atualizar a hora
+  const igual = antes && antes.pedidosHoje === dash.pedidosHoje && antes.pecasHoje === dash.pecasHoje && antes.pecasExpedidasHoje === dash.pecasExpedidasHoje;
+  if (igual && !podou && antes.ultimaEm && Date.parse(dash.atualizadoEm) - Date.parse(antes.ultimaEm) < 5 * 60 * 1000) { dias[hoje] = antes; return dias; }
   await objSave(DASHBOARD_HIST_OBJ, { dias });
   return dias;
 }
@@ -1009,10 +1116,14 @@ async function dashboardAoVivo() {
   dashboardCache = { at: Date.now(), data: dash };
   return dash;
 }
-let indiceCache = null;
+let indiceCache = null, indiceEtag = null;
+// índice de pedidos (quem bipa consulta a cada bipe): o /api/save já o deixa pronto na memória; só é conferido de novo a cada 5 min (condicional)
 async function indiceCarregar() {
-  if (indiceCache && Date.now() - indiceCache.at < 60000) return indiceCache.data;
-  try { indiceCache = { at: Date.now(), data: await objLoad(INDICE_OBJ) }; }
+  if (indiceCache && Date.now() - indiceCache.at < SNAPSHOT_TTL_MS) return indiceCache.data;
+  try {
+    const r = await objLoadCondicional(INDICE_OBJ, indiceCache && indiceEtag);
+    if (r.igual && indiceCache) indiceCache.at = Date.now(); else { indiceCache = { at: Date.now(), data: r.dado }; indiceEtag = r.etag || null; }
+  }
   catch (e) { if (indiceCache) return indiceCache.data; throw e; }
   return indiceCache.data;
 }
@@ -1090,6 +1201,7 @@ async function saidaGravar(dia, novo) {
 
 async function objDelete(name) {
   if (SB_URL && SB_KEY) {
+    objCacheSoltar(name); objGen.set(name, objGenDe(name) + 1);
     const res = await fetch(objUrl(name), { method: "DELETE", headers: { Authorization: `Bearer ${SB_KEY}`, apikey: SB_KEY } });
     if (!res.ok && res.status !== 404 && res.status !== 400) {
       const txt = await res.text().catch(() => "");
@@ -1713,6 +1825,15 @@ async function handleApi(req, res, pathname) {
     return sendJson(res, 200, { ok: true, time: new Date().toISOString() }); // público: só "está no ar" (sem detalhes de infraestrutura)
   }
 
+  // Consumo do armazenamento desde que o servidor subiu (só administrador): quantas leituras reais ao Supabase (download = egress),
+  // quantas foram atendidas pela memória, quantas conferências deram 304 (nada baixado) e as gravações (upload = banda que SAI do Render).
+  if (pathname === "/api/consumo" && method === "GET") {
+    if (!(await exigir(req, res, ["admin"]))) return;
+    const objetos = [...objStats.entries()].map(([nome, e]) => ({ nome, ...e })).sort((x, y) => (y.bytesLidos + y.bytesGravados) - (x.bytesLidos + x.bytesGravados));
+    const soma = (c) => objetos.reduce((t, o) => t + o[c], 0);
+    return sendJson(res, 200, { desde: INICIO_EM, cache: { ligado: OBJ_CACHE_ON, ttlMs: OBJ_CACHE_TTL_MS, objetos: objCache.size, bytes: objCacheBytes }, total: { lidos: soma("lidos"), bytesLidos: soma("bytesLidos"), acertosDaMemoria: soma("acertos"), conferencias304: soma("validados"), gravados: soma("gravados"), bytesGravados: soma("bytesGravados") }, objetos: objetos.slice(0, 40) });
+  }
+
   const transferencia = pathname.match(/^\/api\/(transferencia|retem)-documentos(?:\/((?:TRF|DOC)-\d+)\/base)?$/);
   if (transferencia && ["GET", "POST"].includes(method)) {
     res.setHeader("Cache-Control", "private, no-store");
@@ -2024,7 +2145,7 @@ async function handleApi(req, res, pathname) {
         const idx = montarIndicePedidos(payload);
         indiceSave = idx;
         await objSave(INDICE_OBJ, idx);
-        indiceCache = { at: Date.now(), data: idx };
+        indiceCache = { at: Date.now(), data: idx }; indiceEtag = null;
         saida = await saidaReconciliar(idx); // e revê os bipes já guardados com o SC9 novo
       } catch (e) { console.error("Erro ao montar índice / reconciliar a saída:", e); avisosSave.push("índice de pedidos não foi atualizado"); }
       try { // faturados por dia (pedidos com nota fiscal, no dia da emissão) saem da própria base: o histórico não depende mais de exportar

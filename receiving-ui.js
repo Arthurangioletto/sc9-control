@@ -11,7 +11,7 @@
     const [searchHistory,setSearchHistory]=R.useState(false);
     const submission=R.useRef(null),qtyRef=R.useRef(null),lotRef=R.useRef(null),historyRef=R.useRef(null);
     async function reload(){try{setData(await request());setError('');}catch(e){setError(e.message);}}
-    R.useEffect(()=>{reload();const timer=setInterval(reload,20000);return()=>clearInterval(timer);},[]);
+    R.useEffect(()=>{reload();const timer=setInterval(()=>{if(!document.hidden)reload();},20000);return()=>clearInterval(timer);},[]);
     const receive=async()=>{if(busy)return;setError('');setMessage('');const parsed=parseLot?parseLot(rawLot):{lote:rawLot},lote=String(parsed.lote||'').trim(),quantidade=Number(quantity);
       if(!lote||!Number.isFinite(quantidade)||quantidade<.000001){setError('Informe o lote e uma quantidade recebida maior que zero.');return;}
       const signature=JSON.stringify([filial,lote,quantidade]);if(submission.current?.signature!==signature)submission.current={signature,id:root.crypto.randomUUID()};

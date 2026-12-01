@@ -112,7 +112,7 @@
     }, [carregar]);
     useEffect(() => {
       carregar();
-      const t = setInterval(carregar, 60000);
+      const t = setInterval(() => { if (!root.document.hidden) carregar(); }, 60000); // aba oculta não consulta
       const r = setInterval(() => setAgora(Date.now()), 60000);
       return () => { clearInterval(t); clearInterval(r); };
     }, [carregar]);

@@ -173,7 +173,7 @@
     }
     async function carregar() { try { const j = await pedir({}); if (j) aplicarResposta(j); } catch (e) { store.erro = e.message; emitir(); } }
     async function enviar(corpo) { const j = await pedir({ method: 'POST', body: JSON.stringify(corpo) }); if (j) aplicarResposta(j); return j; }
-    function iniciar() { if (store.timer) return; carregar(); store.timer = setInterval(carregar, 60000); }
+    function iniciar() { if (store.timer) return; carregar(); store.timer = setInterval(() => { if (!document.hidden) carregar(); }, 60000); /* aba oculta não consulta; ao voltar, atualiza */ document.addEventListener('visibilitychange', () => { if (!document.hidden) carregar(); }); }
     function useStore() {
       const [, f] = React.useState(0);
       React.useEffect(() => { const l = () => f((x) => x + 1); store.ouvintes.add(l); return () => { store.ouvintes.delete(l); }; }, []);
