@@ -337,7 +337,7 @@
       st.card = cartao.id; st.opcao = cartao.opcoes.length === 1 ? cartao.opcoes[0] : ''; st.f = novoForm(); st.erro = ''; st.excl = {}; if (l.length && cartao.pedidos) consultar(l); redesenhar(); root.scrollTo(0, 0);
       if (st.opcao) foco('ini-form');
     };
-    return [C.cabecalho('enviar', 'O que você precisa?', 'Digite o pedido (ou cole vários) e escolha o assunto. A tela mostra só o que cabe na etapa em que o pedido está.'), cfg.faixa ? cfg.faixa('solicitar') : null,
+    return [root.VendVideo ? root.VendVideo.cartao() : null, C.cabecalho('enviar', 'O que você precisa?', 'Digite o pedido (ou cole vários) e escolha o assunto. A tela mostra só o que cabe na etapa em que o pedido está.'), cfg.faixa ? cfg.faixa('solicitar') : null,
       h('section', { class: 'card sol-passo' }, h('div', { class: 'card-titulo' }, h('h2', null, h('span', { class: 'sol-n', text: '1' }), 'Qual pedido?')), campoPedidos(false),
         st.erro ? h('div', { class: 'erro', role: 'alert' }, ic('alerta'), st.erro) : null),
       h('section', { class: 'card sol-passo', 'aria-label': 'Assuntos' }, h('div', { class: 'card-titulo' }, h('h2', null, h('span', { class: 'sol-n', text: '2' }), 'Do que se trata?')),

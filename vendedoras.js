@@ -664,7 +664,17 @@
   /* ---------- tela ---------- */
   const NAV = [['inicio', 'enviar', 'O que você precisa?', 'Início'], ['rastrear', 'busca', 'Acompanhar pedidos', 'Acompanhar'], ['minhas', 'lista', 'Minhas solicitações', 'Minhas'], ['exportar', 'baixar', 'Exportar', 'Exportar']];
   const DO_INICIO = ['inicio', 'prioridade', 'avisar', 'solicitar', 'bloqueados']; // os formulários antigos contam como "Início" na barra
+  // Tirar da tela um campo que está sendo digitado dispara o "change" dele NO MEIO do redesenho, que pedia outro redesenho por dentro
+  // (e pausava o vídeo). O segundo pedido agora espera o primeiro terminar.
+  let desenhando = false;
   function desenhar() {
+    if (desenhando) { root.setTimeout(desenhar, 0); return; }
+    desenhando = true;
+    try { desenharTela(); } finally { desenhando = false; }
+  }
+  function desenharTela() {
+    // redesenhar tira o vídeo de "como usar" da tela cheia: enquanto ela assiste assim, o redesenho fica para quando sair
+    if (root.VendVideo && root.VendVideo.adiar(desenhar)) return;
     const foco = root.document.activeElement && root.document.activeElement.id ? root.document.activeElement.id : '';
     const digitando = root.document.activeElement, cursor = digitando && digitando.tagName === 'TEXTAREA' ? [digitando.selectionStart, digitando.selectionEnd] : null;
     const y = root.scrollY;

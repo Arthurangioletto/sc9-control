@@ -1,0 +1,35 @@
+[
+ {"id":"acompanhar","titulo":"Acompanhar um pedido","versao":1,"cenas":[
+  {"img":"a1","texto":"Para ver um pedido, toque em Acompanhar e digite o número."},
+  {"img":"a2","texto":"Aparecem a situação e as etapas do pedido."},
+  {"img":"a3","texto":"A mensagem para a cliente já vem pronta: copie e cole no WhatsApp.","fala":"A mensagem para a cliente já vem pronta: copie e cole no uótisáp."}
+ ]},
+ {"id":"o-que-voce-precisa","titulo":"O que você precisa?","versao":1,"cenas":[
+  {"img":"b1","texto":"No Início, digite um pedido ou cole vários."},
+  {"img":"b2","texto":"Depois, escolha o assunto em um dos cartões."},
+  {"img":"b3","texto":"Só libera o que cabe na etapa. O resto fica apagado, com o motivo."},
+  {"img":"b4","texto":"Com vários, quem não cabe fica de fora."},
+  {"img":"b5","texto":"Envie e guarde o número do protocolo."}
+ ]},
+ {"id":"transferencia","titulo":"Transferência de peça","versao":1,"cenas":[
+  {"img":"t1","texto":"Em Transferência e estoque, escolha filial e armazém de origem e de destino."},
+  {"img":"t2","texto":"Busque o produto por código ou nome e veja o saldo."},
+  {"img":"t3","texto":"Informe a quantidade. Dá para escolher o lote e adicionar outros produtos."},
+  {"img":"t4","texto":"Revise, confira tudo e confirme o envio."}
+ ]},
+ {"id":"minhas","titulo":"Minhas solicitações","versao":1,"cenas":[
+  {"img":"m1","texto":"As respostas chegam em Minhas, com o selo Resposta nova."},
+  {"img":"m2","texto":"Toque na solicitação para ler a resposta."},
+  {"img":"m3","texto":"Pedir de novo copia a solicitação, e você ajusta antes de enviar."}
+ ]},
+ {"id":"conversa-e-anexos","titulo":"Conversa e anexos","versao":1,"cenas":[
+  {"img":"v1","texto":"Aguardando você: a logística fez uma pergunta. Responda na conversa."},
+  {"img":"v2","texto":"Pode anexar PDF ou foto. Não envie documentos pessoais."},
+  {"img":"v3","texto":"Não resolveu? Reabra em até sete dias, no máximo duas vezes."}
+ ]},
+ {"id":"pedidos-bloqueados","titulo":"Pedido bloqueado","versao":1,"cenas":[
+  {"img":"q1","texto":"Em Pedidos bloqueados está o que parou por crédito ou estoque."},
+  {"img":"q2","texto":"Você pode buscar e filtrar por motivo e filial."},
+  {"img":"q3","texto":"Só separa quando o bloqueio sair. Crédito: fale com o financeiro. Estoque: com o estoque."}
+ ]}
+]
