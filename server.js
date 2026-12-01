@@ -510,6 +510,8 @@ SERVABLE.add("solicitacoes-ui.js");
 SERVABLE.add("solicitacoes-comum.js");
 SERVABLE.add("solicitacoes-vend.js");
 SERVABLE.add("armazens-ui.js");
+SERVABLE.add("bloqueados.js");
+SERVABLE.add("bloqueados-ui.js");
 SERVABLE.add("vendedoras-inicio.js");
 SERVABLE.add("solicitacoes.css");
 
@@ -2291,6 +2293,12 @@ async function handleApi(req, res, pathname) {
     } catch (e) { console.error("Erro ao ligar solicitações da central à conta:", e); }
   };
 
+  // Pedidos com linha bloqueada (crédito/estoque) no SC9: só leitura do snapshot; as linhas bloqueadas continuam fora de todas as contas.
+  const listaBloqueados = async (consulta) => {
+    const snap = await loadSnapshot(); // erro de leitura vira 500: nunca "carregue o SC9 de novo" por falha passageira
+    const B = require("./bloqueados.js"), m = String(consulta.get("motivo") || "");
+    return B.listar(snap, { agora: new Date(), motivo: ["credito", "estoque", "ambos"].includes(m) ? m : "", filial: String(consulta.get("filial") || "").slice(0, 20), busca: consulta.get("busca") || "" });
+  };
   if (pathname.startsWith("/api/vendedoras/")) {
     const ip = ipDe(req);
     if (bloqueado("vend|" + ip)) return sendJson(res, 429, { error: "Muitas tentativas com código errado. Aguarde alguns minutos." });
@@ -2301,6 +2309,10 @@ async function handleApi(req, res, pathname) {
     res.setHeader("Cache-Control", "no-store");
     const consulta = new URL(req.url, "http://x").searchParams;
     try {
+      if (pathname === "/api/vendedoras/bloqueados" && method === "GET") {
+        if (limiteVendedoras("vb|" + ip, 60, 60 * 1000)) return sendJson(res, 429, { error: "Muitas consultas seguidas. Aguarde um instante." });
+        return sendJson(res, 200, await listaBloqueados(consulta));
+      }
       if (pathname === "/api/vendedoras/pedido" && method === "GET") {
         if (limiteVendedoras("vc|" + ip, 120, 60 * 1000)) return sendJson(res, 429, { error: "Muitas consultas seguidas. Aguarde um instante." });
         const Rastreio = require("./rastreio.js");
@@ -2682,6 +2694,12 @@ async function handleApi(req, res, pathname) {
 
   // Equipe (mesma permissão da Central): lista de armazéns que as vendedoras podem pedir em transferência. GET lê; POST { acao:"salvar", armazens:[...] } grava
   // a lista inteira (validada) e { acao:"restaurar" } volta ao padrão provisório. Cada gravação fica no histórico (quem, quando, o que mudou).
+  if (pathname === "/api/bloqueados" && method === "GET") {
+    const sess = await exigir(req, res, ["admin", "operador"], "ocorrencias"); if (!sess) return;
+    res.setHeader("Cache-Control", "no-store");
+    if (limiteVendedoras("blq|" + sess.usuario, 120, 60 * 1000)) return sendJson(res, 429, { error: "Muitas requisições em pouco tempo. Aguarde um instante." });
+    try { return sendJson(res, 200, await listaBloqueados(new URL(req.url, "http://x").searchParams)); } catch (e) { console.error("Erro nos pedidos bloqueados:", e); return sendJson(res, 500, { error: "Não consegui montar a lista de pedidos bloqueados." }); }
+  }
   if (pathname === "/api/armazens-vendedoras" && (method === "GET" || method === "POST")) {
     const sess = await exigir(req, res, ["admin", "operador"], "ocorrencias"); if (!sess) return;
     res.setHeader("Cache-Control", "no-store");

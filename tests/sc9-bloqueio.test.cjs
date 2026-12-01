@@ -34,9 +34,16 @@ test('parser: linha bloqueada continua descartada e o código vai para o lado (p
   assert.equal(comBloq.length, 3);
   assert.ok(!livre.bloq, 'sem bloqueio não cria nada');
   assert.deepEqual([...comBloq.bloq.keys()].sort(), ['100001', '200001', '200002']);
-  assert.deepEqual(comBloq.bloq.get('200001'), { c: ['01'], e: ['02'], n: 2 });
-  assert.deepEqual(comBloq.bloq.get('200002'), { c: [], e: ['02'], n: 1 });
+  assert.deepEqual(comBloq.bloq.get('200001'), { c: ['01'], e: ['02'], n: 2, qt: 6, nome: 'CLI', arm: 'Cambuci', dt: '' });
+  assert.deepEqual(comBloq.bloq.get('200002'), { c: [], e: ['02'], n: 1, qt: 3, nome: 'CLI', arm: 'Cambuci', dt: '' });
   assert.deepEqual(comBloq.bloq.get('100001').c, ['04'], 'pedido com uma linha livre e outra bloqueada aparece nos dois');
+});
+
+test('parser: data em branco ou zero não vira 1899; vale a data mais antiga das linhas bloqueadas', () => {
+  const tn = parserDoBundle();
+  const r = tn(planilha([linha('200001', { bc: '01', dt: '' }), linha('200001', { bc: '01', dt: 0 }), linha('200002', { bc: '01', dt: 46354 }), linha('200002', { bc: '01', dt: 46327 }), linha('200003', { bc: '01', dt: '  ' })]), null);
+  assert.equal(r.bloq.get('200001').dt, ''); assert.equal(r.bloq.get('200003').dt, '');
+  assert.equal(r.bloq.get('200002').dt.slice(0, 10), '2026-11-01');
 });
 
 // ---- rastreio ----

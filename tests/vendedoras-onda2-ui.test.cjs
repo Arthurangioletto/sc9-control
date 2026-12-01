@@ -50,7 +50,7 @@ test('navegação: Início · Acompanhar · Minhas · Exportar; formulários ant
   const v = ler('vendedoras.js'), h = ler('vendedoras.html');
   assert.match(v, /const NAV = \[\['inicio'.*\['rastrear'.*\['minhas'.*\['exportar'[^\]]*\]\];/);
   assert.ok(!/const NAV = .*'prioridade'/.test(v.split('\n').find((l) => l.includes('const NAV ='))), 'prioridade/avisar/solicitar saíram da barra');
-  assert.match(v, /ABAS_VALIDAS = \['inicio', 'rastrear', 'prioridade', 'avisar', 'solicitar', 'minhas', 'exportar', 'conta'\]/);
+  assert.match(v, /ABAS_VALIDAS = \['inicio', 'rastrear', 'prioridade', 'avisar', 'solicitar', 'minhas', 'exportar', 'conta', 'bloqueados'\]/);
   for (const [id] of [['prioridade'], ['avisar'], ['solicitar']]) assert.ok(ler('vendedoras-inicio.js').includes("['" + id + "'"), 'link "Outros caminhos" para ' + id);
   assert.ok(h.indexOf('/solicitacoes-vend.js') < h.indexOf('/vendedoras-inicio.js') && h.indexOf('/vendedoras-inicio.js') < h.indexOf('/vendedoras.js'));
   assert.match(ler('server.js'), /SERVABLE\.add\("vendedoras-inicio\.js"\)/);

@@ -11,7 +11,7 @@
   const LIMITE_BASE_VELHA_H = 10; // carga do SC9 mais velha que isso fica em destaque
 
   // Primeira tela: "Início" (entrada única). Um link com ?pedido= abre direto o rastreio, e ?aba= leva aos caminhos antigos (prioridade, avisar, solicitar...).
-  const ABAS_VALIDAS = ['inicio', 'rastrear', 'prioridade', 'avisar', 'solicitar', 'minhas', 'exportar', 'conta'];
+  const ABAS_VALIDAS = ['inicio', 'rastrear', 'prioridade', 'avisar', 'solicitar', 'minhas', 'exportar', 'conta', 'bloqueados'];
   function telaInicial() { const q = new URLSearchParams(root.location.search), a = q.get('aba'); return ABAS_VALIDAS.includes(a) ? a : q.get('pedido') ? 'rastrear' : 'inicio'; }
   const estado = {
     tela: telaInicial(), comoAberto: {}, filtroMinhas: 'abertas', tipoMinhas: '', digitado: '', consulta: null, varios: null, carregando: false, erro: '', atualizadoEm: null,
@@ -304,6 +304,7 @@
     const temResultado = estado.carregando || estado.consulta || estado.varios || estado.erro;
     blocos.push(faixaProcesso('rastrear', Boolean(temResultado && !estado.erro)));
     blocos.push(temResultado ? h('section', { class: 'card' }, formBusca(true)) : formBusca(false));
+    if (!temResultado) blocos.push(atalhoBloqueados());
     if (estado.carregando) blocos.push(h('p', { class: 'buscando' }, 'Buscando o andamento do pedido…'), C.esqueleto(3));
     else if (estado.erro) blocos.push(h('div', { class: 'erro erro-bloco', role: 'alert' }, h('div', { class: 'linha-erro' }, ic('alerta'), estado.erro), soNumeros(estado.digitado).length >= 4 ? h('button', { class: 'btn peq', type: 'button', onclick: () => consultar(estado.digitado) }, ic('atualizar'), 'Tentar de novo') : null));
     else if (estado.varios) blocos.push(h('section', { class: 'card' }, h('div', { class: 'card-titulo' }, h('h2', { text: 'Seus pedidos' }), h('span', { class: 'mudo peq', text: estado.varios.length + ' consultados' })),
@@ -619,12 +620,29 @@
 
   /* ---------- Central de solicitações (solicitacoes-vend.js): aba "Solicitar" ---------- */
   const cfgSolic = {
+    bloqueados: () => (root.BloqueadosUI ? root.BloqueadosUI.total(ctxBloqueados) : null),
     api, conta: () => estado.conta, redesenhar: () => desenhar(), faixa: (modo) => faixaProcesso(modo), aoCarregar: () => { atualizarSelo(); return ['minhas', 'exportar'].includes(estado.tela); },
     irPara: (tela, sub) => { if (sub && root.SolicitacoesVend) root.SolicitacoesVend.abrirSub(sub); estado.tela = tela; estado.aberta = null; if (tela === 'minhas') { carregarAvisos(true); if (!estado.prio) carregarPrioridades(true); } desenhar(); root.scrollTo(0, 0); },
     repetir: (l) => { const guiado = root.VendInicio && root.VendInicio.guiado(l.tipo); estado.tela = guiado ? 'inicio' : 'solicitar'; if (guiado) root.VendInicio.repetir(l); else root.SolicitacoesVend.repetir(l); desenhar(); root.scrollTo(0, 0); }
   };
   if (root.SolicitacoesVend) root.SolicitacoesVend.ligar(cfgSolic);
   if (root.VendInicio) root.VendInicio.ligar(cfgSolic);
+  /* ---------- pedidos bloqueados (bloqueados-ui.js) ---------- */
+  const ctxBloqueados = {
+    chave: 'vend', pedir: (consulta) => api('/api/vendedoras/bloqueados' + consulta), redesenhar: () => { if (['bloqueados', 'inicio', 'rastrear'].includes(estado.tela)) desenhar(); },
+    abrir: (pedido) => { estado.tela = 'rastrear'; estado.digitado = pedido; consultar(pedido); root.scrollTo(0, 0); }
+  };
+  function atalhoBloqueados() {
+    if (!root.BloqueadosUI) return null;
+    const n = root.BloqueadosUI.total(ctxBloqueados);
+    return h('button', { class: 'btn blq-atalho', type: 'button', onclick: () => { cfgSolic.irPara('bloqueados'); } }, ic('cadeado'), 'Pedidos bloqueados' + (n == null ? '' : ' (' + n + ')'));
+  }
+  function telaBloqueados() {
+    if (!root.BloqueadosUI) return [h('div', { class: 'erro', role: 'alert' }, ic('alerta'), 'Não consegui carregar esta tela. Recarregue a página.')];
+    return [h('div', { class: 'acoes', style: 'margin:0' }, h('button', { class: 'btn peq', type: 'button', onclick: () => cfgSolic.irPara('inicio') }, ic('voltar'), 'Voltar ao início')),
+      C.cabecalho('cadeado', 'Pedidos bloqueados', 'Pedidos parados no Protheus por crédito ou estoque. Toque num pedido para ver o andamento.'),
+      ...root.BloqueadosUI.tela(ctxBloqueados)];
+  }
   function telaSolicitar() {
     if (!root.SolicitacoesVend) return [h('div', { class: 'erro', role: 'alert' }, ic('alerta'), 'Não consegui carregar esta aba. Recarregue a página.')];
     root.SolicitacoesVend.ligar(cfgSolic);
@@ -633,7 +651,7 @@
 
   /* ---------- tela ---------- */
   const NAV = [['inicio', 'enviar', 'O que você precisa?', 'Início'], ['rastrear', 'busca', 'Acompanhar pedidos', 'Acompanhar'], ['minhas', 'lista', 'Minhas solicitações', 'Minhas'], ['exportar', 'baixar', 'Exportar', 'Exportar']];
-  const DO_INICIO = ['inicio', 'prioridade', 'avisar', 'solicitar']; // os formulários antigos contam como "Início" na barra
+  const DO_INICIO = ['inicio', 'prioridade', 'avisar', 'solicitar', 'bloqueados']; // os formulários antigos contam como "Início" na barra
   function desenhar() {
     const foco = root.document.activeElement && root.document.activeElement.id ? root.document.activeElement.id : '';
     const y = root.scrollY;
@@ -643,12 +661,12 @@
         h('button', { class: 'btn peq conta-botao' + (estado.tela === 'conta' ? ' ativo' : ''), type: 'button', 'aria-label': estado.conta ? 'Seu acesso: ' + estado.conta.nome : 'Criar acesso ou entrar', onclick: () => { estado.tela = 'conta'; estado.aberta = null; desenhar(); root.scrollTo(0, 0); } }, ic(estado.conta ? 'usuarioCheck' : 'usuario'), h('span', { class: 'conta-nome', text: estado.conta ? estado.conta.nome.split(' ')[0] : 'Entrar' }))) : null));
     let corpo;
     if (!chaveLink) corpo = [h('div', { class: 'erro', role: 'alert' }, ic('alerta'), 'Este link está incompleto. Peça o link das vendedoras ao administrador do SC9.')];
-    else corpo = estado.tela === 'inicio' && root.VendInicio ? [root.VendInicio.tela()] : estado.tela === 'solicitar' ? telaSolicitar() : estado.tela === 'avisar' ? telaAvisar() : estado.tela === 'prioridade' ? telaPrioridade() : estado.tela === 'minhas' ? telaMinhas() : estado.tela === 'exportar' ? telaExportar() : estado.tela === 'conta' ? telaConta() : telaRastrear();
+    else corpo = estado.tela === 'inicio' && root.VendInicio ? [root.VendInicio.tela()] : estado.tela === 'solicitar' ? telaSolicitar() : estado.tela === 'avisar' ? telaAvisar() : estado.tela === 'prioridade' ? telaPrioridade() : estado.tela === 'minhas' ? telaMinhas() : estado.tela === 'exportar' ? telaExportar() : estado.tela === 'conta' ? telaConta() : estado.tela === 'bloqueados' ? telaBloqueados() : telaRastrear();
     const velha = chaveLink && estado.atualizadoEm && idadeBaseH() > LIMITE_BASE_VELHA_H;
     $raiz.replaceChildren(topo, h('main', { class: 'pagina estreita' + (estado.animada !== estado.tela ? ' anima' : '') },
       velha ? h('div', { class: 'aviso', role: 'status' }, ic('relogio'), 'A base do SC9 foi atualizada em ' + C.dataHora(estado.atualizadoEm) + ' (há ' + C.duracao(estado.atualizadoEm) + '). O andamento pode estar atrasado.') : null, ...corpo));
     estado.animada = estado.tela;
-    root.document.title = (novosMinhas().length ? '(' + novosMinhas().length + ') ' : '') + ({ inicio: 'O que você precisa?', solicitar: 'Solicitar à logística', prioridade: 'Solicitar prioridade', avisar: 'Avisar a expedição', minhas: 'Minhas solicitações', exportar: 'Exportar', conta: 'Seu acesso' }[estado.tela] || 'Acompanhe seus pedidos') + ' · ' + C.NOME;
+    root.document.title = (novosMinhas().length ? '(' + novosMinhas().length + ') ' : '') + ({ inicio: 'O que você precisa?', bloqueados: 'Pedidos bloqueados', solicitar: 'Solicitar à logística', prioridade: 'Solicitar prioridade', avisar: 'Avisar a expedição', minhas: 'Minhas solicitações', exportar: 'Exportar', conta: 'Seu acesso' }[estado.tela] || 'Acompanhe seus pedidos') + ' · ' + C.NOME;
     root.scrollTo(0, y);
     if (foco) { const e = root.document.getElementById(foco); if (e && e.focus) { e.focus({ preventScroll: true }); if (e.setSelectionRange && e.type === 'text') { try { e.setSelectionRange(e.value.length, e.value.length); } catch (x) { /* ok */ } } } }
   }
