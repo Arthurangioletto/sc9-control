@@ -211,17 +211,38 @@
   const faixaSemConexao = () => (estado.semConexao ? h('div', { class: 'aviso sem-conexao', role: 'alert' }, ic('alerta'), 'Sem conexão. Mostrando o que foi visto às ' + (estado.consultadoEm ? C.horaBR(estado.consultadoEm) : '—') + '.') : null);
 
   /* ---------- tela do pedido: como acompanhar uma encomenda (8 passos, mensagem amiga, poucas ações) ---------- */
-  const ICONE_PASSO = { recebido: 'caixaEntrada', aguard_sep: 'relogio', em_sep: 'pacote', aguard_conf: 'relogio', em_conf: 'conferencia', aguard_fat: 'nota', faturado: 'nota', despachado: 'caminhao' };
-  const horaDoPasso = (e) => (e.estado === 'feita' ? (e.inferida ? 'Concluído (sem horário)' : e.quando ? (e.soData ? C.dataBR(e.quando) : C.dataHora(e.quando)) : 'Concluído') : e.estado === 'atual' ? (e.quando ? 'Desde ' + C.dataHora(e.quando) : e.cod === 'despachado' ? 'Aguardando saída' : 'Agora') : 'Ainda não');
+  const ICONE_PASSO = { recebido: 'caixaEntrada', aguard_sep: 'relogio', em_sep: 'pacote', aguard_conf: 'relogio', em_conf: 'conferencia', aguard_fat: 'nota', faturado: 'nota', na_exp: 'caixaEntrada', despachado: 'caminhao' };
+  // Horário de cada passo, em linhas curtas: faixa "de X até Y" quando se sabe o começo e o fim, só o horário quando é um ponto (nota, saída), nunca repete o mesmo horário em dois passos.
+  const mesmoDia = (a, b) => C.diaSP(a) === C.diaSP(b);
+  function linhasDoPasso(e) {
+    if (e.estado === 'feita') {
+      if (e.inferida) return ['Concluído (horário não registrado)'];
+      if (!e.quando) return ['Concluído'];
+      if (e.soData) return [C.dataBR(e.quando)];
+      if (e.inicio && e.inicio !== e.quando) return mesmoDia(e.inicio, e.quando) ? [C.curta(e.quando), C.horaBR(e.inicio) + ' às ' + C.horaBR(e.quando)] : ['De ' + C.dataHora(e.inicio).replace(' às ', ' '), 'até ' + C.dataHora(e.quando).replace(' às ', ' ')];
+      return [C.dataHora(e.quando)];
+    }
+    if (e.estado === 'atual') return [e.quando ? 'Desde ' + C.dataHora(e.quando) : e.aguardando || 'Agora'];
+    return ['Ainda não'];
+  }
+  const horaDoPasso = (e) => linhasDoPasso(e).join(' ');
   const notaDoPasso = (r) => { const a = (r.linhaDoTempo || []).find((e) => e.estado === 'atual'); return a && a.nota && !(r.situacaoAmiga && r.situacaoAmiga.texto.includes(a.nota)) ? a.nota : ''; };
+  // explicação da nota fiscal emitida fora de hora (fechamento do mês): um aviso curto abaixo da linha do tempo
+  const notaDaNota = (r) => { const n = (r.linhaDoTempo || []).find((e) => e.cod === 'faturado' && e.estado === 'feita' && e.nota); return n ? n.nota : ''; };
   const textoSituacao = (r) => (r.situacaoAmiga && r.situacaoAmiga.texto) || r.resumo.texto;
   function linhaTempo(r) {
-    const passos = r.linhaDoTempo || r.etapas || [], atraso = r.resumo.nivel === 'atraso', feitas = passos.filter((e) => e.estado === 'feita').length;
+    const passos = r.linhaDoTempo || r.etapas || [], atraso = r.resumo.nivel === 'atraso', feitas = passos.filter((e) => e.estado === 'feita').length, aviso = notaDaNota(r);
     return h('section', { class: 'ped-tempo-bloco', 'aria-label': 'Andamento do pedido ' + r.pedido },
       h('div', { class: 'ped-tempo-tit' }, h('h3', { text: 'Andamento do pedido' }), h('span', { class: 'mudo peq', text: feitas + ' de ' + passos.length + ' etapas concluídas' })),
-      h('ol', { class: 'ped-tempo' + (atraso ? ' atraso' : '') }, passos.map((e) => h('li', { class: 'ped-passo ' + e.estado + (e.inferida ? ' inferida' : ''), 'aria-current': e.estado === 'atual' ? 'step' : null },
+      h('ol', { class: 'ped-tempo' + (atraso ? ' atraso' : ''), style: '--n:' + passos.length }, passos.map((e) => h('li', { class: 'ped-passo ' + e.estado + (e.inferida ? ' inferida' : ''), 'aria-current': e.estado === 'atual' ? 'step' : null },
         h('span', { class: 'ped-orbe', 'aria-hidden': 'true' }, ic(ICONE_PASSO[e.cod] || C.ICONE_ETAPA[e.cod] || 'pacote')),
-        h('div', { class: 'ped-passo-corpo' }, h('span', { class: 'sr', text: e.estado === 'feita' ? 'Concluída: ' : e.estado === 'atual' ? 'Etapa atual: ' : 'Ainda não: ' }), h('b', { class: 'ped-passo-t', text: e.titulo }), h('span', { class: 'ped-passo-q', text: horaDoPasso(e) }))))));
+        h('div', { class: 'ped-passo-corpo' }, h('span', { class: 'sr', text: e.estado === 'feita' ? 'Concluída: ' : e.estado === 'atual' ? 'Etapa atual: ' : 'Ainda não: ' }), h('b', { class: 'ped-passo-t', text: e.titulo }),
+          h('span', { class: 'ped-passo-q' }, linhasDoPasso(e).map((l) => h('span', { text: l }))),
+          e.explicacao ? h('span', { class: 'ped-passo-n', text: e.explicacao }) : null)))),
+      aviso ? h('p', { class: 'ped-aviso-nota', role: 'note' }, ic('nota'), h('span', { text: aviso })) : null,
+      passos.some((e) => e.explicacao) ? h('details', { class: 'ped-glossario', open: Boolean(estado.comoAberto.glossarioPedido), ontoggle: (ev) => { estado.comoAberto.glossarioPedido = ev.target.open; } },
+        h('summary', null, 'O que significa cada etapa'),
+        h('ul', null, passos.filter((e) => e.explicacao).map((e) => h('li', null, h('b', { text: e.titulo + ': ' }), h('span', { text: e.explicacao }))), h('li', { class: 'mudo' }, 'Etapa com borda tracejada: já foi concluída, mas o horário não ficou registrado.'))) : null);
   }
   function consultarOutro() { estado.consulta = null; estado.varios = null; estado.erro = ''; estado.digitado = ''; estado.historico = false; try { const u = new URL(root.location.href); u.searchParams.delete('pedido'); root.history.replaceState(null, '', u.toString()); } catch (e) { /* sem histórico */ } desenhar(); root.scrollTo(0, 0); focar('q-pedido'); }
   function cartaoResultado(r) {
@@ -233,7 +254,7 @@
       h('section', { class: 'card ped-card nv-' + nv, 'aria-label': 'Pedido ' + r.pedido },
         h('div', { class: 'ped-topo' }, h('div', null, h('p', { class: 'ped-rotulo', text: 'Pedido' }), h('h2', { class: 'ped-numero num', text: r.pedido }), sub ? h('p', { class: 'ped-sub', text: sub }) : null), C.selo(rotuloResumo(r), nv)),
         h('div', { class: 'ped-situacao', role: 'status' }, h('div', { class: 'bola' }, ic(iconeResumo(r))),
-          h('div', null, h('b', { text: textoSituacao(r) }), nv === 'atraso' && r.resumo.dias != null ? h('span', { text: 'Pedido atrasado há ' + r.resumo.dias + (r.resumo.dias === 1 ? ' dia.' : ' dias.') }) : null, notaDoPasso(r) ? h('span', { text: notaDoPasso(r) }) : null, atual && r.paradoDesde && nv !== 'concluido' ? h('span', { text: 'Nesta etapa há cerca de ' + C.duracao(r.paradoDesde) + '.' }) : null)),
+          h('div', null, h('b', { text: textoSituacao(r) }), nv === 'atraso' && r.resumo.dias != null ? h('span', { text: 'Pedido atrasado há ' + r.resumo.dias + (r.resumo.dias === 1 ? ' dia.' : ' dias.') }) : null, notaDoPasso(r) ? h('span', { text: notaDoPasso(r) }) : null, atual && r.paradoDesde && nv !== 'concluido' ? h('span', { text: 'O pedido está nesta etapa há cerca de ' + C.duracao(r.paradoDesde) + '.' }) : null)),
         r.retirada && r.retirada.estado === 'pronto' ? h('div', { class: 'ok rx-retirada', role: 'status' }, ic('okCirculo'), h('div', null, h('b', { text: 'Pronto para retirar. ' }), h('span', { text: 'Para avisar a cliente, abra "Mais opções" e copie a mensagem pronta.' }))) : null,
         r.riscoHoje ? h('div', { class: 'aviso rx-aviso-risco', role: 'note' }, ic('relogio'), h('div', null, h('b', { text: 'Atenção ao prazo de hoje. ' }), h('span', { text: r.riscoHoje.texto }))) : null,
         r.bloqueio ? h('div', { class: 'ocorrencia', role: 'note' }, ic('alerta'), h('div', null, h('b', { text: 'Parte do pedido está bloqueada. ' }), h('span', { style: 'display:block', text: (quemResolve(r.bloqueio) ? quemResolve(r.bloqueio) + ' ' : '') + 'O andamento abaixo é só das linhas liberadas: o que está bloqueado não anda até o bloqueio sair.' }))) : null,
@@ -258,7 +279,7 @@
   }
   // Tudo o que aconteceu com o pedido (com horário) + o que ela já pediu sobre ele + os dados do pedido, numa folha que abre por cima.
   function eventosDoPedido(r) {
-    const rot = { recebido: 'Pedido recebido', aguard_sep: 'Separação iniciada', em_sep: 'Separação concluída', aguard_conf: 'Conferência iniciada', em_conf: 'Conferência concluída', aguard_fat: 'Nota fiscal emitida', despachado: 'Despachado' }, ev = [];
+    const rot = { recebido: 'Pedido recebido', aguard_sep: 'Separação iniciada', em_sep: 'Separação concluída', aguard_conf: 'Conferência iniciada', em_conf: 'Conferência concluída', faturado: 'Nota fiscal emitida', despachado: 'Despachado' }, ev = [];
     (r.linhaDoTempo || []).forEach((e) => { if (e.estado === 'feita' && e.quando && rot[e.cod]) ev.push({ quando: e.quando, soData: e.soData, texto: rot[e.cod] }); });
     const saida = (r.etapas || []).find((e) => e.cod === 'saida' && e.estado === 'feita' && e.quando);
     if (saida) ev.push({ quando: saida.quando, texto: 'Saída do estoque para a expedição' });

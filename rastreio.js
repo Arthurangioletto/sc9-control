@@ -56,6 +56,7 @@
       pecas: Math.round(linhas.reduce((s, o) => s + (Number(o.qt) || 0), 0) * 100) / 100,
       linhasDoPedido: linhas.reduce((s, o) => s + (Number(o.itens) || 0), 0),
       atrasado: linhas.some((o) => o.status === 'Atrasado'),
+      enviado: linhas.every((o) => o.status === 'Enviado'),
       soCambuci: linhas.every((o) => texto(o.armazem, 20) === 'Cambuci'),
       codTransp: (linhas.find((o) => o.transportadora != null && o.transportadora !== '') || {}).transportadora
     };
@@ -115,8 +116,9 @@
     const codigo = sc5.has(bruto) ? sc5.get(bruto) : sc5.has(pedido) ? sc5.get(pedido) : v.codTransp;
     const transportadora = opc.nomeTransportadora ? texto(opc.nomeTransportadora(codigo), 40) : texto(codigo, 40);
     const nf = v.nfs[0] || '';
-    const nfBruta = nf ? String(linhas.find((o) => numeroDaNota(o.nf) === nf).nf).trim().replace(/\.0+$/, '') : '';
-    const emissao = nf ? iso(faturamento.get(nfBruta) || faturamento.get(nf)) : '';
+    // vários nºs de nota no mesmo pedido: a ordem na linha do tempo usa a PRIMEIRA emissão (a mais antiga)
+    const emissaoDe = (n) => { const bruta = String((linhas.find((o) => numeroDaNota(o.nf) === n) || {}).nf || '').trim().replace(/\.0+$/, ''); return iso(faturamento.get(bruta) || faturamento.get(n)); };
+    const emissao = menorIso(v.nfs.map(emissaoDe));
     const saidaIso = iso(opc.saidaIso);
 
     // evidências de cada etapa: feita? quando?
@@ -128,9 +130,6 @@
       saida: { feita: Boolean(saidaIso), quando: saidaIso },
       desp: { feita: Boolean(despachadoEm), quando: despachadoEm, soData: true }
     };
-    // a nota pode sair depois de o pedido sair do estoque (falta só a nota): nesse caso a Saída vem antes
-    const ordem = ev.saida.feita && !ev.fat.feita ? ['liberado', 'sep', 'conf', 'saida', 'fat', 'desp'] : ['liberado', 'sep', 'conf', 'fat', 'saida', 'desp'];
-    const TITULO = { liberado: 'Pedido recebido', sep: 'Separação', conf: 'Conferência', fat: 'Faturado', saida: 'Saída para expedição', desp: 'Despachado para a transportadora' };
     // Pronto para despacho: já desceu para a expedição (planilha de saída), a nota fiscal está emitida e ainda não foi despachado.
     // Só para Cambuci (o despacho dos outros armazéns não é registrado aqui). A coleta é depois das 18h.
     const info = { pedido, liberadoEm: v.liberadoEm ? diaSP(v.liberadoEm) : '', despachadoEm: despachadoEm ? diaSP(despachadoEm) : '' };
@@ -141,13 +140,18 @@
     const pronto = nosDois && !ocAberta;
     const hojeSP = diaSP(agora);
     const avisoColeta = !pronto ? '' : diaSP(saidaIso) === hojeSP
-      ? (horaSP(agora) < HORA_COLETA ? 'Provável saída hoje, na coleta (após as ' + HORA_COLETA + 'h).' : 'A coleta de hoje é após as ' + HORA_COLETA + 'h: provável saída ainda hoje.')
+      ? (horaSP(agora) < HORA_COLETA ? 'Aguardando a coleta da transportadora (após as ' + HORA_COLETA + 'h). Provável saída hoje.' : 'A coleta de hoje é após as ' + HORA_COLETA + 'h: provável saída ainda hoje.')
       : 'Está na expedição desde ' + diaMes(saidaIso) + ', aguardando a coleta (após as ' + HORA_COLETA + 'h). Se já passou da coleta, confirme com a expedição.';
-    let ultimaFeita = -1;
-    ordem.forEach((c, i) => { if (ev[c].feita) ultimaFeita = i; });
-    const etapas = ordem.map((c, i) => {
-      const x = ev[c];
-      const estado = i < ultimaFeita || x.feita ? 'feita' : i === ultimaFeita + 1 ? 'atual' : 'pendente';
+
+    // Processo montado pelos horários reais; a nota fiscal NÃO prova separação nem conferência (no fechamento do mês a empresa fatura tudo de uma vez).
+    const plano = planejarProcesso(v, ev, { nf, emissao, despachadoEm, saidaIso, soCambuci: v.soCambuci });
+    const TITULO = { liberado: 'Pedido recebido', sep: 'Separação', conf: 'Conferência', fat: 'Faturado', saida: 'Saída para expedição', desp: 'Despachado para a transportadora' };
+    const ordem = plano.ordemEtapas;
+    const feitaDe = (c) => (c === 'liberado' ? true : c === 'sep' ? plano.feita.em_sep : c === 'conf' ? plano.feita.em_conf : c === 'fat' ? plano.feita.faturado : c === 'saida' ? Boolean(plano.feita.na_exp || despachadoEm) : Boolean(despachadoEm));
+    const primeiraPendente = ordem.find((c) => !feitaDe(c));
+    const etapas = ordem.map((c) => {
+      const x = ev[c], feitaAqui = feitaDe(c);
+      const estado = feitaAqui ? 'feita' : c === primeiraPendente ? 'atual' : 'pendente';
       const item = { cod: c, titulo: TITULO[c], estado, quando: estado === 'feita' ? (x.quando || '') : '', soData: Boolean(x.soData), semHorario: estado === 'feita' && !x.quando, nota: '' };
       if (estado === 'feita' && !x.quando) item.nota = 'Horário não registrado';
       // inferida: só está "feita" por dedução (uma etapa posterior já aconteceu); a própria etapa não tem confirmação nem horário. Não inventa horário.
@@ -162,33 +166,36 @@
       if (c === 'desp' && estado === 'atual' && pronto) { item.titulo = 'Pronto para despacho'; item.nota = avisoColeta; }
       if (c === 'desp' && estado === 'atual' && nosDois && ocAberta) item.nota = 'Há uma ocorrência aberta: a saída na coleta não é garantida.';
       if (c === 'fat' && estado === 'atual' && ev.saida.feita) item.nota = 'Já desceu para a expedição: falta a nota fiscal para poder despachar.';
+      if (c === 'fat' && estado === 'feita' && plano.antecipada) item.nota = plano.notaTexto;
       if (c === 'desp' && estado !== 'feita' && !v.soCambuci) item.nota = 'O despacho dos armazéns de fora de Cambuci não é registrado aqui: confirme com a expedição.';
       return item;
     });
 
-    // desde quando está na etapa atual (horário da última etapa concluída com horário)
-    const feitasComHora = etapas.filter((s) => s.estado === 'feita' && s.quando && !s.soData).map((s) => s.quando);
+    // desde quando está na etapa atual (horário da última etapa concluída com horário). Com a nota emitida antes da separação, a hora da nota não conta como "chegou nesta etapa".
+    const contaNoTempo = (s) => !(plano.antecipada && s.cod === 'fat');
+    const feitasComHora = etapas.filter((s) => s.estado === 'feita' && s.quando && !s.soData && contaNoTempo(s)).map((s) => s.quando);
     const paradoDesde = despachadoEm ? '' : maiorIso(feitasComHora) || v.liberadoEm;
 
     const hoje = diaSP(agora), lib = diaSP(v.liberadoEm);
     const dias = lib ? Math.max(0, diasEntre(lib, hoje)) : null;
     const atual = etapas.find((s) => s.estado === 'atual');
     const atrasado = !despachadoEm && (v.atrasado || (dias != null && dias >= LIMITE_ATRASO_DIAS));
+    const tempo = linhaDoTempo(v, plano, { nf, despachadoEm, pronto, avisoColeta, nosDois, ocAberta });
     let resumo;
     if (despachadoEm) resumo = { nivel: 'concluido', texto: 'Despachado em ' + diaSP(despachadoEm).split('-').reverse().slice(0, 2).join('/') + '.' };
-    else if (pronto) resumo = { nivel: 'pronto', texto: 'Pronto para despacho. ' + avisoColeta };
-    else if (nosDois && ocAberta) resumo = { nivel: 'andamento', texto: 'Já está na expedição, mas há uma ocorrência aberta: a saída na coleta de hoje não é garantida. Confirme com a expedição.' };
-    else if (atrasado) resumo = { nivel: 'atraso', texto: 'Atrasado' + (dias != null ? ' há ' + dias + (dias === 1 ? ' dia' : ' dias') : '') + (atual ? '. Agora: ' + atual.titulo.toLowerCase() + '.' : '.') };
-    else resumo = { nivel: 'andamento', texto: atual ? 'Agora: ' + atual.titulo.toLowerCase() + '.' : 'Em andamento.' };
+    else if (pronto) resumo = { nivel: 'pronto', texto: tempo.situacao.texto };
+    else if (nosDois && ocAberta) resumo = { nivel: 'andamento', texto: 'O pedido já está na expedição, mas há uma ocorrência aberta: a saída na coleta de hoje não é garantida. Confirme com a expedição.' };
+    else if (atrasado) resumo = { nivel: 'atraso', texto: 'Atrasado' + (dias != null ? ' há ' + dias + (dias === 1 ? ' dia' : ' dias') : '') + '. ' + tempo.situacao.texto };
+    else resumo = { nivel: 'andamento', texto: tempo.situacao.texto || 'Em andamento.' };
 
-    const espera = maiorEspera(etapas, paradoDesde, atual, agora, Boolean(despachadoEm));
-    const tempo = linhaDoTempo(v, ev, { nf, emissao, despachadoEm, pronto, avisoColeta, nosDois, ocAberta });
+    const espera = maiorEspera(etapas.filter(contaNoTempo), paradoDesde, atual, agora, Boolean(despachadoEm));
     const resultado = {
       achado: true, pedido, atualizadoEm,
       bloqueio: (() => { const bq = bloqueioDoPedido(snapshot, pedido); return bq ? Object.assign(bq, { parcial: true }) : null; })(),
       resumo: Object.assign(resumo, { atrasado, dias }),
       etapas, paradoDesde, espera,
       linhaDoTempo: tempo.etapas, situacaoAmiga: tempo.situacao,
+      notaAntecipada: plano.antecipada ? { antesDaSeparacao: plano.antes, fechamentoDoMes: plano.fechamento, notas: plano.notas, texto: plano.notaTexto } : null,
       detalhes: {
         cliente: v.nome, armazem: v.armazens.join(', '), transportadora, pecas: v.pecas, linhas: v.linhasDoPedido, nf: v.nfs.join(', '),
         liberadoEm: v.liberadoEm, despachadoEm, saidaEm: saidaIso, diasDesdeLiberacao: dias
@@ -198,52 +205,118 @@
     resultado.mensagemCliente = mensagemParaCliente(resultado);
     // acréscimos (retirada pronta e aviso de corte do dia): só somam campos; se falharem, o rastreio segue como era
     const x = acrescimos();
-    if (x) { try { x.decorar(resultado, { agora, enviado: linhas.every((o) => o.status === 'Enviado') }); } catch (e) { avisarExtras(e); } }
+    if (x) { try { x.decorar(resultado, { agora, enviado: v.enviado }); } catch (e) { avisarExtras(e); } }
     return resultado;
   }
 
 
-  /* Linha do tempo de 8 passos para a vendedora (acompanhar encomenda): Recebido, Aguardando separação, Em separação, Aguardando conferência, Em conferência,
-   * Aguardando faturamento, Faturado e Despachado. Vem SÓ do que a base já tem; `etapas` (6 passos, com `cod`) continua como era para o resto do sistema.
-   * Cada passo: { cod, titulo, estado: feita|atual|pendente, quando, soData, inferida, nota }. "inferida" = só dá para deduzir (um passo seguinte já aconteceu), sem horário. */
-  const TEMPO = [['recebido', 'Recebido'], ['aguard_sep', 'Aguardando separação'], ['em_sep', 'Em separação'], ['aguard_conf', 'Aguardando conferência'], ['em_conf', 'Em conferência'], ['aguard_fat', 'Aguardando faturamento'], ['faturado', 'Faturado'], ['despachado', 'Despachado']];
-  const SITUACAO = {
-    aguard_sep: 'Seu pedido está aguardando o início da separação.',
-    em_sep: 'Nossa equipe está separando os produtos.',
-    aguard_conf: 'A separação terminou. Seu pedido está aguardando a conferência.',
-    em_conf: 'Seu pedido está passando pela conferência.',
-    aguard_fat: 'Pedido aguardando faturamento.',
-    faturado: 'Pedido faturado e aguardando expedição.',
-    despachado: 'Pedido despachado!'
+  /* Linha do tempo para a vendedora (acompanhar encomenda), na ORDEM REAL DOS HORÁRIOS. Passos do processo: Recebido, Aguardando separação, Em separação,
+   * Aguardando conferência, Em conferência, Na expedição (só Cambuci, onde a Saída p/ Expedição é registrada) e Despachado; a NOTA FISCAL entra onde o horário dela manda:
+   *  - caso normal (nota depois da conferência): "Aguardando faturamento" (de quando a conferência terminou até a nota) e "Nota fiscal emitida" (só o horário da nota, sem repetir);
+   *  - FECHAMENTO DO MÊS (nota antes de o pedido ser separado/conferido): "Nota fiscal emitida" logo depois de "Recebido", com a data/hora real e a explicação; não existe "Aguardando faturamento".
+   * A nota NÃO prova separação nem conferência (faturamento em lote). Só provam: os campos/horários da própria etapa, o pedido já ter descido para a expedição, ou já ter sido despachado/enviado.
+   * `etapas` (6 passos, com `cod`) continua como era para o resto do sistema e sai da mesma ordem.
+   * Cada passo: { cod, titulo, estado: feita|atual|pendente, quando (fim do passo), inicio (começo, quando se sabe), soData, inferida, nota, explicacao }. "inferida" = sem horário (só dá para deduzir). */
+  const PROCESSO = ['recebido', 'aguard_sep', 'em_sep', 'aguard_conf', 'em_conf', 'na_exp', 'despachado'];
+  const TEMPO_TITULO = { recebido: 'Recebido', aguard_sep: 'Aguardando separação', em_sep: 'Em separação', aguard_conf: 'Aguardando conferência', em_conf: 'Em conferência', aguard_fat: 'Aguardando faturamento', faturado: 'Nota fiscal emitida', na_exp: 'Na expedição', despachado: 'Despachado' };
+  const EXPLICACAO = {
+    recebido: 'O pedido entrou na logística e foi liberado para separar.',
+    aguard_sep: 'O pedido foi liberado e espera a equipe começar a separar os produtos.',
+    em_sep: 'A equipe está pegando os produtos no estoque.',
+    aguard_conf: 'Já separado: espera a conferência (checagem do que foi separado).',
+    em_conf: 'A equipe confere se produtos e quantidades estão certos.',
+    aguard_fat: 'Separado e conferido: espera a emissão da nota fiscal (faturamento).',
+    faturado: 'A nota fiscal do pedido foi emitida.',
+    na_exp: 'O pedido saiu do estoque e está na expedição, esperando a coleta da transportadora.',
+    despachado: 'O pedido passa para Despachado quando a transportadora o retira da expedição.'
   };
-  function linhaDoTempo(v, ev, x) {
-    // evidência DIRETA de cada passo (o que a base confirma) e o horário em que ele terminou, quando existe
-    const dir = {
-      recebido: [true, v.liberadoEm],
-      aguard_sep: [Boolean(ev.sep.inicio || v.separado), ev.sep.inicio || ''],
-      em_sep: [Boolean(v.separado), ev.sep.quando || ''],
-      aguard_conf: [Boolean(ev.conf.inicio || v.conferido), ev.conf.inicio || ''],
-      em_conf: [Boolean(v.conferido), ev.conf.quando || ''],
-      aguard_fat: [Boolean(x.nf), x.emissao || ''],
-      faturado: [Boolean(x.nf), x.emissao || ''],
-      despachado: [Boolean(x.despachadoEm), x.despachadoEm || '']
-    };
-    let ultima = -1; TEMPO.forEach(([c], i) => { if (dir[c][0]) ultima = i; });
-    const etapas = TEMPO.map(([cod, titulo], i) => {
-      const quando = dir[cod][1];
-      const estado = i <= ultima ? 'feita' : i === ultima + 1 ? 'atual' : 'pendente';
-      const item = { cod, titulo, estado, quando: estado === 'feita' ? quando : '', soData: cod === 'despachado' && estado === 'feita', inferida: false, nota: '' };
+  const ETAPA_DO_PASSO = { recebido: 'liberado', aguard_sep: 'sep', em_sep: 'sep', aguard_conf: 'conf', em_conf: 'conf', aguard_fat: 'fat', faturado: 'fat', na_exp: 'saida', despachado: 'desp' };
+  // O fechamento do mês: a nota emitida nos últimos dias do mês (a partir do dia 28), antes de o pedido ser separado/conferido.
+  const emissaoNoFechamento = (emissao) => { const d = Number(diaSP(emissao).slice(8, 10)); return Boolean(emissao) && d >= 28; };
+
+  function planejarProcesso(v, ev, x) {
+    const idx = (c) => PROCESSO.indexOf(c);
+    // evidência DIRETA de cada passo do processo (a nota não entra aqui: ela não prova nada sobre separação/conferência)
+    const dir = { recebido: true, aguard_sep: Boolean(ev.sep.inicio || v.separado), em_sep: v.separado, aguard_conf: Boolean(ev.conf.inicio || v.conferido), em_conf: v.conferido, na_exp: ev.saida.feita, despachado: ev.desp.feita };
+    let ultima = -1; PROCESSO.forEach((c, i) => { if (dir[c]) ultima = i; });
+    if (v.enviado) ultima = Math.max(ultima, idx('em_conf')); // o SC9 já marca o pedido como Enviado: separou e conferiu
+    const feita = {}; PROCESSO.forEach((c, i) => { feita[c] = i <= ultima; });
+    const nfFeita = Boolean(x.nf) || Boolean(x.despachadoEm); // despachado sem nota registrada: a nota existe (dedução do despacho)
+    feita.aguard_fat = nfFeita; feita.faturado = nfFeita;
+    // horário em que cada passo termina (ponto onde a nota pode entrar); passo sem horário conhecido não impede nada
+    const fim = { recebido: v.liberadoEm, aguard_sep: ev.sep.inicio, em_sep: ev.sep.quando, aguard_conf: ev.conf.inicio, em_conf: ev.conf.quando, na_exp: x.saidaIso };
+    const incluiSaida = x.soCambuci || ev.saida.feita;
+    const passos = PROCESSO.filter((c) => c !== 'despachado' && (c !== 'na_exp' || incluiSaida));
+    // onde a nota entra: depois do último passo já feito cujo fim não é posterior à emissão
+    let k = 0; // sempre depois de "Recebido"
+    const notaSemHora = !x.emissao;
+    if (x.nf && !notaSemHora) {
+      for (let i = 1; i < passos.length; i++) { const c = passos[i], f = fim[c]; if (!feita[c] || (f && f > x.emissao) || (c === 'na_exp' && !f)) break; k = i; } // "Na expedição" sem horário conhecido não prende a nota: a ordem normal é conferência, nota, expedição
+    } else if (x.nf) {
+      for (let i = 1; i < passos.length && passos[i] !== 'na_exp'; i++) { if (!feita[passos[i]]) break; k = i; } // sem horário: só depois do que está provado, até a conferência
+    } else {
+      k = passos.indexOf(ev.saida.feita && incluiSaida ? 'na_exp' : 'em_conf'); // ainda sem nota: ela virá depois da conferência (ou da saída, se já desceu)
+    }
+    const antecipada = Boolean(x.nf) && k < passos.indexOf('em_conf');
+    const ordem = passos.slice(0, k + 1).concat(antecipada ? ['faturado'] : ['aguard_fat', 'faturado'], passos.slice(k + 1), ['despachado']);
+    const ordemEtapas = []; ordem.forEach((c) => { const e = ETAPA_DO_PASSO[c]; if (!ordemEtapas.includes(e)) ordemEtapas.push(e); });
+    if (!ordemEtapas.includes('saida')) ordemEtapas.splice(ordemEtapas.indexOf('desp'), 0, 'saida');
+    // texto da explicação (sem inventar: só diz "antes da separação" quando o horário da nota mostra isso)
+    const fechamento = antecipada && emissaoNoFechamento(x.emissao);
+    const quandoFoi = k === 0 ? 'antes da separação' : !feita.em_sep ? 'antes de a separação terminar' : 'antes de a conferência terminar';
+    const falta = x.despachadoEm ? '' : feita.em_conf ? 'despachado' : feita.em_sep ? 'conferido e despachado' : 'separado, conferido e despachado';
+    const mais = v.nfs.length > 1 ? ' Foram emitidas ' + v.nfs.length + ' notas (o horário é o da primeira).' : '';
+    const notaTexto = !antecipada ? '' : (x.emissao
+      ? 'A nota foi emitida ' + quandoFoi + (fechamento ? ' (faturamento do fechamento do mês)' : '') + '.' + (falta ? ' O pedido ainda precisa ser ' + falta + '.' : '')
+      : 'A nota fiscal já foi emitida (horário não registrado)' + (falta ? ', mas o pedido ainda precisa ser ' + falta : '') + '.') + mais;
+    const notaDepoisDoDespacho = Boolean(x.emissao && x.despachadoEm && diaSP(x.emissao) > diaSP(x.despachadoEm));
+    return { ordem, ordemEtapas, ev, feita, fim, antecipada, antes: k === 0, fechamento, notaTexto, notaDepoisDoDespacho, nf: x.nf, emissao: x.emissao, despachadoEm: x.despachadoEm, nfFeita, notas: v.nfs.length };
+  }
+
+  const SITUACAO = {
+    aguard_sep: 'O pedido foi liberado e está aguardando a equipe começar a separar.',
+    em_sep: 'A equipe está separando os produtos no estoque.',
+    aguard_conf: 'O pedido já foi separado e está aguardando a conferência.',
+    em_conf: 'O pedido está sendo conferido.',
+    aguard_fat: 'O pedido foi separado e conferido e está aguardando a emissão da nota fiscal.',
+    na_exp: 'O pedido está separado, conferido e com nota fiscal emitida. Falta descer para a expedição.',
+    despachado: 'O pedido está na expedição, aguardando a coleta da transportadora.',
+    despachado_fora: 'O pedido está separado, conferido e com nota fiscal emitida. O despacho desta filial não é registrado aqui: confirme com a expedição.',
+    concluido: 'Pedido despachado!'
+  };
+  // com a nota já emitida antes da separação: o que o pedido ainda está fazendo
+  const AINDA = { aguard_sep: 'o pedido ainda está aguardando a separação', em_sep: 'o pedido ainda está sendo separado', aguard_conf: 'o pedido já foi separado e está aguardando a conferência', em_conf: 'o pedido ainda está sendo conferido', na_exp: 'o pedido foi conferido, mas ainda não desceu para a expedição' };
+
+  function linhaDoTempo(v, plano, x) {
+    const feita = plano.feita, ev = plano.ev;
+    // ordem de exibição, estados e horários
+    let primeira = plano.ordem.find((c) => !feita[c]);
+    const prev = (c) => { const i = plano.ordem.indexOf(c); return i > 0 ? plano.ordem[i - 1] : ''; };
+    const horaDe = { recebido: v.liberadoEm, aguard_sep: plano.fim.aguard_sep, em_sep: plano.fim.em_sep, aguard_conf: plano.fim.aguard_conf, em_conf: plano.fim.em_conf, aguard_fat: plano.emissao, faturado: plano.emissao, na_exp: plano.fim.na_exp, despachado: x.despachadoEm };
+    const iniDe = { aguard_sep: v.liberadoEm, em_sep: plano.fim.aguard_sep, aguard_conf: plano.fim.em_sep, em_conf: plano.fim.aguard_conf, aguard_fat: plano.fim.em_conf };
+    const etapas = plano.ordem.map((cod) => {
+      const estado = feita[cod] ? 'feita' : cod === primeira ? 'atual' : 'pendente';
+      const quando = horaDe[cod] || '';
+      const item = { cod, titulo: TEMPO_TITULO[cod], estado, quando: estado === 'feita' ? quando : '', soData: cod === 'despachado' && estado === 'feita', inferida: false, nota: '', explicacao: EXPLICACAO[cod] };
       if (estado === 'feita' && !quando) item.inferida = true; // sem horário: foi deduzida (o passo seguinte já aconteceu)
+      if (iniDe[cod] && (estado === 'feita' || estado === 'atual')) { const ini = iniDe[cod]; if (ini && (estado === 'atual' || quando)) item.inicio = ini; }
+      if (estado === 'atual' && item.inicio) item.quando = item.inicio; // etapa de agora: "desde" quando
+      if (cod === 'faturado' && plano.notas > 1) item.explicacao = plano.notas + ' notas fiscais foram emitidas; o horário é o da primeira.';
+      if (cod === 'faturado' && feita.faturado && plano.antecipada) item.nota = plano.notaTexto;
+      if (cod === 'faturado' && feita.faturado && plano.notaDepoisDoDespacho) item.nota = 'A data da nota aparece depois do despacho registrado: confirme com o faturamento.';
       if (cod === 'aguard_fat' && estado === 'atual' && ev.saida.feita) item.nota = 'Já desceu para a expedição: falta a nota fiscal para poder despachar.';
-      if (cod === 'em_sep' && estado === 'atual') item.quando = ev.sep.inicio || '';
-      if (cod === 'em_conf' && estado === 'atual') item.quando = ev.conf.inicio || '';
+      if (cod === 'despachado' && estado === 'atual') item.aguardando = v.soCambuci ? 'Aguardando a coleta' : 'Despacho não registrado aqui';
       if (cod === 'despachado' && estado === 'atual') item.nota = x.pronto ? x.avisoColeta : x.nosDois && x.ocAberta ? 'Há uma ocorrência aberta: a saída na coleta não é garantida.' : !v.soCambuci ? 'O despacho desta filial não é registrado aqui: confirme com a expedição.' : '';
       return item;
     });
     const atual = etapas.find((e) => e.estado === 'atual');
     let situacao;
-    if (!atual) situacao = { cod: 'despachado', titulo: 'Despachado', texto: SITUACAO.despachado };
-    else if (atual.cod === 'despachado') situacao = { cod: 'faturado', titulo: x.pronto ? 'Pronto para despacho' : 'Faturado', texto: x.pronto ? 'Pedido faturado e pronto para despacho. ' + x.avisoColeta : SITUACAO.faturado };
+    if (!atual) situacao = { cod: 'despachado', titulo: 'Despachado', texto: SITUACAO.concluido };
+    else if (atual.cod === 'despachado') {
+      situacao = { cod: 'faturado', titulo: x.pronto ? 'Pronto para despacho' : 'Na expedição', texto: x.pronto ? 'Pedido separado, conferido e na expedição, com nota fiscal emitida. ' + x.avisoColeta : v.soCambuci ? SITUACAO.despachado : SITUACAO.despachado_fora };
+    } else if (plano.antecipada && x.nf && AINDA[atual.cod]) {
+      situacao = { cod: atual.cod, titulo: atual.titulo, texto: 'A nota fiscal já foi emitida' + (plano.fechamento ? ' (faturamento do fechamento do mês)' : '') + ', mas ' + AINDA[atual.cod] + '.' };
+    } else if (atual.cod === 'aguard_fat' && ev.saida.feita) situacao = { cod: atual.cod, titulo: atual.titulo, texto: 'O pedido já está na expedição, mas ainda falta emitir a nota fiscal para poder despachar.' };
     else situacao = { cod: atual.cod, titulo: atual.titulo, texto: SITUACAO[atual.cod] };
     return { etapas, situacao };
   }
@@ -266,7 +339,7 @@
       if (!melhor || horas > melhor.horas) melhor = { titulo: atual.titulo, horas, emCurso: true };
     }
     if (!melhor || melhor.horas < 4) return null; // abaixo de 4 horas não vale destacar
-    return { titulo: melhor.titulo, horas: Math.round(melhor.horas), emCurso: melhor.emCurso, texto: (melhor.emCurso ? 'Está nesta etapa há ' : 'A etapa que mais demorou foi "' + melhor.titulo + '": ') + textoDuracao(melhor.horas) + '.' };
+    return { titulo: melhor.titulo, horas: Math.round(melhor.horas), emCurso: melhor.emCurso, texto: (melhor.emCurso ? 'O pedido está nesta etapa há ' : 'A etapa que mais demorou foi "' + melhor.titulo + '": ') + textoDuracao(melhor.horas) + '.' };
   }
 
   // Texto pronto para a vendedora mandar à cliente: sem termos internos, sem nome de quem separou/conferiu, sem valor.
@@ -279,10 +352,12 @@
       sep: emCurso ? 'está sendo separado no estoque agora' : 'está na fila de separação no estoque',
       conf: emCurso ? 'está sendo conferido antes de sair' : 'já foi separado e aguarda a conferência final',
       fat: 'já foi separado e conferido e aguarda a emissão da nota fiscal',
-      saida: 'está pronto no estoque e segue para a expedição',
+      saida: 'já foi separado e conferido e segue do estoque para a expedição',
       desp: 'está na expedição, aguardando a coleta da transportadora'
     };
-    const onde = (atual && ONDE[atual.cod]) || 'está em andamento';
+    // nota emitida antes do pedido ficar pronto (faturamento do fechamento do mês): não dizer "faturado/pronto", só que a nota já saiu
+    const notaJa = r.notaAntecipada ? ', e a nota fiscal já foi emitida' : '';
+    const onde = ((atual && ONDE[atual.cod]) || 'está em andamento') + notaJa;
     const oc = r.ocorrencia && !r.ocorrencia.resolvida ? r.ocorrencia : null;
     if (r.resumo.nivel === 'concluido') {
       const dia = d.despachadoEm ? diaMes(d.despachadoEm) : '';
