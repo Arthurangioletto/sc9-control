@@ -7,7 +7,7 @@ const S = require('./solicitacoes-store.js');
 const FUSO = 'America/Sao_Paulo';
 const DIAS_PADRAO = 30, DIAS_MAX = 90;
 const SLA_OUTRAS_MIN = 120; // prioridades e avisos não têm prazo próprio: ativos há mais de 2 h sem ninguém responsável contam como atrasados
-const ATIVOS_PRIORIDADE = ['recebida', 'em_analise', 'aprovada', 'em_atendimento'];
+const ATIVOS_PRIORIDADE = ['recebida', 'em_analise', 'aprovada', 'em_atendimento', 'aguardando_encaminhamento', 'encaminhada', 'aguardando_aceite', 'com_pendencia', 'aguardando_retorno']; // os cinco últimos vêm da central de gestão de prioridades
 const ATIVOS_AVISO = ['recebido', 'em_andamento'];
 const ROTULO_AVISO = { endereco: 'Aviso: endereço', retirada: 'Aviso: retirada', transportadora: 'Aviso: transportadora', cancelar: 'Aviso: cancelar', produto: 'Aviso: produto', outro: 'Aviso: outro' };
 const ROTULO_NIVEL = { normal: 'normal', media: 'média', alta: 'alta', urgente: 'urgente' };

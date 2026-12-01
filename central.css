@@ -129,6 +129,9 @@ textarea.entrada { min-height: 96px; resize: vertical; }
 .selo.pronto { background: #dcf5ee; color: #0a6354; }
 .selo.vermelho, .selo.urgente, .selo.atraso, .selo.nao_aprovada { background: var(--vermelho-claro); color: #9e2217; }
 .selo.em_atendimento { background: #efe9fd; color: #4a2aa0; }
+.selo.encaminhada, .selo.aguardando_encaminhamento { background: var(--azul-claro); color: var(--azul-escuro); }
+.selo.aguardando_aceite, .selo.aguardando_retorno { background: var(--laranja-claro); color: #8a4207; }
+.selo.com_pendencia { background: var(--vermelho-claro); color: #9e2217; }
 .selo.normal { background: var(--suave); color: var(--tinta-2); }
 .selo.mudou { background: linear-gradient(180deg, #ffbe70, #f39a35); color: #3f1d00; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .5), 0 4px 10px -3px rgba(217, 105, 10, .55); }
 .selo.mudou::before { opacity: 1; animation: ponto 1.6s ease-in-out infinite; }

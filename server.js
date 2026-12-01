@@ -634,6 +634,8 @@ SERVABLE.add("vendedoras-inicio.js");
 SERVABLE.add("vendedoras-auto.js");
 SERVABLE.add("solicitacoes.css");
 SERVABLE.add("vendedoras-video.js");
+SERVABLE.add("gestao-core.js");
+SERVABLE.add("gestao-ui.js");
 
 function serveStatic(req, res, urlPath) {
   // qualquer coisa fora da lista (inclusive rotas de navegação tipo /alguma-coisa)
@@ -1839,6 +1841,10 @@ const pesquisa = () => pesquisaMod || (pesquisaMod = (() => {
   catch (e) { console.error("Funções da pesquisa indisponíveis (arquivo ausente?):", e.message); return { tratar: async () => false, capturar: async () => null, aoSalvar: async () => {}, sairHoje: async () => null }; } // o resto do servidor segue funcionando
 })());
 
+// Central de gestão de prioridades (rotas /api/gestao/*, configuração de prazos e responsáveis por setor): módulo próprio (gestao-servidor.js).
+let gestaoMod = null;
+const gestao = () => gestaoMod || (gestaoMod = require("./gestao-servidor.js")({ getSession, sendJson, erroPublico, loadSnapshot, objLoad, objSave, objLoadParaGravar, comFila, readJsonBody, limite: limiteVendedoras, carregarUsuarios }));
+
 async function handleApi(req, res, pathname) {
   const method = req.method;
   res.setHeader("Cache-Control", "no-store"); // nada da API pode ficar guardado em cache do navegador/proxy
@@ -2882,6 +2888,17 @@ async function handleApi(req, res, pathname) {
           return sendJson(res, 500, erroPublico(e, "erro nos modelos das vendedoras"));
         }
       }
+      // A vendedora responde dentro do pedido de prioridade dela (quando a logística pede retorno, ou para complementar). Só a dona.
+      if (pathname === "/api/vendedoras/prioridade/resposta" && method === "POST") {
+        const quemLim = req.headers["x-vend-token"] ? await contaDoToken(req) : null;
+        if (limiteVendedoras(quemLim ? "vr|c|" + quemLim.login : "vr|" + ip, 20, 10 * 60 * 1000)) return sendJson(res, 429, { error: "Muitas mensagens em pouco tempo. Aguarde alguns minutos." });
+        let corpo;
+        try { corpo = await readJsonBody(req); } catch (e) { return sendJson(res, 400, { error: e.message }); }
+        const Pr = require("./prioridades-store.js"), conta = await contaDoToken(req);
+        const feito = await gestao().responderVendedora({ id: String((corpo && corpo.id) || "").slice(0, 40), ids: new Set((Array.isArray(corpo && corpo.ids) ? corpo.ids : []).slice(0, 100).map((x) => String(x).slice(0, 40))), texto: corpo && corpo.texto, conta, nome: String((corpo && corpo.nome) || "") });
+        if (feito.erro) return sendJson(res, feito.status || 400, { error: feito.erro });
+        return sendJson(res, 200, { ok: true, linha: Pr.visaoMeu(feito.linha, true, idReforco) });
+      }
       if (pathname === "/api/vendedoras/prioridades" && method === "GET") {
         if (limiteVendedoras("vc|" + ip, 120, 60 * 1000)) return sendJson(res, 429, { error: "Muitas consultas seguidas. Aguarde um instante." });
         const P = require("./prioridades-store.js"), V = require("./vendedoras-contas.js");
@@ -2918,7 +2935,7 @@ async function handleApi(req, res, pathname) {
         let resultado, linhas;
         await comFila("prioridades-vendedoras", async () => {
           const atual = await objLoadParaGravar("prioridades-vendedoras.json");
-          const feito = P.aplicar(P.normalizarLista(atual), { acao: "criar", pedido, nivel: corpo.nivel, observacao: corpo.observacao, pedidoPor: contaPedido ? contaPedido.nome : corpo.pedidoPor, conta: contaPedido ? contaPedido.login : "", motivo: corpo.motivo, paraQuando: corpo.paraQuando, filial: r.achado && r.detalhes ? r.detalhes.armazem : "", naoAchado: !r.achado && !r.bloqueio }, corpo && corpo.pedidoPor, Date.now());
+          const feito = P.aplicar(P.normalizarLista(atual), { acao: "criar", pedido, nivel: corpo.nivel, observacao: corpo.observacao, pedidoPor: contaPedido ? contaPedido.nome : corpo.pedidoPor, conta: contaPedido ? contaPedido.login : "", motivo: corpo.motivo, paraQuando: corpo.paraQuando, filial: r.achado && r.detalhes ? r.detalhes.armazem : "", naoAchado: !r.achado && !r.bloqueio, etapaInicial: r.achado ? r.resumo.texto : r.bloqueio ? "Pedido bloqueado no SC9 (crédito ou estoque)." : "Pedido ainda não está na carga do SC9." }, corpo && corpo.pedidoPor, Date.now());
           if (feito.erro) { resultado = { erro: feito.erro }; return; }
           resultado = feito.resultado; linhas = feito.linhas;
           await objSave("prioridades-vendedoras.json", { linhas });
@@ -3136,6 +3153,18 @@ async function handleApi(req, res, pathname) {
   }
 
   // Equipe (logada, perfil "ocorrencias" ou administrador): vê os pedidos de prioridade das vendedoras, com a situação atual do pedido, e responde.
+  // Central de gestão: situação ao vivo dos pedidos (a mesma da lista de prioridades) para a fila do setor.
+  const situacoesDePrioridades = async (linhas) => {
+    const snap = await loadSnapshot().catch(() => null);
+    let nomeTransp = null;
+    try { nomeTransp = require("./consolidado.js").nomeTransportadora; } catch (e) { nomeTransp = null; }
+    const saidas = await saidasDosPedidos({ p: { dias: { hoje: { itens: linhas.map((l) => [l.pedido]) } } } }).catch(() => ({}));
+    const ocs = await ocorrenciasLinhas().catch(() => []), Rast = require("./rastreio.js"), mapa = new Map();
+    for (const l of linhas) { const r = Rast.montarRastreio(snap, l.pedido, { saidaIso: saidas[l.pedido] || "", ocorrencias: ocs, agora: new Date(), nomeTransportadora: nomeTransp }); mapa.set(l.id, r.achado ? { texto: r.resumo.texto, nivel: r.resumo.nivel, cliente: r.detalhes.cliente, armazem: r.detalhes.armazem, transportadora: r.detalhes.transportadora } : null); }
+    return mapa;
+  };
+  if (pathname.startsWith("/api/gestao/") && await gestao().tratar(req, res, pathname, method, { prioridadesLinhas: async () => { await fecharPrioridadesDespachadas(); return prioridadesLinhas(); }, situacoes: situacoesDePrioridades })) return;
+
   if (pathname === "/api/prioridades" && (method === "GET" || method === "POST")) {
     const sess = await exigir(req, res, ["admin", "operador"], "ocorrencias"); if (!sess) return;
     res.setHeader("Cache-Control", "no-store");
@@ -3151,7 +3180,9 @@ async function handleApi(req, res, pathname) {
         const saidas = await saidasDosPedidos({ p: { dias: { hoje: { itens: ativos.map((l) => [l.pedido]) } } } }).catch(() => ({}));
         const ocs = await ocorrenciasLinhas().catch(() => []);
         const situacao = (l) => { const r = Rastreio.montarRastreio(snap, l.pedido, { saidaIso: saidas[l.pedido] || "", ocorrencias: ocs, agora: new Date(), nomeTransportadora: nomeTransp }); return r.achado ? { texto: r.resumo.texto, nivel: r.resumo.nivel, cliente: r.detalhes.cliente, armazem: r.detalhes.armazem, transportadora: r.detalhes.transportadora, dias: r.detalhes.diasDesdeLiberacao, ocorrencia: r.ocorrencia ? r.ocorrencia.status : "" } : null; };
-        return sendJson(res, 200, { ativos: ativos.map((l) => Object.assign({}, l, { situacao: situacao(l) })), demais, baseEm: snap && snap.savedAt ? new Date(snap.savedAt).toISOString() : null, agora: new Date().toISOString() });
+        const G = gestao(), cfgG = await G.config(), extrasG = await G.extras(ativos, cfgG, Date.now()); // prazo/atraso e sugestão de setor (só leitura; nada gravado)
+        const saidaPrio = { ativos: ativos.map((l) => Object.assign({}, l, { situacao: situacao(l) }, extrasG.get(l.id))), demais, baseEm: snap && snap.savedAt ? new Date(snap.savedAt).toISOString() : null, agora: new Date().toISOString() };
+        return method === "GET" ? G.jsonComEtag(req, res, saidaPrio) : sendJson(res, 200, saidaPrio); // GET: ETag/304 quando nada mudou (o painel pergunta de tempos em tempos)
       };
       if (method === "GET") { await fecharPrioridadesDespachadas(); return responder(await prioridadesLinhas()); }
       let corpo;
@@ -3159,7 +3190,7 @@ async function handleApi(req, res, pathname) {
       let resultado, linhas;
       await comFila("prioridades-vendedoras", async () => {
         const atual = await objLoadParaGravar("prioridades-vendedoras.json");
-        const feito = P.aplicar(P.normalizarLista(atual), Object.assign({}, corpo, { acao: ["status", "assumir", "interno"].includes(corpo && corpo.acao) ? corpo.acao : "status" }), sess.usuario, Date.now());
+        const feito = await gestao().aplicarLider(atual, Object.assign({}, corpo, { acao: ["status", "assumir", "interno", ...P.ACOES_GESTAO.filter((a) => a !== "resposta_vendedora")].includes(corpo && corpo.acao) ? corpo.acao : "status" }), sess, Date.now());
         if (feito.erro) { resultado = { erro: feito.erro }; return; }
         linhas = feito.linhas; resultado = feito.resultado;
         await objSave("prioridades-vendedoras.json", { linhas });

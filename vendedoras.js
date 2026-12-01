@@ -730,7 +730,7 @@
   root.setInterval(atualizarEmSilencio, 60000);
 
   /* ---------- Minhas: uma lista só (prioridades + avisos + solicitações da Central) ---------- */
-  const PRIO_ATIVAS = ['recebida', 'em_analise', 'aprovada', 'em_atendimento'];
+  const PRIO_ATIVAS = ['recebida', 'em_analise', 'aprovada', 'em_atendimento', 'aguardando_retorno'];
   const TIPOS_MINHAS = [['', 'Tudo'], ['prioridades', 'Prioridades'], ['avisos', 'Avisos à expedição'], ['solic', 'Solicitações à logística']];
   function itensMinhas() {
     const SV = root.SolicitacoesVend, itens = [];
