@@ -131,7 +131,7 @@ async function subir() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sc9-blq-'));
   for (const f of fs.readdirSync(RAIZ)) if (/\.(js|html|css|json)$/.test(f)) fs.copyFileSync(path.join(RAIZ, f), path.join(dir, f));
   delete process.env.SUPABASE_URL; delete process.env.SUPABASE_SERVICE_KEY;
-  process.env.PORT = '0'; process.env.APP_PASSWORD = crypto.randomUUID(); process.env.SESSION_SECRET = crypto.randomUUID(); process.env.NODE_ENV = 'test';
+  process.env.PORT = '0'; process.env.APP_PASSWORD = crypto.randomUUID(); process.env.SESSION_SECRET = crypto.randomUUID(); process.env.NODE_ENV = 'test'; process.env.VENDEDORAS_LISTA_BLOQUEADOS = '1'; // a lista das vendedoras vem desligada por padrão; aqui ligamos para testar a rota
   const server = require(path.join(dir, 'server.js'));
   if (!server.listening) await new Promise((r) => server.once('listening', r));
   const base = 'http://127.0.0.1:' + server.address().port;

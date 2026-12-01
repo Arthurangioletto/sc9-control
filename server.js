@@ -2561,6 +2561,7 @@ async function handleApi(req, res, pathname) {
     const consulta = new URL(req.url, "http://x").searchParams;
     try {
       if (pathname === "/api/vendedoras/bloqueados" && method === "GET") {
+        if (process.env.VENDEDORAS_LISTA_BLOQUEADOS !== "1") return sendJson(res, 404, { error: "Não encontrado." }); // a lista não é para as vendedoras: o bloqueio aparece só na consulta do pedido que elas digitam
         if (limiteVendedoras("vb|" + ip, 60, 60 * 1000)) return sendJson(res, 429, { error: "Muitas consultas seguidas. Aguarde um instante." });
         return sendJson(res, 200, await listaBloqueados(consulta));
       }

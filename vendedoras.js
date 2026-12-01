@@ -11,7 +11,10 @@
   const LIMITE_BASE_VELHA_H = 10; // carga do SC9 mais velha que isso fica em destaque
 
   // Primeira tela: "Acompanhar" (uma ação óbvia: digitar o pedido). Um link com ?pedido= abre direto o rastreio; ?aba=inicio abre "Pedir ajuda" e ?aba= leva aos caminhos antigos (prioridade, avisar, solicitar...).
-  const ABAS_VALIDAS = ['inicio', 'rastrear', 'prioridade', 'avisar', 'solicitar', 'minhas', 'exportar', 'conta', 'bloqueados'];
+  // A LISTA de pedidos bloqueados não aparece para as vendedoras: o bloqueio só é mostrado quando ela digita o número do pedido que quer consultar (mostra o pedido dela, não os dos outros).
+  // Para religar a lista no futuro basta trocar para true aqui e definir VENDEDORAS_LISTA_BLOQUEADOS=1 no servidor.
+  const LISTA_BLOQUEADOS = false;
+  const ABAS_VALIDAS = ['inicio', 'rastrear', 'prioridade', 'avisar', 'solicitar', 'minhas', 'exportar', 'conta'].concat(LISTA_BLOQUEADOS ? ['bloqueados'] : []);
   function telaInicial() { const q = new URLSearchParams(root.location.search), a = q.get('aba'); return ABAS_VALIDAS.includes(a) ? a : 'rastrear'; }
   const estado = {
     tela: telaInicial(), modal: null, historico: false, comoAberto: {}, filtroMinhas: 'abertas', tipoMinhas: '', digitado: '', consulta: null, varios: null, carregando: false, erro: '', atualizadoEm: null, consultadoEm: '', semConexao: false, atualizando: false, etagPedido: { pedido: '', etag: '' },
@@ -187,13 +190,13 @@
   }
   // Outros assuntos, sem poluir a primeira tela: poucos atalhos em lista, com nomes simples.
   function outrosAssuntos() {
-    const nBloq = root.BloqueadosUI ? root.BloqueadosUI.total(ctxBloqueados) : null;
+    const nBloq = LISTA_BLOQUEADOS && root.BloqueadosUI ? root.BloqueadosUI.total(ctxBloqueados) : null;
     const item = (icone, titulo, sub, ir) => h('button', { class: 'lista-atalho', type: 'button', onclick: ir }, h('span', { class: 'bola' }, ic(icone)), h('span', { class: 'txt' }, h('b', { text: titulo }), h('small', { text: sub })), ic('seta'));
     return h('section', { class: 'card', 'aria-label': 'Precisa de outra coisa?' }, h('div', { class: 'card-titulo' }, h('h2', { text: 'Precisa de outra coisa?' })),
       h('div', { class: 'lista-atalhos' },
         item('enviar', 'Pedir ajuda', 'Sair hoje, retirada, cancelar, corrigir, nota fiscal', () => cfgSolic.irPara('inicio')),
         item('troca', 'Transferência de peças', 'Mover peças entre filiais ou consultar estoque', () => cfgSolic.irPara('solicitar', 'transf')),
-        root.BloqueadosUI ? item('cadeado', 'Pedidos bloqueados' + (nBloq == null ? '' : ' (' + nBloq + ')'), 'Veja o que está parado por crédito ou estoque', () => cfgSolic.irPara('bloqueados')) : null,
+        LISTA_BLOQUEADOS && root.BloqueadosUI ? item('cadeado', 'Pedidos bloqueados' + (nBloq == null ? '' : ' (' + nBloq + ')'), 'Veja o que está parado por crédito ou estoque', () => cfgSolic.irPara('bloqueados')) : null,
         item('lista', 'Minhas solicitações', 'Veja as respostas aos seus pedidos de ajuda', () => cfgSolic.irPara('minhas'))),
       !estado.conta ? h('p', { class: 'dica', style: 'margin-top:12px' }, 'Quer ver suas solicitações em qualquer aparelho? ', h('button', { class: 'link-botao', type: 'button', onclick: () => { estado.tela = 'conta'; desenhar(); root.scrollTo(0, 0); } }, 'Criar acesso ou entrar (opcional)')) : null);
   }
@@ -521,7 +524,7 @@
         h('div', { class: 'ped-acoes' },
           h('button', { class: 'btn primario ped-prio', type: 'button', onclick: () => irParaAviso(r.pedido) }, ic('comentario'), 'Avisar a expedição'),
           h('button', { class: 'btn', type: 'button', disabled: estado.atualizando, onclick: atualizarAgora }, ic('atualizar'), estado.atualizando ? 'Atualizando…' : 'Atualizar acompanhamento'),
-          h('button', { class: 'btn', type: 'button', onclick: () => cfgSolic.irPara('bloqueados') }, ic('cadeado'), 'Ver todos os bloqueados'),
+          LISTA_BLOQUEADOS ? h('button', { class: 'btn', type: 'button', onclick: () => cfgSolic.irPara('bloqueados') }, ic('cadeado'), 'Ver todos os bloqueados') : null,
           h('button', { class: 'btn', type: 'button', onclick: consultarOutro }, ic('busca'), 'Consultar outro pedido'))));
   }
   function previaPedido(r) {
@@ -806,7 +809,7 @@
   const cfgSolic = {
     anexar: (id) => { cfgSolic.irPara('minhas'); estado.filtroMinhas = 'abertas'; estado.tipoMinhas = ''; if (root.SolicitacoesVend) { root.SolicitacoesVend.abrirSolicitacao(id); root.SolicitacoesVend.carregar(true); } desenhar(); },
     baixar: baixarArquivo, visto: (id) => marcarVistos(['s:' + id]),
-    bloqueados: () => (root.BloqueadosUI ? root.BloqueadosUI.total(ctxBloqueados) : null),
+    bloqueados: LISTA_BLOQUEADOS ? () => (root.BloqueadosUI ? root.BloqueadosUI.total(ctxBloqueados) : null) : null,
     api, conta: () => estado.conta, redesenhar: () => desenhar(), faixa: (modo) => faixaProcesso(modo), aoCarregar: () => { atualizarSelo(); return ['minhas', 'exportar'].includes(estado.tela); },
     irPara: (tela, sub) => { if (sub && root.SolicitacoesVend) root.SolicitacoesVend.abrirSub(sub); estado.tela = tela; estado.aberta = null; if (tela === 'minhas') { carregarAvisos(true); if (!estado.prio) carregarPrioridades(true); } desenhar(); root.scrollTo(0, 0); },
     repetir: (l) => { const guiado = root.VendInicio && root.VendInicio.guiado(l.tipo); estado.tela = guiado ? 'inicio' : 'solicitar'; if (guiado) root.VendInicio.repetir(l); else root.SolicitacoesVend.repetir(l); desenhar(); root.scrollTo(0, 0); }
@@ -819,7 +822,7 @@
     abrir: (pedido) => { estado.tela = 'rastrear'; estado.digitado = pedido; consultar(pedido); root.scrollTo(0, 0); }
   };
   function atalhoBloqueados() {
-    if (!root.BloqueadosUI) return null;
+    if (!LISTA_BLOQUEADOS || !root.BloqueadosUI) return null;
     const n = root.BloqueadosUI.total(ctxBloqueados);
     return h('button', { class: 'btn blq-atalho', type: 'button', onclick: () => { cfgSolic.irPara('bloqueados'); } }, ic('cadeado'), 'Pedidos bloqueados' + (n == null ? '' : ' (' + n + ')'));
   }
