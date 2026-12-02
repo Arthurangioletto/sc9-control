@@ -1,0 +1,466 @@
+/* Medição de erros de separação: regras puras, sem disco e sem tela. Roda no servidor (require) e no navegador (window.ErrosCore).
+ *  - o pedido como o conferente enxerga ao bipar (linhas, lotes, separador de cada linha) montado a partir da base SC9 já salva;
+ *  - o registro da conferência (imutável) e os ajustes (acrescentam, nunca apagam);
+ *  - o CÁLCULO DE MEDIÇÃO: taxas por pedido, por linha e por peça, índice composto, intervalo de confiança de Wilson, amostra mínima,
+ *    meta e semáforo, cobertura, Pareto e tendência. Cada fórmula está explicada no README (seção "Medição de erros de separação").
+ * Linhas de pedido com bloqueio de crédito/estoque continuam FORA de toda conta: o parser do SC9 já as descarta e esta camada nunca as recebe. */
+(function (raiz, fabrica) {
+  if (typeof module === 'object' && module.exports) module.exports = fabrica(); else raiz.ErrosCore = fabrica();
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  const FUSO = 'America/Sao_Paulo';
+  const SEM_SEP = { chave: '', nome: 'Sem separador' };
+  const TIPOS = [
+    { id: 'produto_trocado', nome: 'Produto trocado / item errado' },
+    { id: 'qtd_menos', nome: 'Quantidade a menos' },
+    { id: 'qtd_mais', nome: 'Quantidade a mais' },
+    { id: 'lote_errado', nome: 'Lote errado' },
+    { id: 'avaria', nome: 'Avaria / embalagem' },
+    { id: 'falta_item', nome: 'Falta de item' },
+    { id: 'outro', nome: 'Outro (descrever)' }
+  ];
+  const TIPO_NOME = Object.fromEntries(TIPOS.map((t) => [t.id, t.nome]));
+  const LIMITES = { linhasPedido: 400, errosPorLinha: 5, obs: 200, justificativa: 300, justificativaMin: 10, qtMax: 999999, registrosDia: 2500, ajustesDia: 1500, diasPainel: 366 };
+  // Padrões (o líder/administrador ajusta). meta = % de pedidos com erro; faixaAmarela = até quantas vezes a meta ainda é "atenção"; pesos em %.
+  const CONFIG_PADRAO = { metaPedidos: 1, faixaAmarela: 2, pesos: { pedidos: 40, linhas: 40, pecas: 20 }, amostraMinima: 30 };
+
+  /* ---------- texto, datas, nomes ---------- */
+  const texto = (v, max) => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max || 80);
+  const semAcento = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '');
+  const arred = (n, casas) => { const f = Math.pow(10, casas == null ? 6 : casas); return Math.round(n * f) / f; };
+  // Número do pedido: só dígitos, sem zeros à esquerda (4 a 10 dígitos): igual ao da Saída p/ Expedição e do rastreio.
+  function normalizarPedido(x) {
+    const d = String(x == null ? '' : x).replace(/\.0+$/, '').replace(/\D/g, '').replace(/^0+/, '');
+    return d.length >= 4 && d.length <= 10 ? d : '';
+  }
+  const iso = (v) => { if (!v) return ''; const d = v instanceof Date ? v : new Date(v); return Number.isNaN(d.getTime()) ? '' : d.toISOString(); };
+  const diaSP = (v) => { const s = iso(v); return s ? new Date(s).toLocaleDateString('sv-SE', { timeZone: FUSO }) : ''; };
+  const DIA_RE = /^\d{4}-\d{2}-\d{2}$/;
+  const somaDias = (dia, n) => { const d = new Date(dia + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+  const mesDe = (dia) => String(dia || '').slice(0, 7);
+  // segunda-feira da semana do dia (semana ISO: segunda a domingo)
+  const semanaDe = (dia) => { const d = new Date(dia + 'T12:00:00Z'); const dow = (d.getUTCDay() + 6) % 7; return somaDias(dia, -dow); };
+  const diasEntre = (de, ate) => Math.round((Date.parse(ate + 'T12:00:00Z') - Date.parse(de + 'T12:00:00Z')) / 864e5);
+
+  // Separador/conferente do SC9: "0", vazio ou só espaços = ninguém. Chave sem acento/caixa/pontuação para "SERGIO.CARLOS" e "Sergio Carlos" serem a mesma pessoa.
+  function chavePessoa(v) {
+    const t = texto(v, 80);
+    if (!t || /^0+(\.0+)?$/.test(t)) return '';
+    return semAcento(t).toLowerCase().replace(/[._]+/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  function nomePessoa(v) {
+    const t = texto(v, 80);
+    if (!t || /^0+(\.0+)?$/.test(t)) return '';
+    const miudas = new Set(['de', 'da', 'do', 'das', 'dos', 'e']);
+    return t.replace(/[._]+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase().split(' ').map((p, i) => (i > 0 && miudas.has(p) ? p : p.charAt(0).toUpperCase() + p.slice(1))).join(' ');
+  }
+
+  /* ---------- configuração ---------- */
+  function normalizarConfig(bruto) {
+    const b = bruto && typeof bruto === 'object' ? bruto : {};
+    const num = (v, min, max, pad) => { const n = Number(v); return Number.isFinite(n) && n >= min && n <= max ? n : pad; };
+    const p = b.pesos && typeof b.pesos === 'object' ? b.pesos : {};
+    let pesos = { pedidos: num(p.pedidos, 0, 100, CONFIG_PADRAO.pesos.pedidos), linhas: num(p.linhas, 0, 100, CONFIG_PADRAO.pesos.linhas), pecas: num(p.pecas, 0, 100, CONFIG_PADRAO.pesos.pecas) };
+    if (pesos.pedidos + pesos.linhas + pesos.pecas <= 0) pesos = Object.assign({}, CONFIG_PADRAO.pesos);
+    return {
+      metaPedidos: num(b.metaPedidos, 0.01, 50, CONFIG_PADRAO.metaPedidos),
+      faixaAmarela: num(b.faixaAmarela, 1, 10, CONFIG_PADRAO.faixaAmarela),
+      pesos, amostraMinima: Math.round(num(b.amostraMinima, 1, 500, CONFIG_PADRAO.amostraMinima)),
+      versao: Math.max(0, Math.floor(Number(b.versao) || 0))
+    };
+  }
+  // Valida o que o administrador enviou (erro em português para a tela). Devolve { cfg } ou { erro }.
+  function validarConfig(entrada) {
+    const e = entrada && typeof entrada === 'object' ? entrada : {};
+    const faixa = (v, min, max, nome) => { const n = Number(String(v).replace(',', '.')); return Number.isFinite(n) && n >= min && n <= max ? n : { erro: nome + ' deve estar entre ' + String(min).replace('.', ',') + ' e ' + String(max).replace('.', ',') + '.' }; };
+    const meta = faixa(e.metaPedidos, 0.01, 50, 'A meta de pedidos com erro (%)'); if (meta.erro) return meta;
+    const amar = faixa(e.faixaAmarela, 1, 10, 'A faixa de atenção (múltiplo da meta)'); if (amar.erro) return amar;
+    const amostra = faixa(e.amostraMinima, 1, 500, 'A amostra mínima (pedidos)'); if (amostra.erro) return amostra;
+    const pe = e.pesos || {}; const ped = faixa(pe.pedidos, 0, 100, 'O peso da taxa de pedidos'); if (ped.erro) return ped;
+    const lin = faixa(pe.linhas, 0, 100, 'O peso da taxa de linhas'); if (lin.erro) return lin;
+    const pec = faixa(pe.pecas, 0, 100, 'O peso das peças divergentes'); if (pec.erro) return pec;
+    if (ped + lin + pec <= 0) return { erro: 'Pelo menos um dos pesos precisa ser maior que zero.' };
+    return { cfg: { metaPedidos: meta, faixaAmarela: amar, pesos: { pedidos: ped, linhas: lin, pecas: pec }, amostraMinima: Math.round(amostra) } };
+  }
+
+  /* ---------- o pedido como a base SC9 salva (linhas, lotes, separadores) ---------- */
+  // Índice por pedido, uma vez por snapshot (a base é lida e mantida em memória pelo servidor).
+  const cacheLinhas = new WeakMap();
+  function indiceDeLinhas(snapshot) {
+    let m = cacheLinhas.get(snapshot);
+    if (m) return m;
+    m = new Map();
+    const itens = (snapshot && Array.isArray(snapshot.items)) ? snapshot.items : [];
+    for (const it of itens) {
+      if (!it) continue;
+      const p = normalizarPedido(it.pedido);
+      if (!p) continue;
+      let l = m.get(p); if (!l) m.set(p, l = []);
+      l.push(it);
+    }
+    cacheLinhas.set(snapshot, m);
+    return m;
+  }
+  const mapaDe = (v) => (!v ? new Map() : v instanceof Map ? v : Array.isArray(v) ? new Map(v) : new Map(Object.entries(v)));
+  const cacheNomes = new WeakMap();
+  const descricaoDe = (snapshot, produto) => {
+    let m = cacheNomes.get(snapshot); if (!m) { m = mapaDe(snapshot && snapshot.itemNames); cacheNomes.set(snapshot, m); }
+    return texto(m.get(produto) || m.get(String(produto)) || '', 80);
+  };
+
+  /* Monta o pedido para a tela do conferente. snapshot = base SC9 salva. Não devolve nada de bloqueado (essas linhas não existem na base).
+   * O número da linha é a ORDEM em que as linhas aparecem na base (o parser do SC9 não guarda o nº do item do Protheus). */
+  function montarPedido(snapshot, pedidoDigitado, opc) {
+    const pedido = normalizarPedido(pedidoDigitado);
+    const atualizadoEm = snapshot ? iso(snapshot.savedAt) : '';
+    if (!pedido) return { achado: false, pedido: '', atualizadoEm, invalido: true };
+    if (!snapshot) return { achado: false, pedido, atualizadoEm };
+    const brutas = indiceDeLinhas(snapshot).get(pedido);
+    if (!brutas || !brutas.length) return { achado: false, pedido, atualizadoEm };
+    const linhas = brutas.map((it, i) => {
+      const ini = iso(it.pickStart), fim = iso(it.pickEnd);
+      return {
+        n: i + 1, armazem: texto(it.armazem, 20), produto: texto(it.produto, 40), descricao: descricaoDe(snapshot, it.produto),
+        qt: Math.max(0, Number(it.qt) || 0), lote: texto(it.lote, 40),
+        separador: nomePessoa(it.separador), sk: chavePessoa(it.separador), conferenteSC9: nomePessoa(it.conferente),
+        inicioPick: ini, fimPick: fim, inicioConf: iso(it.confStart), fimConf: iso(it.confEnd), liberadoEm: iso(it.dtLiberacaoHora) || iso(it.dt)
+      };
+    });
+    const separadoresMapa = new Map();
+    for (const l of linhas) {
+      const k = l.sk; const s = separadoresMapa.get(k) || { chave: k, nome: l.separador || SEM_SEP.nome, linhas: 0, pecas: 0 };
+      s.linhas++; s.pecas += l.qt; separadoresMapa.set(k, s);
+    }
+    const fins = linhas.map((l) => l.fimPick).filter(Boolean).sort();
+    const conferentes = [...new Set(linhas.map((l) => l.conferenteSC9).filter(Boolean))];
+    const primeira = brutas[0] || {};
+    return {
+      achado: true, pedido, atualizadoEm,
+      cliente: texto(primeira.nome, 60), armazens: [...new Set(linhas.map((l) => l.armazem).filter(Boolean))],
+      linhas, totalLinhas: linhas.length, totalPecas: arred(linhas.reduce((s, l) => s + l.qt, 0), 2),
+      separadores: [...separadoresMapa.values()].sort((a, b) => b.linhas - a.linhas || a.nome.localeCompare(b.nome, 'pt-BR')),
+      conferentesSC9: conferentes, fimPick: fins.length ? fins[fins.length - 1] : '',
+      separado: linhas.every((l) => Boolean(l.fimPick)), semBase: false,
+      nf: texto(primeira.nf, 20)
+    };
+  }
+
+  /* ---------- erros marcados: validação ---------- */
+  // erros: [{ tipo, qt, obs }]. Devolve { erros } normalizados ou { erro } (texto para a tela).
+  function validarErrosDaLinha(lista, linha) {
+    if (!Array.isArray(lista)) return { erro: 'Erros da linha ' + linha + ' em formato inválido.' };
+    if (lista.length > LIMITES.errosPorLinha) return { erro: 'No máximo ' + LIMITES.errosPorLinha + ' erros por linha (linha ' + linha + ').' };
+    const saida = [];
+    for (const e of lista) {
+      const tipo = e && TIPO_NOME[e.tipo] ? e.tipo : '';
+      if (!tipo) return { erro: 'Escolha o tipo do erro na linha ' + linha + '.' };
+      const qt = Number(e.qt);
+      if (!Number.isFinite(qt) || qt < 1 || qt > LIMITES.qtMax || Math.floor(qt) !== qt) return { erro: 'Informe a quantidade de peças divergentes (número inteiro, 1 ou mais) na linha ' + linha + '.' };
+      const obs = texto(e.obs, LIMITES.obs);
+      if (tipo === 'outro' && obs.length < 3) return { erro: 'Descreva o erro "Outro" na linha ' + linha + '.' };
+      saida.push({ tipo, qt, obs });
+    }
+    return { erros: saida };
+  }
+  // marcacoes: [{ linha, erros }] referindo-se às linhas do pedido (n). Cada linha só pode aparecer uma vez.
+  function validarMarcacoes(linhasBase, marcacoes) {
+    if (!Array.isArray(marcacoes)) return { erro: 'Marcações em formato inválido.' };
+    const porN = new Map(linhasBase.map((l) => [l.n, l])), vistos = new Set(), saida = new Map();
+    for (const m of marcacoes) {
+      const n = Number(m && m.linha);
+      if (!porN.has(n)) return { erro: 'Linha ' + (m && m.linha) + ' não existe neste pedido.' };
+      if (vistos.has(n)) return { erro: 'A linha ' + n + ' foi enviada duas vezes.' };
+      vistos.add(n);
+      const v = validarErrosDaLinha(m.erros, n); if (v.erro) return v;
+      saida.set(n, v.erros);
+    }
+    return { marcadas: saida };
+  }
+
+  /* ---------- registro da conferência (imutável) e ajustes (só acrescentam) ---------- */
+  // pedido = resultado de montarPedido; marcadas = Map(n -> erros); designado = { id, nome } da aba Distribuição (se houver).
+  function montarRegistro(pedido, marcadas, ctx) {
+    const c = ctx || {};
+    const linhas = pedido.linhas.map((l) => {
+      const erros = marcadas.get(l.n) || [];
+      const o = { n: l.n, a: l.armazem, p: l.produto, q: l.qt, l: l.lote, s: l.separador, sk: l.sk, erros };
+      if (erros.length && l.descricao) o.d = l.descricao;
+      return o;
+    });
+    const total = linhas.reduce((s, l) => s + l.erros.length, 0);
+    const em = iso(c.agora) || new Date().toISOString();
+    return {
+      id: c.id, v: 1, pedido: pedido.pedido, dia: diaSP(em), em,
+      conferente: { usuario: texto(c.usuario, 40), nome: texto(c.nome || c.usuario, 60) },
+      armazens: pedido.armazens.slice(0, 6), cliente: pedido.cliente, baseSavedAt: pedido.atualizadoEm || '', fimPick: pedido.fimPick || '', semFimPick: !pedido.separado,
+      designado: c.designado && c.designado.nome ? { id: texto(c.designado.id, 40), nome: texto(c.designado.nome, 60) } : null,
+      conferentesSC9: pedido.conferentesSC9.slice(0, 5),
+      resultado: total ? 'com_erros' : 'sem_erros', linhas
+    };
+  }
+  // Registro como vale HOJE: aplica os ajustes, na ordem em que foram feitos. O registro original nunca é alterado.
+  function efetivo(registro, ajustes) {
+    const lista = (ajustes || []).filter((a) => a && a.registro === registro.id).sort((a, b) => (a.em < b.em ? -1 : a.em > b.em ? 1 : 0));
+    if (!lista.length) return Object.assign({}, registro, { ajustes: 0, ultimoAjusteEm: '' });
+    const linhas = registro.linhas.map((l) => Object.assign({}, l));
+    const porN = new Map(linhas.map((l) => [l.n, l]));
+    for (const a of lista) for (const m of a.linhas || []) { const l = porN.get(m.n); if (l) l.erros = Array.isArray(m.erros) ? m.erros : []; }
+    const total = linhas.reduce((s, l) => s + (l.erros || []).length, 0);
+    return Object.assign({}, registro, { linhas, resultado: total ? 'com_erros' : 'sem_erros', ajustes: lista.length, ultimoAjusteEm: lista[lista.length - 1].em });
+  }
+  // Ajuste: novo registro com justificativa; troca os erros das linhas informadas (lista vazia = nenhum erro naquela linha).
+  function validarAjuste(registro, entrada) {
+    const just = texto(entrada && entrada.justificativa, LIMITES.justificativa);
+    if (just.length < LIMITES.justificativaMin) return { erro: 'Explique o motivo do ajuste (pelo menos ' + LIMITES.justificativaMin + ' letras).' };
+    const base = registro.linhas.map((l) => ({ n: l.n }));
+    const v = validarMarcacoes(base, entrada && entrada.linhas); if (v.erro) return v;
+    if (!v.marcadas.size) return { erro: 'Informe ao menos uma linha para ajustar.' };
+    const antes = new Map(registro.linhas.map((l) => [l.n, JSON.stringify(l.erros || [])]));
+    const mudou = [...v.marcadas].filter(([n, e]) => JSON.stringify(e) !== antes.get(n));
+    if (!mudou.length) return { erro: 'Nada mudou em relação ao registro atual.' };
+    const complemento = mudou.every(([n, e]) => (registro.linhas.find((l) => l.n === n).erros || []).length === 0 && e.length > 0);
+    return { justificativa: just, linhas: mudou.map(([n, erros]) => ({ n, erros })), tipo: complemento ? 'complemento' : 'retificacao' };
+  }
+
+  /* ---------- estatística ---------- */
+  const Z95 = 1.959964;
+  // Intervalo de Wilson (95%) de uma proporção x/n. Melhor que o intervalo "normal" quando n é pequeno ou a taxa é perto de 0.
+  function wilson(x, n, z) {
+    if (!(n > 0)) return null;
+    const zz = z || Z95, p = Math.min(1, Math.max(0, x / n)), z2 = zz * zz, den = 1 + z2 / n;
+    const centro = (p + z2 / (2 * n)) / den, meia = (zz * Math.sqrt(p * (1 - p) / n + z2 / (4 * n * n))) / den;
+    return { lo: arred(Math.max(0, centro - meia)), hi: arred(Math.min(1, centro + meia)) };
+  }
+
+  /* ---------- agregação ---------- */
+  const novoAgg = () => ({ pedidos: new Set(), pedidosErro: new Set(), linhas: 0, linhasErro: 0, pecas: 0, pecasDiv: 0, erros: 0, tipos: {} });
+  // chaveDe(registro, linha) -> chave (ou lista de chaves) do grupo. O pedido conta UMA vez em cada grupo em que tem linha.
+  function agrupar(registros, chaveDe) {
+    const mapa = new Map();
+    for (const r of registros) {
+      for (const l of r.linhas) {
+        const ks = [].concat(chaveDe(r, l));
+        for (const k of ks) {
+          if (k == null) continue;
+          let a = mapa.get(k); if (!a) mapa.set(k, a = novoAgg());
+          const erros = l.erros || [];
+          a.pedidos.add(r.id); a.linhas++; a.pecas += Number(l.q) || 0;
+          if (erros.length) {
+            a.pedidosErro.add(r.id); a.linhasErro++; a.erros += erros.length;
+            // peças divergentes de uma linha nunca passam das peças da linha (evita taxa acima de 100% quando o erro é "a mais")
+            const div = erros.reduce((s, e) => s + (Number(e.qt) || 0), 0);
+            a.pecasDiv += Math.min(div, Number(l.q) > 0 ? Number(l.q) : div);
+            for (const e of erros) a.tipos[e.tipo] = (a.tipos[e.tipo] || 0) + 1;
+          }
+        }
+      }
+    }
+    return mapa;
+  }
+
+  /* ---------- indicadores de um grupo ---------- */
+  function indicadores(a, cfg) {
+    const c = normalizarConfig(cfg);
+    const n = a.pedidos.size, pe = a.pedidosErro.size, lin = a.linhas, le = a.linhasErro, pec = a.pecas, pd = a.pecasDiv;
+    const taxaPedidos = n ? pe / n : null, taxaLinhas = lin ? le / lin : null, taxaPecas = pec ? pd / pec : null;
+    const soma = c.pesos.pedidos + c.pesos.linhas + c.pesos.pecas;
+    const w = { pedidos: c.pesos.pedidos / soma, linhas: c.pesos.linhas / soma, pecas: c.pesos.pecas / soma };
+    const icP = wilson(pe, n), icL = wilson(le, lin);
+    // peças: os erros se agrupam por linha, então a incerteza é medida com as LINHAS como unidade (não as peças): fica mais larga e mais honesta
+    const icC = taxaPecas == null || !lin ? null : wilson(taxaPecas * lin, lin);
+    let indiceErro = null, indiceQualidade = null, icIndice = null;
+    if (n) {
+      indiceErro = w.pedidos * taxaPedidos + w.linhas * taxaLinhas + w.pecas * (taxaPecas || 0);
+      indiceQualidade = arred(100 * (1 - indiceErro), 2);
+      if (icP && icL && icC) {
+        const hi = w.pedidos * icP.hi + w.linhas * icL.hi + w.pecas * icC.hi, lo = w.pedidos * icP.lo + w.linhas * icL.lo + w.pecas * icC.lo;
+        icIndice = { lo: arred(100 * (1 - hi), 2), hi: arred(100 * (1 - lo), 2) };
+      }
+    }
+    const amostraPequena = n < c.amostraMinima;
+    const meta = c.metaPedidos / 100;
+    let semaforo = 'insuficiente', conclusivo = false;
+    if (!amostraPequena && taxaPedidos != null) {
+      semaforo = taxaPedidos <= meta ? 'verde' : taxaPedidos <= meta * c.faixaAmarela ? 'amarelo' : 'vermelho';
+      conclusivo = semaforo !== 'verde' && Boolean(icP) && icP.lo > meta; // o intervalo inteiro está acima da meta
+    }
+    return {
+      pedidos: n, pedidosComErro: pe, pedidosPerfeitos: n - pe, linhas: lin, linhasComErro: le, pecas: arred(pec, 2), pecasDivergentes: arred(pd, 2), erros: a.erros,
+      taxaPedidos, taxaLinhas, taxaPecas, pecasPorMil: pec ? arred((pd / pec) * 1000, 2) : null,
+      acuracia: taxaLinhas == null ? null : arred(1 - taxaLinhas), pedidosPerfeitosPct: taxaPedidos == null ? null : arred(1 - taxaPedidos),
+      errosPor100Pedidos: n ? arred((a.erros / n) * 100, 2) : null,
+      icPedidos: icP, icLinhas: icL, icPecas: icC,
+      indiceErro: indiceErro == null ? null : arred(indiceErro), indiceQualidade, icIndice,
+      amostraPequena, amostraMinima: c.amostraMinima, semaforo, conclusivo, metaPedidos: c.metaPedidos
+    };
+  }
+  const comNome = (obj, nome, chave) => Object.assign({ chave, nome }, obj);
+
+  /* ---------- cobertura: conferidos na aba ÷ separados no SC9 ---------- */
+  // Base dos pedidos SEPARADOS no SC9: pedido com todas as linhas com fim de pick; o dia é o do último fim de pick.
+  const cacheBase = new WeakMap();
+  function baseSeparados(snapshot) {
+    let b = cacheBase.get(snapshot); if (b) return b;
+    const lista = [];
+    for (const [pedido, itens] of indiceDeLinhas(snapshot)) {
+      const fins = itens.map((it) => iso(it.pickEnd));
+      if (fins.some((f) => !f)) continue;
+      const dia = diaSP(fins.sort().slice(-1)[0]);
+      const pares = new Set(itens.map((it) => texto(it.armazem, 20) + '\u0001' + chavePessoa(it.separador)));
+      lista.push({ pedido, dia, pares: [...pares].map((p) => p.split('\u0001')) });
+    }
+    b = { pedidos: lista }; cacheBase.set(snapshot, b); return b;
+  }
+  function contarSeparados(base, f) {
+    const porSep = new Map(); let total = 0;
+    for (const p of base.pedidos) {
+      if (f.de && p.dia < f.de) continue; if (f.ate && p.dia > f.ate) continue;
+      const pares = p.pares.filter(([a, sk]) => (!f.armazem || a === f.armazem) && (f.sk == null ? true : sk === f.sk));
+      if (!pares.length) continue;
+      total++;
+      for (const sk of new Set(pares.map((x) => x[1]))) porSep.set(sk, (porSep.get(sk) || 0) + 1);
+    }
+    return { total, porSep };
+  }
+  function cobertura(conferidos, separados) {
+    if (separados == null) return { conferidos, separados: null, taxa: null, baixa: false, semBase: true };
+    const taxa = separados > 0 ? conferidos / separados : null;
+    return { conferidos, separados, taxa: taxa == null ? null : arred(Math.min(taxa, 9.99)), baixa: taxa != null && taxa < 0.5, semBase: false };
+  }
+
+  /* ---------- Pareto ---------- */
+  // campo: 'tipo' | 'produto' | 'lote'. Conta erros (e peças divergentes) e acumula o % (maiores primeiro).
+  function pareto(registros, campo, topo) {
+    const m = new Map();
+    for (const r of registros) for (const l of r.linhas) for (const e of l.erros || []) {
+      const k = campo === 'tipo' ? e.tipo : campo === 'produto' ? l.p : (l.l || '(sem lote)');
+      const x = m.get(k) || { chave: k, nome: campo === 'tipo' ? TIPO_NOME[k] || k : k, erros: 0, pecas: 0, descricao: '' };
+      x.erros++; x.pecas += Number(e.qt) || 0; if (campo === 'produto' && !x.descricao && l.d) x.descricao = l.d;
+      m.set(k, x);
+    }
+    const todos = [...m.values()].sort((a, b) => b.erros - a.erros || b.pecas - a.pecas || String(a.chave).localeCompare(String(b.chave), 'pt-BR'));
+    const total = todos.reduce((s, x) => s + x.erros, 0);
+    let acum = 0;
+    const lista = todos.map((x) => { acum += x.erros; return Object.assign(x, { pecas: arred(x.pecas, 2), pct: total ? arred(x.erros / total) : 0, acumulado: total ? arred(acum / total) : 0 }); });
+    const n = topo || 10;
+    const outros = lista.slice(n);
+    return { total, itens: lista.slice(0, n), outros: outros.length ? { quantidade: outros.length, erros: outros.reduce((s, x) => s + x.erros, 0) } : null };
+  }
+
+  /* ---------- tendência (7 e 30 dias, comparando com os 30 anteriores) ---------- */
+  const noIntervalo = (dia, de, ate) => dia >= de && dia <= ate;
+  function tendenciaDe(registros, ate, chaveDe, cfg) {
+    const c = normalizarConfig(cfg);
+    const jan = { ult7: [somaDias(ate, -6), ate], ult30: [somaDias(ate, -29), ate], ant30: [somaDias(ate, -59), somaDias(ate, -30)] };
+    const por = (par) => agrupar(registros.filter((r) => noIntervalo(r.dia, par[0], par[1])), chaveDe);
+    const m7 = por(jan.ult7), m30 = por(jan.ult30), a30 = por(jan.ant30);
+    const chaves = new Set([...m7.keys(), ...m30.keys(), ...a30.keys()]);
+    const saida = new Map();
+    const resumo = (a) => (a ? { pedidos: a.pedidos.size, comErro: a.pedidosErro.size, taxa: a.pedidos.size ? arred(a.pedidosErro.size / a.pedidos.size) : null } : { pedidos: 0, comErro: 0, taxa: null });
+    for (const k of chaves) {
+      const t = { ult7: resumo(m7.get(k)), ult30: resumo(m30.get(k)), ant30: resumo(a30.get(k)), direcao: 'sem_base' };
+      if (t.ult30.pedidos >= c.amostraMinima && t.ant30.pedidos >= c.amostraMinima) {
+        const d = t.ult30.taxa - t.ant30.taxa; // 0,5 ponto percentual de tolerância
+        t.direcao = d <= -0.005 ? 'melhorando' : d >= 0.005 ? 'piorando' : 'estavel';
+      }
+      saida.set(k, t);
+    }
+    return saida;
+  }
+
+  /* ---------- recortes e painel ---------- */
+  // Filtra por dia, armazém, separador e conferente. Filtro de linha (armazém/separador) mantém só as linhas que passam; o pedido some se não sobrar nenhuma.
+  function recortar(registros, f) {
+    const ff = f || {}, saida = [];
+    for (const r of registros) {
+      if (ff.de && r.dia < ff.de) continue; if (ff.ate && r.dia > ff.ate) continue;
+      if (ff.conferente && r.conferente.usuario !== ff.conferente) continue;
+      let linhas = r.linhas;
+      if (ff.armazem) linhas = linhas.filter((l) => l.a === ff.armazem);
+      if (ff.sk != null) linhas = linhas.filter((l) => (l.sk || '') === ff.sk); // sk = null: sem filtro; '' = "Sem separador"
+      if (!linhas.length) continue;
+      saida.push(linhas === r.linhas ? r : Object.assign({}, r, { linhas }));
+    }
+    return saida;
+  }
+  const chaveDia = (dia) => dia;
+  function resumoErroDoPedido(r) {
+    const erros = [];
+    for (const l of r.linhas) for (const e of l.erros || []) erros.push({ n: l.n, produto: l.p, descricao: l.d || '', lote: l.l || '', armazem: l.a, separador: l.s || SEM_SEP.nome, tipo: e.tipo, tipoNome: TIPO_NOME[e.tipo] || e.tipo, qt: e.qt, obs: e.obs || '' });
+    return {
+      id: r.id, pedido: r.pedido, dia: r.dia, em: r.em, cliente: r.cliente, armazens: r.armazens, conferente: r.conferente.nome || r.conferente.usuario,
+      linhas: r.linhas.length, pecas: arred(r.linhas.reduce((s, l) => s + (Number(l.q) || 0), 0), 2), ajustes: r.ajustes || 0,
+      separadores: [...new Set(r.linhas.filter((l) => (l.erros || []).length).map((l) => l.s || SEM_SEP.nome))], erros
+    };
+  }
+
+  /* Painel "Qualidade da separação". registros = registros EFETIVOS (já com os ajustes), de todos os dias carregados; de/ate em AAAA-MM-DD.
+   * base = baseSeparados(snapshot) (ou null); filtros: { de, ate, armazem, sk, conferente }. Tudo calculado sobre o período; a tendência olha os 60 dias até `ate`. */
+  function montarPainel(entrada) {
+    const cfg = normalizarConfig(entrada.cfg), f = entrada.filtros || {}, ate = f.ate, de = f.de;
+    const filtro = { armazem: f.armazem || '', sk: f.sk == null ? null : String(f.sk), conferente: f.conferente || '' };
+    const todosNoPeriodo = recortar(entrada.registros, Object.assign({ de, ate }, filtro));
+    const historico = recortar(entrada.registros, Object.assign({ de: somaDias(ate, -59), ate }, filtro));
+    const geralAgg = agrupar(todosNoPeriodo, () => 'geral').get('geral') || novoAgg();
+    const sep = entrada.base ? contarSeparados(entrada.base, { de, ate, armazem: filtro.armazem, sk: filtro.sk }) : null;
+    const geral = Object.assign(indicadores(geralAgg, cfg), { cobertura: cobertura(geralAgg.pedidos.size, sep ? sep.total : null) });
+    const tendG = tendenciaDe(historico, ate, () => 'geral', cfg).get('geral') || null;
+    if (tendG) geral.tendencia = tendG;
+
+    // separadores (a linha do SC9 manda: um erro vai para quem separou aquela linha)
+    const nomes = new Map();
+    for (const r of entrada.registros) for (const l of r.linhas) if (!nomes.has(l.sk || '')) nomes.set(l.sk || '', l.s || SEM_SEP.nome);
+    const porSep = agrupar(todosNoPeriodo, (r, l) => l.sk || '');
+    const tendSep = tendenciaDe(historico, ate, (r, l) => l.sk || '', cfg);
+    const separadores = [...porSep.entries()].map(([k, a]) => {
+      const ind = indicadores(a, cfg);
+      return comNome(Object.assign(ind, { tendencia: tendSep.get(k) || null, cobertura: cobertura(a.pedidos.size, sep ? (sep.porSep.get(k) || 0) : null), tipos: a.tipos }), k === '' ? SEM_SEP.nome : (nomes.get(k) || k), k);
+    });
+    const elegivel = (s) => s.chave !== '' && !s.amostraPequena;
+    const ordem = (a, b) => (a.indiceQualidade === b.indiceQualidade ? (a.taxaPedidos - b.taxaPedidos) || (b.pedidos - a.pedidos) : b.indiceQualidade - a.indiceQualidade);
+    const ranque = separadores.filter(elegivel).sort(ordem);
+    ranque.forEach((s, i) => { s.posicao = i + 1; });
+    const demais = separadores.filter((s) => !elegivel(s)).sort((a, b) => b.pedidos - a.pedidos || a.nome.localeCompare(b.nome, 'pt-BR'));
+    demais.forEach((s) => { s.posicao = null; s.motivoSemRank = s.chave === '' ? 'Linhas sem separador identificado no SC9: não entram no ranking.' : 'Amostra insuficiente (menos de ' + cfg.amostraMinima + ' pedidos conferidos).'; });
+
+    // conferentes (volume conferido e erros encontrados)
+    const porConf = agrupar(todosNoPeriodo, (r) => r.conferente.usuario || '(não identificado)');
+    const nomeConf = new Map(); for (const r of entrada.registros) nomeConf.set(r.conferente.usuario || '(não identificado)', r.conferente.nome || r.conferente.usuario);
+    const conferentes = [...porConf.entries()].map(([k, a]) => ({ usuario: k, nome: nomeConf.get(k) || k, pedidos: a.pedidos.size, pedidosComErro: a.pedidosErro.size, linhas: a.linhas, pecas: arred(a.pecas, 2), errosEncontrados: a.erros, taxaPedidos: a.pedidos.size ? arred(a.pedidosErro.size / a.pedidos.size) : null }))
+      .sort((a, b) => b.pedidos - a.pedidos || a.nome.localeCompare(b.nome, 'pt-BR'));
+
+    // por dia / semana / mês
+    const periodo = (chave) => [...agrupar(todosNoPeriodo, (r) => chave(r.dia)).entries()].map(([k, a]) => Object.assign({ periodo: k }, indicadores(a, cfg))).sort((a, b) => (a.periodo < b.periodo ? -1 : 1))
+      .map((x) => ({ periodo: x.periodo, pedidos: x.pedidos, pedidosComErro: x.pedidosComErro, linhas: x.linhas, linhasComErro: x.linhasComErro, pecas: x.pecas, pecasDivergentes: x.pecasDivergentes, erros: x.erros, taxaPedidos: x.taxaPedidos, taxaLinhas: x.taxaLinhas, pecasPorMil: x.pecasPorMil, icPedidos: x.icPedidos, amostraPequena: x.amostraPequena }));
+    const tiposPareto = pareto(todosNoPeriodo, 'tipo', 10);
+    return {
+      periodo: { de, ate }, filtros: { armazem: filtro.armazem, sk: filtro.sk, conferente: filtro.conferente },
+      config: { metaPedidos: cfg.metaPedidos, faixaAmarela: cfg.faixaAmarela, pesos: cfg.pesos, amostraMinima: cfg.amostraMinima, versao: cfg.versao },
+      geral, separadores: ranque.concat(demais), conferentes, tipos: tiposPareto,
+      porDia: periodo(chaveDia), porSemana: periodo(semanaDe), porMes: periodo(mesDe),
+      pareto: { produtos: pareto(todosNoPeriodo, 'produto', 10), lotes: pareto(todosNoPeriodo, 'lote', 10) },
+      opcoes: {
+        separadores: [...nomes.entries()].map(([chave, nome]) => ({ chave, nome: chave === '' ? SEM_SEP.nome : nome })).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')),
+        armazens: [...new Set(entrada.registros.flatMap((r) => r.linhas.map((l) => l.a)).filter(Boolean))].sort(),
+        conferentes: [...nomeConf.entries()].map(([usuario, nome]) => ({ usuario, nome })).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
+      },
+      pedidosComErroTotal: todosNoPeriodo.filter((r) => r.linhas.some((l) => (l.erros || []).length)).length
+    };
+  }
+  // Pedidos com erro (mais recentes primeiro), com itens/lotes/tipos/quem conferiu. Os filtros são os do painel.
+  function listaComErro(registros, filtros, limite) {
+    const f = filtros || {};
+    const lista = recortar(registros, { de: f.de, ate: f.ate, armazem: f.armazem, conferente: f.conferente, sk: f.sk == null ? null : String(f.sk) })
+      .filter((r) => r.linhas.some((l) => (l.erros || []).length)).sort((a, b) => (a.em < b.em ? 1 : a.em > b.em ? -1 : 0));
+    return { total: lista.length, itens: lista.slice(0, limite || 300).map(resumoErroDoPedido) };
+  }
+
+  return {
+    TIPOS, TIPO_NOME, LIMITES, CONFIG_PADRAO, SEM_SEP, FUSO,
+    texto, normalizarPedido, chavePessoa, nomePessoa, diaSP, somaDias, semanaDe, mesDe, diasEntre, DIA_RE,
+    normalizarConfig, validarConfig,
+    montarPedido, validarErrosDaLinha, validarMarcacoes, montarRegistro, efetivo, validarAjuste,
+    wilson, agrupar, indicadores, baseSeparados, contarSeparados, cobertura, pareto, tendenciaDe, recortar, montarPainel, listaComErro, resumoErroDoPedido
+  };
+});

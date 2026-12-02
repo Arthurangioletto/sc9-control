@@ -286,7 +286,7 @@ if (!process.env.SESSION_SECRET) {
 const TTL_ADMIN_S = Math.round((Number(process.env.SESSION_TTL_ADMIN_H) || 24 * 30) * 3600); // padrão 30 dias (TV/painel fixo); reduza com SESSION_TTL_ADMIN_H
 const TTL_OPERADOR_S = 60 * 60 * 24 * 7;
 // perfis = quais telas o operador pode usar. Acessos criados antes disso só tinham o controle 02->01.
-const PERFIS = ["geral", "controle0201", "saida", "alteracoes", "cadastro", "recebimento", "despacho", "transferencia", "gaveta", "ocorrencias", "exp_bipar", "exp_planilha", "exp_pod", "gestao_setor"]; // gestao_setor: só a central de prioridades (concedido pelo servidor ao indicar o responsável do setor; o bundle.js não o conhece)
+const PERFIS = ["geral", "controle0201", "saida", "alteracoes", "cadastro", "recebimento", "despacho", "transferencia", "gaveta", "ocorrencias", "exp_bipar", "exp_planilha", "exp_pod", "gestao_setor", "conferencia_erros"]; // gestao_setor: só a central de prioridades (concedido pelo servidor ao indicar o responsável do setor; o bundle.js não o conhece). conferencia_erros: aba "Conferência de erros" (concedido pelo administrador nessa própria aba; idem)
 const perfisDe = (u) => { const p = Array.isArray(u.perfis) ? u.perfis.filter((x) => PERFIS.includes(x)) : []; return p.length ? p : ["controle0201"]; };
 const ADMIN = () => ({ usuario: "admin", nome: "Administrador", role: "admin", perfis: PERFIS });
 
@@ -636,6 +636,10 @@ SERVABLE.add("solicitacoes.css");
 SERVABLE.add("vendedoras-video.js");
 SERVABLE.add("gestao-core.js");
 SERVABLE.add("gestao-ui.js");
+SERVABLE.add("conferencia-erros.html");
+SERVABLE.add("erros-core.js");
+SERVABLE.add("erros-ui.js");
+SERVABLE.add("erros.css");
 
 function serveStatic(req, res, urlPath) {
   // qualquer coisa fora da lista (inclusive rotas de navegação tipo /alguma-coisa)
@@ -645,7 +649,7 @@ function serveStatic(req, res, urlPath) {
   carregarEstatico(name, (err, e) => {
     if (err) { res.writeHead(404); return res.end("não encontrado"); }
     const cabecalhos = { "Content-Type": MIME[path.extname(name)] || "application/octet-stream", "Cache-Control": "no-cache", "ETag": e.etag, "Vary": "Accept-Encoding" };
-    if (name === "vendedoras.html" || name === "prioridades.html" || name === "fechamento-dia.html" || name === "expedicao.html") {
+    if (name === "vendedoras.html" || name === "prioridades.html" || name === "fechamento-dia.html" || name === "expedicao.html" || name === "conferencia-erros.html") {
       // páginas sem React e sem scripts de terceiros: só o próprio servidor
       cabecalhos["Content-Security-Policy"] = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
       cabecalhos["Referrer-Policy"] = "no-referrer"; cabecalhos["X-Content-Type-Options"] = "nosniff"; cabecalhos["X-Robots-Tag"] = "noindex, nofollow";
@@ -1857,6 +1861,13 @@ const concederPerfilSetor = async (logins, limitar) => {
   });
   return mudou;
 };
+// Medição de erros de separação (rotas /api/erros/*, arquivo por dia erros-separacao-AAAA-MM-DD.json): módulo próprio (erros-servidor.js). Nada aqui escreve no SC9 nem na Saída p/ Expedição.
+let errosMod = null;
+async function saidaDoPedido(ped) { // registro da Saída p/ Expedição (só leitura; os dias já ficam em memória), até 45 dias para trás
+  for (const dia of (await diasRecentesPrimeiro(diaSP())).slice(0, 45)) { const dd = await saidaCarregar(dia); const e = dd.entries.find((x) => x.pedido === ped); if (e) return e; }
+  return null;
+}
+const erros = () => errosMod || (errosMod = require("./erros-servidor.js")({ getSession, sendJson, erroPublico, loadSnapshot, objLoad, objSave, objLoadParaGravar, comFila, readJsonBody, limite: limiteVendedoras, carregarUsuarios, alterarUsuarios, saidaDoPedido }));
 const gestao = () => gestaoMod || (gestaoMod = require("./gestao-servidor.js")({ getSession, sendJson, erroPublico, loadSnapshot, objLoad, objSave, objLoadParaGravar, comFila, readJsonBody, limite: limiteVendedoras, carregarUsuarios, concederPerfilSetor }));
 
 async function handleApi(req, res, pathname) {
@@ -2173,6 +2184,7 @@ async function handleApi(req, res, pathname) {
         if (body.acao === "perfis") {
           const perfis = Array.isArray(body.perfis) ? body.perfis.filter((x) => PERFIS.includes(x)) : [];
           if ((users[idx].perfis || []).includes("gestao_setor") && !perfis.includes("gestao_setor")) perfis.push("gestao_setor"); // a tela de Acessos não conhece este perfil: editar as outras telas não pode tirá-lo (quem tira é a configuração da central)
+          if ((users[idx].perfis || []).includes("conferencia_erros") && !perfis.includes("conferencia_erros")) perfis.push("conferencia_erros"); // idem: quem tira é a aba "Conferência de erros" (Configuração e acessos)
           if (!perfis.length) throw new ErroHttp(400, "Escolha pelo menos uma tela para essa pessoa usar.");
           users[idx].perfis = perfis; return users;
         }
@@ -2549,6 +2561,7 @@ async function handleApi(req, res, pathname) {
     const B = require("./bloqueados.js"), m = String(consulta.get("motivo") || "");
     return B.listar(snap, { agora: new Date(), motivo: ["credito", "estoque", "ambos"].includes(m) ? m : "", filial: String(consulta.get("filial") || "").slice(0, 20), busca: consulta.get("busca") || "", soContagem: consulta.get("contar") === "1" }); // contar=1: só o total, para o cartão do Início
   };
+  if (pathname.startsWith("/api/erros/") && await erros().tratar(req, res, pathname, method)) return; // aba "Conferência de erros" e painel "Qualidade da separação" (erros-servidor.js)
   if (ROTAS_PESQUISA.has(pathname) && await pesquisa().tratar(req, res, pathname, method)) return; // /api/risco-hoje, /api/saude-cargas, /api/bloqueados/mudancas (servidor-pesquisa.js)
   if (pathname.startsWith("/api/vendedoras/")) {
     const ip = ipDe(req);
