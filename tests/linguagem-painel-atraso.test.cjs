@@ -43,13 +43,13 @@ test('painel de atraso: nada de gíria ou frase coloquial nos textos exibidos', 
 
 test('Geral lançado × expedido: a legenda define "Enviado" (Cambuci × filiais) e responde se é peça lançada × feita ou despachada', () => {
   const ui = ler('atraso-painel-ui.js');
-  assert.ok(ui.includes('Enviado: Cambuci = pedido registrado na planilha de Entrega; filiais = pedido com nota fiscal emitida (mesma regra do Consolidado)'), 'definição de Enviado na legenda');
+  assert.ok(ui.includes('Enviado: Cambuci e Tamboré = pedido registrado na planilha de Entrega; demais filiais = pedido com nota fiscal emitida (mesma regra do Consolidado)'), 'definição de Enviado na legenda');
   assert.ok(ui.includes('A comparação refere-se a liberação × envio, não a peças separadas ou conferidas.'), 'a legenda diz o que a tela compara');
   assert.ok(ui.includes('Lançado: pedidos e peças liberados no SC9 no período. Expedido: pedidos com status Enviado.'));
   // a regra do Consolidado continua a mesma (a legenda descreve o que o código faz)
   const cons = ler('consolidado.js');
-  assert.match(cons, /Cambuci = Enviado se está na Entrega/);
-  assert.match(cons, /Filiais = Enviado só precisa de NF/);
+  assert.match(cons, /Cambuci e Tamboré = Enviado se está na Entrega/);
+  assert.match(cons, /Filiais \(BH, CE, DF e RJ\) = Enviado só precisa de NF/);
 });
 
 test('Geral lançado × expedido: termos padronizados (expedido, pendente, semana regular, semana de pico, capacidade)', () => {

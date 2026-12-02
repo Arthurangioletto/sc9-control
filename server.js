@@ -286,7 +286,7 @@ if (!process.env.SESSION_SECRET) {
 const TTL_ADMIN_S = Math.round((Number(process.env.SESSION_TTL_ADMIN_H) || 24 * 30) * 3600); // padrão 30 dias (TV/painel fixo); reduza com SESSION_TTL_ADMIN_H
 const TTL_OPERADOR_S = 60 * 60 * 24 * 7;
 // perfis = quais telas o operador pode usar. Acessos criados antes disso só tinham o controle 02->01.
-const PERFIS = ["geral", "controle0201", "saida", "alteracoes", "cadastro", "recebimento", "despacho", "transferencia", "gaveta", "ocorrencias", "exp_bipar", "exp_planilha", "exp_pod", "gestao_setor", "conferencia_erros"]; // gestao_setor: só a central de prioridades (concedido pelo servidor ao indicar o responsável do setor; o bundle.js não o conhece). conferencia_erros: aba "Conferência de erros" (concedido pelo administrador nessa própria aba; idem)
+const PERFIS = ["geral", "controle0201", "saida", "alteracoes", "cadastro", "recebimento", "despacho", "transferencia", "gaveta", "ocorrencias", "exp_bipar", "exp_planilha", "exp_pod", "gestao_setor", "conferencia_erros", "distribuicao"]; // gestao_setor: só a central de prioridades (concedido pelo servidor ao indicar o responsável do setor; o bundle.js não o conhece). conferencia_erros: aba "Conferência de erros" (concedido pelo administrador nessa própria aba; idem) distribuicao: aba Distribuição de pedidos por separador (concedido pelo administrador em /api/distribuicao/acesso; o bundle.js não o conhece). gestao_setor: só a central de prioridades (concedido pelo servidor ao indicar o responsável do setor; o bundle.js não o conhece)
 const perfisDe = (u) => { const p = Array.isArray(u.perfis) ? u.perfis.filter((x) => PERFIS.includes(x)) : []; return p.length ? p : ["controle0201"]; };
 const ADMIN = () => ({ usuario: "admin", nome: "Administrador", role: "admin", perfis: PERFIS });
 
@@ -640,6 +640,10 @@ SERVABLE.add("conferencia-erros.html");
 SERVABLE.add("erros-core.js");
 SERVABLE.add("erros-ui.js");
 SERVABLE.add("erros.css");
+SERVABLE.add("distribuicao.html");
+SERVABLE.add("distribuicao-ui.js");
+SERVABLE.add("distribuicao-core.js");
+SERVABLE.add("distribuicao.css");
 
 function serveStatic(req, res, urlPath) {
   // qualquer coisa fora da lista (inclusive rotas de navegação tipo /alguma-coisa)
@@ -649,7 +653,7 @@ function serveStatic(req, res, urlPath) {
   carregarEstatico(name, (err, e) => {
     if (err) { res.writeHead(404); return res.end("não encontrado"); }
     const cabecalhos = { "Content-Type": MIME[path.extname(name)] || "application/octet-stream", "Cache-Control": "no-cache", "ETag": e.etag, "Vary": "Accept-Encoding" };
-    if (name === "vendedoras.html" || name === "prioridades.html" || name === "fechamento-dia.html" || name === "expedicao.html" || name === "conferencia-erros.html") {
+    if (name === "vendedoras.html" || name === "prioridades.html" || name === "fechamento-dia.html" || name === "expedicao.html" || name === "conferencia-erros.html" || name === "distribuicao.html") {
       // páginas sem React e sem scripts de terceiros: só o próprio servidor
       cabecalhos["Content-Security-Policy"] = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
       cabecalhos["Referrer-Policy"] = "no-referrer"; cabecalhos["X-Content-Type-Options"] = "nosniff"; cabecalhos["X-Robots-Tag"] = "noindex, nofollow";
@@ -1868,6 +1872,19 @@ async function saidaDoPedido(ped) { // registro da Saída p/ Expedição (só le
   return null;
 }
 const erros = () => errosMod || (errosMod = require("./erros-servidor.js")({ getSession, sendJson, erroPublico, loadSnapshot, objLoad, objSave, objLoadParaGravar, comFila, readJsonBody, limite: limiteVendedoras, carregarUsuarios, alterarUsuarios, saidaDoPedido }));
+// Distribuição de pedidos por separador (rotas /api/distribuicao/*): módulo próprio (distribuicao-servidor.js), carregado só quando alguém usa. Perfil "distribuicao" (ou administrador).
+let distribuicaoMod = null;
+const distribuicao = () => distribuicaoMod || (distribuicaoMod = require("./distribuicao-servidor.js")({
+  exigir, sendJson, erroPublico, loadSnapshot, objLoad, objSave, objLoadParaGravar, comFila, readJsonBody, limite: limiteVendedoras, carregarUsuarios, alterarUsuarios, diaSP,
+  nomeTransportadora: (cod) => { try { return require("./consolidado.js").nomeTransportadora(cod); } catch { return TRANSP_NOMES[String(cod)] || String(cod); } },
+  // primeira saída para a expedição registrada do pedido (últimos dias), só para o histórico de UM pedido consultado
+  saidaDoPedido: async (ped) => {
+    const dias = (await saidaDiasCarregar()).slice().sort().reverse().slice(0, 10);
+    let achada = "";
+    for (const dia of dias) for (const e of (await saidaCarregar(dia)).entries) if (normalizarPedido(e && e.pedido) === ped && e.registradoEm && (!achada || e.registradoEm < achada)) achada = e.registradoEm;
+    return achada;
+  },
+}));
 const gestao = () => gestaoMod || (gestaoMod = require("./gestao-servidor.js")({ getSession, sendJson, erroPublico, loadSnapshot, objLoad, objSave, objLoadParaGravar, comFila, readJsonBody, limite: limiteVendedoras, carregarUsuarios, concederPerfilSetor }));
 
 async function handleApi(req, res, pathname) {
@@ -2183,6 +2200,7 @@ async function handleApi(req, res, pathname) {
         if (body.acao === "senha") { await novaSenha(users[idx]); return users; }
         if (body.acao === "perfis") {
           const perfis = Array.isArray(body.perfis) ? body.perfis.filter((x) => PERFIS.includes(x)) : [];
+          if ((users[idx].perfis || []).includes("distribuicao") && !perfis.includes("distribuicao")) perfis.push("distribuicao"); // idem: a tela de Acessos não conhece o perfil da Distribuição (quem concede e tira é /api/distribuicao/acesso)
           if ((users[idx].perfis || []).includes("gestao_setor") && !perfis.includes("gestao_setor")) perfis.push("gestao_setor"); // a tela de Acessos não conhece este perfil: editar as outras telas não pode tirá-lo (quem tira é a configuração da central)
           if ((users[idx].perfis || []).includes("conferencia_erros") && !perfis.includes("conferencia_erros")) perfis.push("conferencia_erros"); // idem: quem tira é a aba "Conferência de erros" (Configuração e acessos)
           if (!perfis.length) throw new ErroHttp(400, "Escolha pelo menos uma tela para essa pessoa usar.");
@@ -3191,6 +3209,7 @@ async function handleApi(req, res, pathname) {
     for (const l of linhas) { const r = Rast.montarRastreio(snap, l.pedido, { saidaIso: saidas[l.pedido] || "", ocorrencias: ocs, agora: new Date(), nomeTransportadora: nomeTransp }); mapa.set(l.id, r.achado ? { texto: r.resumo.texto, nivel: r.resumo.nivel, cliente: r.detalhes.cliente, armazem: r.detalhes.armazem, transportadora: r.detalhes.transportadora } : null); }
     return mapa;
   };
+  if (pathname.startsWith("/api/distribuicao/") && await distribuicao().tratar(req, res, pathname, method)) return;
   if (pathname.startsWith("/api/gestao/") && await gestao().tratar(req, res, pathname, method, { prioridadesLinhas: async () => { await fecharPrioridadesDespachadas(); return prioridadesLinhas(); }, situacoes: situacoesDePrioridades })) return;
 
   if (pathname === "/api/prioridades" && (method === "GET" || method === "POST")) {
@@ -4313,10 +4332,15 @@ async function handleApi(req, res, pathname) {
     try {
       const indice = await indiceCarregar().catch(() => null);
       const info = infoDoPedido(indice, ped);
+      // acréscimo (só equipe interna: administrador, "geral" e Distribuição): com quem o pedido está vinculado hoje; nunca falha a consulta
+      let distribuido = null;
+      if (sess.role === "admin" || ["geral", "distribuicao"].some((p) => (sess.perfis || []).includes(p))) {
+        try { const v = (await distribuicao().vinculoDoPedido(ped)).vinculo; if (v) distribuido = { separador: v.sep.nome, em: v.em, por: v.porNome || v.por }; } catch { distribuido = null; }
+      }
       // aqui SIM inclui os itens — essa rota é consultada sob demanda, um
       // pedido de cada vez, nunca guardada em massa (diferente do resumo que
       // vai dentro de cada bipe, que fica salvo pra sempre no arquivo do dia).
-      return sendJson(res, 200, { pedido: ped, info: info ? { ...resumoInfo(info), itens: info.itens || [] } : null });
+      return sendJson(res, 200, distribuido ? { pedido: ped, info: info ? { ...resumoInfo(info), itens: info.itens || [] } : null, separadorDesignado: distribuido } : { pedido: ped, info: info ? { ...resumoInfo(info), itens: info.itens || [] } : null });
     } catch (e) { return sendJson(res, 500, erroPublico(e, "erro ao buscar o pedido")); }
   }
 
