@@ -24,6 +24,8 @@ const BASE = {
     pedido({ pedido: '900106', nome: 'ODONTO CENTRAL EXEMPLO', transportadora: '2', nf: '700003', status: 'Liberado', dt: horas(6), dtLiberacaoHora: horas(6), pickStart: horas(5), pickEnd: horas(4), confStart: horas(3), confEnd: horas(2), separador: 'EQUIPE', conferente: 'EQUIPE' }),
     // faturamento do fechamento do mês: nota emitida ANTES de separar (o pedido ainda está aguardando a separação)
     pedido({ pedido: '900108', nome: 'CLINICA FECHAMENTO EXEMPLO', nf: '700004', status: 'Liberado', dt: new Date(+notaLote - 3 * 36e5).toISOString(), dtLiberacaoHora: new Date(+notaLote - 3 * 36e5).toISOString() }),
+    // separação registrada, mas ainda sem conferência nem saída: no aviso de prazo, "falta conferir e descer para a expedição"
+    pedido({ pedido: '900110', nome: 'ODONTO PRAZO EXEMPLO', transportadora: '2', dt: horas(5), dtLiberacaoHora: horas(5), pickStart: horas(4), pickEnd: horas(3), separador: 'EQUIPE' }),
     // bloqueio PARCIAL: uma parte anda, a outra está bloqueada por crédito
     pedido({ pedido: '900107', nome: 'CLINICA PARCIAL EXEMPLO', dt: horas(3), dtLiberacaoHora: horas(3) })
   ],
@@ -104,6 +106,14 @@ const BASE = {
   await page.evaluate(() => { const n = [...document.querySelectorAll('.ped-passo')].find((e) => /Nota fiscal emitida/.test(e.textContent)); n.id = 'v-nota'; });
   await foto('a6', '#v-nota', '.ped-passo:nth-child(1)', false, '.ped-passo:nth-child(1)');
   await foto('a7', '.ped-aviso-nota', '.ped-aviso-nota', true);
+  // o mesmo pedido, no alto: a situação diz que ainda não está pronto (a nota sozinha não prova nada)
+  await page.evaluate(() => window.scrollTo(0, 0)); await espera(300);
+  await foto('a6b', '.ped-topo', '.ped-card', false, '.ped-situacao');
+  // pedido que já desceu para a expedição (planilha Saída p/ Expedição): só a saída prova que está pronto
+  await consultar('900106');
+  await foto('a10', '.ped-topo', '.ped-card', false, '.ped-situacao');
+  await page.evaluate(() => { const n = [...document.querySelectorAll('.ped-passo')].find((e) => /Na expedição/.test(e.textContent)); n.id = 'v-exp'; });
+  await foto('a11', '#v-exp', '#v-exp', true);
   await consultar('900101');
   await foto('a8', '.ped-atualizado', '.ped-atualizado', false, '.ped-acoes');
   await maisOpcoes();
@@ -135,6 +145,7 @@ const BASE = {
   await botao('Conferir a situação').click(); await espera(900); // refaz a consulta e redesenha as opções
   await page.locator('.sol-op', { hasText: 'Cancelar o pedido' }).click(); await espera(900);
   await foto('b4', '.ini-lote', 'section[aria-label="Pedidos desta solicitação"]');
+  await foto('b4b', '.ini-lote li:first-child', 'section[aria-label="Pedidos desta solicitação"]');
   await page.fill('#ini-c-motivo', 'O cliente desistiu da compra (exemplo).');
   await page.fill('#ini-nome', 'Vendedora Exemplo');
   await page.locator('.sol-enviar').click(); await page.waitForSelector('.protocolo-ok'); await espera(900);
@@ -226,6 +237,8 @@ const BASE = {
   await foto('p1', '.rx-retirada', '.ped-card');
   await consultar('900104');
   await foto('r1', '.rx-aviso-risco');
+  await consultar('900110');
+  await foto('r1b', '.rx-aviso-risco');
   await consultar('900106');
   console.log('TEXTO 900106:', (await page.locator('.ped-card').first().innerText()).replace(/\n+/g, ' | ').slice(0, 600));
   await foto('r2', '.ped-situacao');

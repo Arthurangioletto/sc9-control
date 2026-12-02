@@ -132,7 +132,7 @@ def main():
                 dur = round(max(MIN_CENA, PAUSA_INICIO + fala + PAUSA_FIM) * FPS) / FPS
                 parte = tmp / f'{chave}.mp4'
                 rodar('-framerate', FPS, '-i', png, '-vf', f'format=yuv420p,loop=-1:1,trim=duration={dur:.4f},fade=t=in:st=0:d=0.25:color=0x0f2466',
-                      '-r', FPS, '-c:v', 'libx264', '-crf', '27', '-preset', 'medium', '-tune', 'stillimage', '-profile:v', 'main', '-level', '3.1', '-pix_fmt', 'yuv420p', parte)
+                      '-r', FPS, '-c:v', 'libx264', '-crf', '29', '-preset', 'medium', '-tune', 'stillimage', '-profile:v', 'main', '-level', '3.1', '-pix_fmt', 'yuv420p', parte)
                 som = tmp / f'{chave}-a.wav'
                 rodar('-i', voz, '-af', f'adelay={round(PAUSA_INICIO * 1000)}:all=1,aresample=44100,apad,atrim=duration={dur:.4f}', '-ac', '1', som)
                 partes.append(parte); audios.append(som); total += dur
@@ -140,7 +140,7 @@ def main():
                 (tmp / lista).write_text(''.join(f"file '{x}'\n" for x in arquivos))
             novo = tmp / f'final-{nome}'  # fora do repositório: uma falha não deixa MP4 pela metade em videos/
             rodar('-f', 'concat', '-safe', '0', '-i', tmp / 'v.txt', '-f', 'concat', '-safe', '0', '-i', tmp / 'a.txt', '-map', '0:v', '-map', '1:a',
-                  '-c:v', 'copy', '-c:a', 'aac', '-b:a', '56k', '-af', 'loudnorm=I=-17:TP=-2:LRA=11', '-ar', '44100', '-shortest', '-movflags', '+faststart', novo)
+                  '-c:v', 'copy', '-c:a', 'aac', '-b:a', '40k', '-af', 'loudnorm=I=-17:TP=-2:LRA=11', '-ar', '44100', '-shortest', '-movflags', '+faststart', novo)
             shutil.move(novo, VIDEOS / nome)
             registrar(cap, nome, total)
             print('gravado:', nome, round(total, 1), 's')
