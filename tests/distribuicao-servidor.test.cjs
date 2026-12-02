@@ -103,7 +103,7 @@ test('config e separadores: padrão da capacidade vem do histórico (média do t
     const c3 = await call(R + 'config', null, { cookie: admin }); const eva = c3.data.separadores.find((s) => s.nome === 'Eva Rocha'); assert.equal(eva.temOverride, true); assert.equal(eva.capacidade.pecas, 150);
     const rec = await call(R + 'config', { recalcular: true, janelaDias: 20 }, { cookie: admin });
     assert.equal(rec.status, 200); assert.equal(rec.data.config.capacidade.origem, 'historico'); assert.equal(rec.data.config.capacidade.pecas, pd.pecas); assert.equal(rec.data.config.janelaDias, 20);
-    assert.equal((await call(R + 'config', { cortes: { retira04: '99:00' } }, { cookie: admin })).data.config.cortes.retira04, '16:00', 'hora inválida volta ao padrão');
+    assert.equal((await call(R + 'config', { cortes: { retira04: '99:00' } }, { cookie: admin })).data.config.cortes.retira04, '18:00', 'hora inválida volta ao padrão (18:00)');
     assert.ok(c3.data.config.alteracoes.length >= 1);
   } finally { await fechar(); }
 });
@@ -114,7 +114,7 @@ test('validar: bloqueado, já separado, despachado, outro armazém, não encontr
     const v = await call(R + 'validar', { texto: '0000810001 810003 820001\n820002;820003 999999 810001 xyz 830001' }, { cookie: admin });
     assert.equal(v.status, 200, JSON.stringify(v.data));
     const por = Object.fromEntries(v.data.itens.map((i) => [i.pedido, i]));
-    assert.equal(por['810001'].distribuivel, true); assert.equal(por['810001'].grupo, 'retira02'); assert.equal(por['810001'].corte, '16:00'); assert.equal(por['810001'].linhas, 2);
+    assert.equal(por['810001'].distribuivel, true); assert.equal(por['810001'].grupo, 'retira02'); assert.equal(por['810001'].corte, '18:00'); assert.equal(por['810001'].linhas, 2);
     assert.equal(por['810003'].status, 'bloqueado'); assert.equal(por['810003'].distribuivel, false);
     assert.equal(por['830001'].status, 'bloqueado');
     assert.equal(por['820001'].status, 'ja_separado'); assert.equal(por['820002'].status, 'despachado'); assert.equal(por['820003'].status, 'outro_armazem'); assert.equal(por['999999'].status, 'nao_encontrado');

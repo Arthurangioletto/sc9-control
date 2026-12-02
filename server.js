@@ -644,6 +644,7 @@ SERVABLE.add("distribuicao.html");
 SERVABLE.add("distribuicao-ui.js");
 SERVABLE.add("distribuicao-core.js");
 SERVABLE.add("distribuicao.css");
+SERVABLE.add("acessos-qualidade-ui.js");
 
 function serveStatic(req, res, urlPath) {
   // qualquer coisa fora da lista (inclusive rotas de navegação tipo /alguma-coisa)
@@ -1871,10 +1872,11 @@ async function saidaDoPedido(ped) { // registro da Saída p/ Expedição (só le
   for (const dia of (await diasRecentesPrimeiro(diaSP())).slice(0, 45)) { const dd = await saidaCarregar(dia); const e = dd.entries.find((x) => x.pedido === ped); if (e) return e; }
   return null;
 }
-const erros = () => errosMod || (errosMod = require("./erros-servidor.js")({ getSession, sendJson, erroPublico, loadSnapshot, objLoad, objSave, objLoadParaGravar, comFila, readJsonBody, limite: limiteVendedoras, carregarUsuarios, alterarUsuarios, saidaDoPedido }));
+const erros = () => errosMod || (errosMod = require("./erros-servidor.js")({ alterarPerfilQualidade: (a) => acessosQualidade().alterarPerfil(a), getSession, sendJson, erroPublico, loadSnapshot, objLoad, objSave, objLoadParaGravar, comFila, readJsonBody, limite: limiteVendedoras, carregarUsuarios, alterarUsuarios, saidaDoPedido }));
 // Distribuição de pedidos por separador (rotas /api/distribuicao/*): módulo próprio (distribuicao-servidor.js), carregado só quando alguém usa. Perfil "distribuicao" (ou administrador).
 let distribuicaoMod = null;
 const distribuicao = () => distribuicaoMod || (distribuicaoMod = require("./distribuicao-servidor.js")({
+  alterarPerfilQualidade: (a) => acessosQualidade().alterarPerfil(a),
   exigir, sendJson, erroPublico, loadSnapshot, objLoad, objSave, objLoadParaGravar, comFila, readJsonBody, limite: limiteVendedoras, carregarUsuarios, alterarUsuarios, diaSP,
   nomeTransportadora: (cod) => { try { return require("./consolidado.js").nomeTransportadora(cod); } catch { return TRANSP_NOMES[String(cod)] || String(cod); } },
   // primeira saída para a expedição registrada do pedido (últimos dias), só para o histórico de UM pedido consultado
@@ -1885,6 +1887,9 @@ const distribuicao = () => distribuicaoMod || (distribuicaoMod = require("./dist
     return achada;
   },
 }));
+// Painel único "Acessos de Distribuição e Conferência" (rota /api/acessos-qualidade, só administrador) + auditoria de concessões e retiradas: módulo próprio (acessos-qualidade.js).
+let acessosQualidadeMod = null;
+const acessosQualidade = () => acessosQualidadeMod || (acessosQualidadeMod = require("./acessos-qualidade.js")({ exigir, sendJson, erroPublico, objLoad, objSave, objLoadParaGravar, comFila, readJsonBody, limite: limiteVendedoras, carregarUsuarios, alterarUsuarios }));
 const gestao = () => gestaoMod || (gestaoMod = require("./gestao-servidor.js")({ getSession, sendJson, erroPublico, loadSnapshot, objLoad, objSave, objLoadParaGravar, comFila, readJsonBody, limite: limiteVendedoras, carregarUsuarios, concederPerfilSetor }));
 
 async function handleApi(req, res, pathname) {
@@ -3210,6 +3215,7 @@ async function handleApi(req, res, pathname) {
     return mapa;
   };
   if (pathname.startsWith("/api/distribuicao/") && await distribuicao().tratar(req, res, pathname, method)) return;
+  if (pathname === "/api/acessos-qualidade" && await acessosQualidade().tratar(req, res, pathname, method)) return;
   if (pathname.startsWith("/api/gestao/") && await gestao().tratar(req, res, pathname, method, { prioridadesLinhas: async () => { await fecharPrioridadesDespachadas(); return prioridadesLinhas(); }, situacoes: situacoesDePrioridades })) return;
 
   if (pathname === "/api/prioridades" && (method === "GET" || method === "POST")) {

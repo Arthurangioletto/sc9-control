@@ -8,7 +8,8 @@ const ANA = { nome: 'Ana Souza', sk: 'ana souza' }, BIA = { nome: 'Bia Lima', sk
 let seq = 0;
 const reg = (dia, linhas, conf, extra) => Object.assign({ id: 'r' + (++seq), pedido: String(100000 + seq), dia, em: dia + 'T15:00:00.000Z', conferente: { usuario: conf || 'carla', nome: 'Carla' }, armazens: ['Cambuci'], cliente: 'CLIENTE', linhas, resultado: linhas.some((l) => l.erros.length) ? 'com_erros' : 'sem_erros', ajustes: 0 }, extra || {});
 const ERRO = (tipo, qt) => ({ tipo: tipo || 'qtd_menos', qt: qt || 1, obs: '' });
-const CFG = { metaPedidos: 1, faixaAmarela: 2, pesos: { pedidos: 40, linhas: 40, pecas: 20 }, amostraMinima: 30 };
+// metas padrão adotadas (docs/erros-separacao-analise.md, "Metas adotadas"): 3% de pedidos, 0,5% de linhas, 1 peça por 1.000; amarelo até 2x; amostra mínima de 30 pedidos
+const CFG = { metaPedidos: 3, metaLinhas: 0.5, metaPecasPorMil: 1, faixaAmarela: 2, pesos: { pedidos: 40, linhas: 40, pecas: 20 }, amostraMinima: 30 };
 
 test('normaliza o número do pedido como a Saída p/ Expedição', () => {
   assert.equal(C.normalizarPedido(' 0012345 '), '12345');
@@ -48,8 +49,10 @@ test('pedido ENORME com 1 peça errada x 50 pedidos pequenos com 1 pedido errado
   assert.equal((b.icPedidos.lo * 100).toFixed(1), '0.4'); assert.equal((b.icPedidos.hi * 100).toFixed(1), '10.5');
   assert.equal(b.linhas, 100); assert.equal(b.taxaLinhas, 0.01); assert.equal(b.pecasPorMil, 2);
   assert.equal(b.acuracia, 0.99); assert.equal(b.errosPor100Pedidos, 2);
-  assert.equal(b.amostraPequena, false); assert.equal(b.semaforo, 'amarelo', '2,0% está entre a meta (1%) e 2x a meta');
-  assert.equal(b.conclusivo, false, 'o intervalo [0,4%-10,5%] inclui a meta de 1%: não é conclusivo');
+  assert.equal(b.amostraPequena, false);
+  assert.deepEqual(b.semaforos, { pedidos: 'verde', linhas: 'amarelo', pecas: 'amarelo', indice: 'verde' }, 'pedidos 2% (meta 3%), linhas 1,0% (meta 0,5%: até 2x = amarelo), peças 2 por mil (meta 1: até 2x = amarelo); índice 1,24% de erro, abaixo da meta composta 1,42%');
+  assert.equal(b.semaforo, 'verde', 'a situação principal é a do índice composto'); assert.equal(b.metaIndiceQualidade, 98.58);
+  assert.equal(b.conclusivo, false);
 });
 
 test('índice de qualidade: média ponderada 40/40/20 e seu intervalo; pesos configuráveis', () => {
@@ -86,12 +89,16 @@ test('zero erros: taxa 0, acurácia 100%, verde só com amostra mínima', () => 
 test('semáforo: verde até a meta, amarelo até 2x, vermelho acima; conclusivo quando o intervalo todo passa da meta', () => {
   const mk = (erros, total) => Array.from({ length: total }, (_, i) => reg('2026-12-01', [L(1, 2, ANA, i < erros ? [ERRO()] : [])]));
   const ind = (erros, total, cfg) => C.indicadores(C.agrupar(mk(erros, total), () => 'g').get('g'), cfg || CFG);
-  assert.equal(ind(1, 100).semaforo, 'verde', '1,0% = meta');
-  assert.equal(ind(2, 100).semaforo, 'amarelo', '2,0% = 2x a meta');
-  assert.equal(ind(3, 100).semaforo, 'vermelho');
-  assert.equal(ind(10, 100).conclusivo, true, '10% [5,5%-17,4%]: tudo acima da meta');
-  assert.equal(ind(2, 100).conclusivo, false, '2% [0,6%-7,0%] toca a meta');
-  assert.equal(ind(3, 100, Object.assign({}, CFG, { metaPedidos: 2.5 })).semaforo, 'amarelo', 'meta configurável');
+  // semáforo de cada taxa: verde até a meta (pedidos 3%), amarelo até 2x (6%), vermelho acima
+  assert.equal(ind(3, 100).semaforos.pedidos, 'verde', '3,0% = meta');
+  assert.equal(ind(6, 100).semaforos.pedidos, 'amarelo', '6,0% = 2x a meta');
+  assert.equal(ind(7, 100).semaforos.pedidos, 'vermelho');
+  // situação principal = índice composto (meta composta = 0,4x3% + 0,4x0,5% + 0,2x0,1% = 1,42% de erro)
+  assert.equal(ind(0, 100).semaforo, 'verde'); assert.equal(ind(3, 100).semaforo, 'amarelo', 'pedidos 3% e linhas 3% (cada pedido tem 1 linha) pesam mais que a meta composta');
+  assert.equal(ind(10, 100).semaforo, 'vermelho'); assert.equal(ind(10, 100).conclusivo, true, 'o intervalo todo do índice está acima da meta composta');
+  assert.equal(ind(3, 100).conclusivo, false, 'no melhor caso do intervalo o índice ainda cabe na meta: não é conclusivo');
+  assert.equal(ind(3, 100, Object.assign({}, CFG, { metaPedidos: 2.5 })).semaforos.pedidos, 'amarelo', 'meta configurável');
+  assert.equal(ind(2, 29).semaforo, 'insuficiente', 'menos de 30 pedidos: sem semáforo, em nenhuma das taxas'); assert.equal(ind(2, 29).semaforos.linhas, 'insuficiente');
 });
 
 test('atribuição: o erro vai para o separador DA LINHA; linhas sem separador vão para "Sem separador"; pedido conta uma vez em cada um', () => {
@@ -118,7 +125,7 @@ test('ranking: só com amostra mínima; os demais ficam "amostra insuficiente"; 
   for (let i = 0; i < 10; i++) regs.push(reg('2026-12-01', [L(1, 5, { nome: 'Caio Dias', sk: 'caio dias' })]));
   const p = C.montarPainel({ registros: regs, cfg: CFG, filtros: { de: '2026-12-01', ate: '2026-12-01' }, base: null });
   assert.deepEqual(p.separadores.map((s) => [s.nome, s.posicao]), [['Bia Lima', 1], ['Ana Souza', 2], ['Caio Dias', null]]);
-  assert.equal(p.separadores[0].semaforo, 'verde'); assert.equal(p.separadores[1].semaforo, 'amarelo', '1 em 60 = 1,7%'); assert.equal(p.separadores[2].semaforo, 'insuficiente');
+  assert.equal(p.separadores[0].semaforo, 'verde'); assert.equal(p.separadores[1].semaforos.pedidos, 'verde', '1 em 60 = 1,7% de pedidos'); assert.equal(p.separadores[1].semaforos.linhas, 'amarelo', '1 em 120 linhas = 0,83%'); assert.equal(p.separadores[1].semaforo, 'verde', 'índice 1,03% de erro, dentro da meta composta'); assert.equal(p.separadores[2].semaforo, 'insuficiente');
 });
 
 test('cobertura: conferidos na aba ÷ separados no SC9 no período (e por separador)', () => {
@@ -226,5 +233,33 @@ test('configuração: limites e mensagens em português', () => {
   assert.match(C.validarConfig({ metaPedidos: 1, faixaAmarela: 2, amostraMinima: 0, pesos: { pedidos: 1, linhas: 1, pecas: 1 } }).erro, /amostra/i);
   assert.match(C.validarConfig({ metaPedidos: 1, faixaAmarela: 2, amostraMinima: 30, pesos: { pedidos: 0, linhas: 0, pecas: 0 } }).erro, /peso/i);
   assert.deepEqual(C.normalizarConfig(null).pesos, { pedidos: 40, linhas: 40, pecas: 20 });
-  assert.equal(C.normalizarConfig(null).metaPedidos, 1); assert.equal(C.normalizarConfig(null).amostraMinima, 30);
+  assert.equal(C.normalizarConfig(null).metaPedidos, 3); assert.equal(C.normalizarConfig(null).metaLinhas, 0.5); assert.equal(C.normalizarConfig(null).metaPecasPorMil, 1); assert.equal(C.normalizarConfig(null).amostraMinima, 30);
+  // metas novas são opcionais na validação (voltam ao padrão) e têm limites
+  assert.equal(C.validarConfig({ metaPedidos: 3, faixaAmarela: 2, amostraMinima: 30, pesos: { pedidos: 1, linhas: 1, pecas: 1 } }).cfg.metaLinhas, 0.5);
+  assert.match(C.validarConfig({ metaPedidos: 3, metaLinhas: 0, faixaAmarela: 2, amostraMinima: 30, pesos: { pedidos: 1, linhas: 1, pecas: 1 } }).erro, /linhas/i);
+  assert.match(C.validarConfig({ metaPedidos: 3, metaPecasPorMil: 900, faixaAmarela: 2, amostraMinima: 30, pesos: { pedidos: 1, linhas: 1, pecas: 1 } }).erro, /peças/i);
+  assert.equal(C.validarConfig({ metaPedidos: 3, metaLinhas: '0,8', metaPecasPorMil: '1,5', faixaAmarela: 2, amostraMinima: 30, pesos: { pedidos: 1, linhas: 1, pecas: 1 } }).cfg.metaLinhas, 0.8);
+});
+
+test('metas: padrão novo; config da primeira versão (1% e 2x, sem metas de linhas e peças, nunca editada) passa ao padrão; escolha do administrador é mantida', () => {
+  assert.deepEqual([C.CONFIG_PADRAO.metaPedidos, C.CONFIG_PADRAO.metaLinhas, C.CONFIG_PADRAO.metaPecasPorMil, C.CONFIG_PADRAO.faixaAmarela, C.CONFIG_PADRAO.amostraMinima], [3, 0.5, 1, 2, 30]);
+  assert.equal(C.normalizarConfig({ metaPedidos: 1, faixaAmarela: 2, amostraMinima: 30, versao: 4 }).metaPedidos, 3, 'valor da primeira versão, sem versão das metas');
+  assert.equal(C.normalizarConfig({ metaPedidos: 1, faixaAmarela: 2, metasVersao: 2 }).metaPedidos, 1, 'já na versão nova: 1% é escolha do administrador');
+  assert.equal(C.normalizarConfig({ metaPedidos: 1.5, faixaAmarela: 2 }).metaPedidos, 1.5, 'qualquer outro valor gravado é mantido');
+  assert.equal(C.normalizarConfig({ metaPedidos: 1, faixaAmarela: 3 }).metaPedidos, 1);
+});
+test('metas: a meta do índice composto é a média ponderada das três metas, com os mesmos pesos', () => {
+  const regs = Array.from({ length: 30 }, () => reg('2026-12-01', [L(1, 10, ANA)]));
+  const i = C.indicadores(C.agrupar(regs, () => 'g').get('g'), CFG);
+  assert.equal(i.metaIndiceErro, 0.0142); assert.equal(i.metaIndiceQualidade, 98.58); assert.equal(i.limiteIndiceQualidadeAmarelo, 97.16);
+  const so = C.indicadores(C.agrupar(regs, () => 'g').get('g'), Object.assign({}, CFG, { pesos: { pedidos: 100, linhas: 0, pecas: 0 } }));
+  assert.equal(so.metaIndiceQualidade, 97, 'só pedidos pesando: a meta composta é a de pedidos (3%)');
+});
+test('período curto: menos de 5 dias com conferência é leitura indicativa, mesmo com a amostra mínima atingida', () => {
+  const regs = Array.from({ length: 40 }, () => reg('2026-12-01', [L(1, 10, ANA)]));
+  const curto = C.montarPainel({ registros: regs, cfg: CFG, filtros: { de: '2026-12-01', ate: '2026-12-01' }, base: null }).geral;
+  assert.equal(curto.amostraPequena, false); assert.equal(curto.periodoCurto, true); assert.equal(curto.diasComConferencia, 1);
+  const dias = ['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-07'];
+  const longo = C.montarPainel({ registros: Array.from({ length: 40 }, (_, i) => reg(dias[i % 5], [L(1, 10, ANA)])), cfg: CFG, filtros: { de: '2026-12-01', ate: '2026-12-07' }, base: null }).geral;
+  assert.equal(longo.periodoCurto, false); assert.equal(longo.diasComConferencia, 5);
 });

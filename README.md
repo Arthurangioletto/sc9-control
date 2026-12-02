@@ -205,11 +205,11 @@ O [registro técnico anterior](docs/registro-tecnico-anterior.md) preserva integ
 
 ## Medição de erros de separação
 
-Aba **Conferência de erros**, ao lado da Saída para expedição (atalho no menu e página própria `/conferencia-erros.html`). O conferente bipa o pedido, vê todos os itens com o **lote** ao lado e o separador de cada linha, marca o item onde está o erro e conclui. O líder vê o painel **Qualidade da separação**. Análise, cobertura dos dados do SC9 e parecer: `docs/erros-separacao-analise.md`.
+Aba **Conferência de erros**, ao lado da Saída para expedição (atalho no menu e página própria `/conferencia-erros.html`). O conferente bipa o pedido, vê todos os itens com o **lote** ao lado, marca o item onde está o erro e conclui (o nome do separador **não** aparece para quem só confere: só a liderança e o administrador o veem). O líder vê o painel **Qualidade da separação**. Análise, cobertura dos dados do SC9 e parecer: `docs/erros-separacao-analise.md`.
 
 ### Passo a passo do conferente
 1. Entre com o seu usuário do SC9 (precisa do acesso de conferência) e abra **Conferência de erros**. O campo de bipagem já fica ativo: leia o código de barras (ou digite/cole o número) e dê Enter.
-2. Aparecem o cabeçalho (pedido, cliente, armazém, linhas, peças, separador(es), conferente do SC9, fim do pick) e a tabela de itens com **produto, descrição, quantidade, lote e separador da linha**.
+2. Aparecem o cabeçalho (pedido, cliente, armazém, linhas, peças, conferente do SC9, fim do pick) e a tabela de itens com **produto, descrição, quantidade e lote** (liderança e administrador veem também o separador da linha).
 3. No item com problema, toque no quadrado **Erro**. Escolha o tipo (produto trocado/item errado, quantidade a menos, quantidade a mais, lote errado, avaria/embalagem, falta de item, outro), as **peças divergentes** e, se quiser, uma observação. É possível adicionar mais de um erro na mesma linha.
 4. Conclua: **Conferido sem erros** (conta como pedido conferido sem erro) ou **Conferido com N erro(s)**. Depois de concluído o registro **não muda**. Se for preciso corrigir ou complementar, use **Registrar ajuste**, com justificativa; o original continua guardado e o ajuste é somado a ele.
 5. Avisos: pedido não encontrado ou bloqueado no Protheus (não registra), sem fim de pick no SC9 (só com confirmação) e ainda não descido para a expedição (se você tem o acesso da Saída, há o botão que usa o fluxo que já existe). Pedido já conferido mostra o registro. O contador **Já conferidos hoje por você** fica no topo.
@@ -219,33 +219,35 @@ Cada erro é atribuído ao **separador da linha** no SC9 (linhas sem separador v
 
 | Indicador | Fórmula | Por quê |
 |---|---|---|
-| Taxa de pedidos com erro | pedidos com 1 erro ou mais ÷ pedidos conferidos | é a meta do líder (padrão 1,0%) |
-| Taxa de linhas com erro | linhas com erro ÷ linhas conferidas | pedido grande tem mais chance de errar; a linha normaliza o tamanho |
-| Peças divergentes por 1.000 | peças divergentes ÷ peças conferidas × 1.000 | normaliza o volume |
+| Taxa de pedidos com erro | pedidos com 1 erro ou mais ÷ pedidos conferidos | leitura direta para o líder (meta padrão 3,0%) |
+| Taxa de linhas com erro | linhas com erro ÷ linhas conferidas | pedido grande tem mais chance de errar; a linha normaliza o tamanho (meta padrão 0,5%) |
+| Peças divergentes por 1.000 | peças divergentes ÷ peças conferidas × 1.000 | normaliza o volume (meta padrão 1,0 por 1.000) |
 | Acurácia e pedidos perfeitos | 1 − taxa de linhas; 1 − taxa de pedidos | leitura direta |
 | Erros por 100 pedidos | erros registrados ÷ pedidos × 100 | conta vários erros no mesmo pedido |
-| **Índice de qualidade** | 100 × (1 − (0,4 × taxa de pedidos + 0,4 × taxa de linhas + 0,2 × taxa de peças)) | resume as três visões; **pesos configuráveis** (40/40/20), componentes sempre à vista |
+| **Índice de qualidade** | 100 × (1 − (0,4 × taxa de pedidos + 0,4 × taxa de linhas + 0,2 × taxa de peças)) | resume as três visões; **pesos configuráveis** (40/40/20), componentes sempre à vista; a meta do índice é a média ponderada das três metas (erro de 1,42%, índice de **98,58**) |
 | Amostra e confiança | n = pedidos conferidos; **menos de 30 = amostra pequena** (configurável); intervalo de **Wilson 95%** da taxa de pedidos e do índice | não punir 1 erro em 3 pedidos |
-| Meta e semáforo | até a meta = verde; até 2× a meta = amarelo; acima = vermelho; sem amostra mínima = cinza | meta e faixa configuráveis; "confirmado" só quando o intervalo inteiro está acima da meta |
+| Meta e semáforo | até a meta = verde; até 2× a meta = amarelo; acima = vermelho; menos de 30 pedidos = cinza (amostra insuficiente). Cada taxa tem o seu semáforo e a **situação principal é a do índice composto**. Menos de 5 dias com conferência no período: aviso de leitura apenas indicativa | metas, faixa, pesos e amostra configuráveis; "confirmado" só quando o intervalo de confiança do índice inteiro está acima da meta. Justificativa e fontes das metas: `docs/erros-separacao-analise.md`, seção "Metas adotadas" |
 | Cobertura | pedidos separados no SC9 no período que já têm conferência ÷ pedidos separados no SC9 | avisa quando a taxa vem de uma amostra pequena do total |
 | Pareto e tendência | erros por tipo, produto e lote com % acumulado; últimos 30 dias × 30 dias anteriores (melhorando/estável/piorando só com amostra mínima nos dois) | onde agir e se está melhorando |
 
 A taxa de peças usa as **linhas** como unidade para o intervalo (os erros se agrupam por linha), o que o deixa mais largo e mais honesto.
 
-**Exemplos** (meta 1,0%, amostra mínima 30):
+**Metas padrão** (versionadas; o administrador altera em Metas e acessos): pedidos com erro **3,0%** (amarelo até 6,0%); linhas com erro **0,5%** (amarelo até 1,0%); peças divergentes **1,0 por 1.000** (amarelo até 2,0); índice composto: erro até **1,42%**, ou índice de qualidade **98,58** ou mais (amarelo até 97,16); amostra mínima de **30 pedidos**. Para pedidos com muitas linhas, 99,5% de acerto por linha equivale a cerca de 3% de pedidos com erro (pedido de 6 linhas), por isso a meta de pedidos não é 1%.
+
+**Exemplos** (metas padrão, amostra mínima 30):
 * **Pedido enorme, 1 peça errada:** 150 linhas e 6.000 peças, 1 peça errada em 1 linha. Taxa de pedidos 100% (n = 1: amostra pequena, sem semáforo e fora do ranking), mas taxa de linhas **0,67%** e **0,17 peça por 1.000**: o erro foi pequeno diante do tamanho do pedido.
-* **50 pedidos, 1 pedido errado:** 2,0% de pedidos com erro, **[0,4%–10,5%]**; taxa de linhas 1,0% (100 linhas); 2 peças por 1.000; índice 98,76; semáforo amarelo, **não conclusivo** (o intervalo inclui a meta de 1%).
+* **50 pedidos, 1 pedido errado:** 2,0% de pedidos com erro, **[0,4%–10,5%]**; taxa de linhas 1,0% (100 linhas, amarelo); 2 peças por 1.000 (amarelo); índice 98,76, acima da meta composta de 98,58: situação principal verde, **não conclusivo** para qualquer problema (o intervalo de pedidos inclui a meta de 3%).
 * **3 pedidos, 1 errado:** 33,3% **[6,1%–79,2%]**, amostra pequena: aparece como "amostra insuficiente", sem ranking.
 * **Zero erro em 30 pedidos:** 0%, acurácia 100%, verde; o teto do intervalo ainda é ~11%: com poucos pedidos "zero" não prova perfeição.
 
 ### Painel Qualidade da separação (líder/administrador)
-Filtros de período (atalhos 7/30 dias e mês), armazém, separador e conferente. Resumo com todos os indicadores acima, ranking de separadores (n, intervalo, índice, semáforo, tendência, cobertura), conferentes (volume e erros encontrados), tipos de erro, evolução por dia/semana/mês, Pareto de produtos e lotes, pedidos com erro (itens, lotes, tipo, quantidade, quem conferiu, histórico do pedido) e exportação para Excel (CSV com ";" e acentos). **Metas e acessos**: o administrador ajusta meta, faixa de atenção, pesos e amostra mínima (gravados com versão e histórico) e marca quem registra conferências.
+Filtros de período (atalhos 7/30 dias e mês), armazém, separador e conferente. Resumo com todos os indicadores acima, ranking de separadores (n, intervalo, índice, semáforo, tendência, cobertura), conferentes (volume e erros encontrados), tipos de erro, evolução por dia/semana/mês, Pareto de produtos e lotes, pedidos com erro (itens, lotes, tipo, quantidade, quem conferiu, histórico do pedido) e exportação para Excel (CSV com ";" e acentos). **Metas e acessos**: o administrador ajusta as metas (pedidos, linhas e peças por 1.000), a faixa de atenção, os pesos e a amostra mínima (gravados com versão e histórico) e usa o painel único de acessos.
 
 ### Histórico do pedido
 Dentro da aba (e na lista de pedidos com erro): separador e conferente de cada linha, horários (liberação, início/fim do pick, conferência), saída p/ Expedição, despacho, nota e o registro de erros. Só perfis internos. O número da linha é a ordem na base (o parser não guarda o item do Protheus).
 
 ### Perfis, limites e dados
-* `conferencia_erros` (conferente): concedido pelo administrador em **Metas e acessos**; o bundle não o conhece e a tela de Acessos o preserva. Líder = acesso "Ocorrências". Vendedora nunca vê a aba nem nomes de separador ou conferente.
+* `conferencia_erros` (conferente): concedido pelo administrador no painel único **Acessos de Distribuição e Conferência** (aba Metas e acessos, ou aba Capacidade e histórico da Distribuição); o bundle não o conhece e a tela de Acessos o preserva. Líder = acesso "Ocorrências" (painel com nomes de separador). Conferente não vê nome de separador. Vendedora nunca vê a aba nem nomes de separador ou conferente. Concessões e retiradas ficam na auditoria (`acessos-qualidade-auditoria.json`).
 * Dados em `erros-separacao-AAAA-MM-DD.json` (um por dia, só acrescenta), `erros-separacao-config.json` e `erros-separacao-dias.json`. Rotas `/api/erros/*` com ETag/304, sem polling, limites de taxa e gravação em fila.
 * Se existir `distribuicao-AAAA-MM-DD.json` (aba Distribuição), o separador designado é mostrado e guardado; nada depende dele.
 * **Fica para depois:** arquivamento mensal, foto do erro, comparação designado × separador do SC9, nº do item e Qt Conf. Rea (exigem mudar o parser do SC9, decisão do líder), alertas por tendência.
@@ -915,17 +917,17 @@ O líder logístico bipa **todos** os pedidos do dia, escolhe quais separadores 
 6. O campo "Com quem está o pedido?" responde pelo número do pedido: separador de hoje, dias anteriores, reatribuições e histórico.
 
 **Como o equilíbrio é feito** (determinístico: mesma entrada, mesmo resultado; um pedido nunca é dividido)
-- Ordem de entrada: prazo de saída, depois prioridade do grupo (Retira 04, Retira 02, Retira 03, Brasil, São Paulo), depois pedidos maiores primeiro.
+- Ordem de entrada: corte de saída (grupos com corte primeiro; os sem corte entram depois), depois prioridade do grupo (Retira 04, Retira 02, Retira 03, Brasil, São Paulo), depois pedidos maiores primeiro.
 - Cada pedido vai para o separador em que a carga relativa fica menor depois de recebê-lo. Carga relativa = média ponderada de peças ÷ capacidade em peças e linhas ÷ capacidade em linhas, mais uma parcela que equilibra os grupos de prioridade (ninguém fica só com Retira 04, por exemplo).
 - **Peças e linhas são duas restrições separadas**, cada uma com sua meta e seu teto. Pedido que não cabe vira "não alocado", com o motivo (`maior_que_capacidade` ou `sem_capacidade`) e uma sugestão (faltam cerca de N separadores, ou passar para o próximo dia útil). Para confirmar acima do teto é preciso marcar o aceite explicitamente.
 - Pedidos que já têm vínculo no dia contam como carga do separador.
-- Prazo de saída: **16:00 para todos os grupos** (configurável por grupo na aba "Capacidade e histórico"). O código existente do painel usa 17:00 para Brasil e São Paulo; aqui foi seguido o que o Arthur pediu (16h). Decisão dele manter ou separar.
+- **Corte de saída (decisão do Arthur: "apenas os Retira, Brasil e SP às 18")**: Retira 02, 03 e 04, Brasil e São Paulo têm corte às **18:00**; os demais grupos **não têm corte de horário** (entram na ordem normal de prioridade, sem urgência por horário e sem alerta de "perto do corte"). Cada grupo é editável pelo administrador na aba "Capacidade e histórico": hora própria ou caixa "Sem corte". Se "apenas" significar outra coisa, é só ajustar ali. Configuração antiga gravada com 16:00 para todos (nunca editada) passa ao padrão novo. O limite da Saída p/ Expedição e do "Em risco hoje" (16h/17h) é outro assunto e não mudou.
 
 **Capacidade padrão, calculada do histórico real (não é chute)**
 - Base: a produção de todos os separadores, em peças e linhas por dia de separação (fim da separação), só armazém Cambuci, só dias úteis com produção, só dias completos (hoje fica de fora). Linhas com bloqueio de crédito/estoque diferente de vazio/10 são descartadas. Janela padrão: **30 dias úteis**.
 - Métrica: **média diária** de cada separador na janela (mínimo de 3 dias trabalhados para entrar no ranking). O ranking é feito separadamente por peças e por linhas.
-- **Padrão para todos = média do top 3** (peças e linhas, cada uma com o seu top 3). **Meta** = essa média; **teto** = **+10%** (documentado também como o melhor dia do top 3, mostrado ao lado para comparação).
-- Cada separador pode ter capacidade própria (**Ajustar**) ou voltar a usar a média dele/dela. O botão **Recalcular pelo histórico** reaplica a regra com a janela escolhida (padrão 30 dias úteis). Sem nenhum histórico, o sistema parte de 800 peças / 350 linhas (teto 400), só até haver dados.
+- **Padrão para todos = média do top 3** (peças e linhas, cada uma com o seu top 3), regra confirmada pelo Arthur ("top 3 para todos"). **Meta** = essa média; **teto** = **+10%** (documentado também como o melhor dia do top 3, mostrado ao lado para comparação).
+- Capacidade individual **não** é o padrão: existe apenas como ajuste manual opcional por pessoa (**Ajustar**, com "Voltar ao padrão"). O botão **Recalcular pelo histórico** reaplica a regra com a janela escolhida (padrão 30 dias úteis). Sem nenhum histórico, o sistema parte de 800 peças / 350 linhas (teto 400), só até haver dados.
 - O ranking completo (por pessoa) aparece só na aba "Capacidade e histórico", dentro do sistema; ele **não** é registrado aqui porque este repositório é público e o ranking traz nomes e produção de pessoas. Com o SC9 de 30/11/2026 (janela de 30 dias úteis, 21/10 a 30/11, só Cambuci):
   - **Top 3 por peças:** média **1.115 peças/dia**, teto 1.227.
   - **Top 3 por linhas:** média **263 linhas/dia**, teto 290.
@@ -934,14 +936,14 @@ O líder logístico bipa **todos** os pedidos do dia, escolhe quais separadores 
 
 **Produtividade extra (leve)**: planejado × efetivamente separado por pessoa (a partir da saída/fim de separação do próprio SC9, sem coleta nova); alerta de carga acima da capacidade; alerta de pedidos perto do prazo sem separador; redistribuição quando alguém falta; horário estimado de término (só quando há ritmo histórico suficiente: mediana de peças e linhas por hora em dias com 2h ou mais e pelo menos 3 desses dias).
 
-**Quem acessa.** Administrador e o novo perfil **`distribuicao`** (mesmo mecanismo do `gestao_setor`). A concessão é feita só pelo administrador, no painel de acesso da própria aba "Capacidade e histórico" (rota `/api/distribuicao/acesso`), porque a tela "Acessos" do `bundle.js` não conhece o perfil novo; ela **preserva** o perfil ao salvar. A vendedora **nunca** vê esta aba nem o nome de separador (as rotas respondem 401/403 e o rastreio público não traz o separador designado).
+**Quem acessa.** Administrador e o perfil **`distribuicao`** (mesmo mecanismo do `gestao_setor`). A concessão é feita **só pelo administrador**, no painel único **Acessos de Distribuição e Conferência** (aba "Capacidade e histórico" daqui e aba "Metas e acessos" da Conferência de erros; rota `/api/acessos-qualidade`): lista os acessos internos ativos com caixas "Distribuição" e "Conferência de erros", cada mudança vale na hora (por pessoa e perfil, sem "salvar tudo") e fica na auditoria (`acessos-qualidade-auditoria.json`: quem, quando, o quê). Padrão sugerido: **Distribuição = liderança da expedição/separação + administrador**; **Conferência (registrar) = conferentes**; painel "Qualidade da separação" = liderança (acesso "Ocorrências") + administrador; **vendedora nunca** (as rotas respondem 401/403 e o rastreio público não traz o separador). Retirar o último perfil de uma pessoa é recusado (desative o acesso em "Acessos"). A tela "Acessos" do `bundle.js` não conhece o perfil novo, mas **preserva** o perfil ao salvar.
 
 **Dados e consumo de rede** (preocupação central)
 - Um arquivo por dia no Supabase Storage, `distribuicao-AAAA-MM-DD.json`, mais `distribuicao-config.json`, pelos mesmos `objLoad`/`objSave` (com o cache do #163) e dentro de `comFila`. O histórico só cresce; nada é apagado. Limites: 3.000 vínculos/dia, 12.000 eventos, 400 lotes, 500 pedidos por lote.
 - `GET estado` e `GET config` usam **ETag/304** (chave = dia, versão e hora do snapshot): se nada mudou, a resposta é só o 304. A tela só atualiza a cada 120 s, e só com a aba visível e nas abas Fila e Histórico. A bipagem valida com um POST pequeno (em lote ao colar uma lista); a prévia é calculada no servidor, e o "mover" é recalculado no navegador com o mesmo núcleo (`distribuicao-core.js`), sem ir ao servidor.
 - Nenhum polling agressivo, nenhum arquivo novo do SC9, nada de ler o snapshot inteiro no navegador.
 
-**Arquivos**: `distribuicao-core.js` (regras puras, usado no servidor e no navegador), `distribuicao-store.js` (persistência e limites), `distribuicao-servidor.js` (rotas `/api/distribuicao/*`), `distribuicao.html`, `distribuicao-ui.js`, `distribuicao.css`. Testes: `tests/distribuicao-core.test.cjs` e `tests/distribuicao-servidor.test.cjs`.
+**Arquivos**: `distribuicao-core.js` (regras puras, usado no servidor e no navegador), `distribuicao-store.js` (persistência e limites), `distribuicao-servidor.js` (rotas `/api/distribuicao/*`), `distribuicao.html`, `distribuicao-ui.js`, `distribuicao.css`; painel de acessos: `acessos-qualidade.js` (rota e auditoria) e `acessos-qualidade-ui.js`. Testes: `tests/distribuicao-core.test.cjs`, `tests/distribuicao-servidor.test.cjs` e `tests/acessos-qualidade.test.cjs`.
 
 **Fica para depois**: aprendizado do ritmo por tipo de pedido (hoje só mediana geral); caixinha do perfil na tela "Acessos" (depende de alterar o `bundle.js`); escolher o grupo de corte por horário real de caminhão; avisos por e-mail/WhatsApp (não há canal ligado).
 

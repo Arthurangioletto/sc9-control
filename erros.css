@@ -148,3 +148,4 @@ details.er-det > summary { cursor: pointer; font-weight: 800; font-size: 15px; m
 .er-bipar.compacto input.er-pedido { min-height: 52px; font-size: 22px; }
 .er-bipar.compacto .btn { min-height: 52px; }
 .er-cab { padding: 16px 20px; gap: 10px; }
+.form .er-filtros { align-items: start; }

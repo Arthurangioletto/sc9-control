@@ -22,8 +22,16 @@
   ];
   const TIPO_NOME = Object.fromEntries(TIPOS.map((t) => [t.id, t.nome]));
   const LIMITES = { linhasPedido: 400, errosPorLinha: 5, obs: 200, justificativa: 300, justificativaMin: 10, qtMax: 999999, registrosDia: 2500, ajustesDia: 1500, diasPainel: 366 };
-  // Padrões (o líder/administrador ajusta). meta = % de pedidos com erro; faixaAmarela = até quantas vezes a meta ainda é "atenção"; pesos em %.
-  const CONFIG_PADRAO = { metaPedidos: 1, faixaAmarela: 2, pesos: { pedidos: 40, linhas: 40, pecas: 20 }, amostraMinima: 30 };
+  // Metas padrão (o administrador ajusta; ver docs/erros-separacao-analise.md, seção "Metas adotadas", com a justificativa e as fontes).
+  //   metaPedidos = % de pedidos com algum erro (verde até a meta); metaLinhas = % de linhas com erro (99,5% de acerto por linha);
+  //   metaPecasPorMil = peças divergentes por 1.000 peças (1 por mil = 99,9% das peças certas); faixaAmarela = até quantas vezes a meta ainda é "atenção"
+  //   (acima disso, vermelho); pesos = peso de cada taxa no índice composto (a meta do índice é a MESMA média ponderada das três metas, então não é um número solto);
+  //   amostraMinima = pedidos conferidos para o semáforo e o ranking valerem (abaixo disso: aviso de amostra insuficiente).
+  const CONFIG_PADRAO = { metaPedidos: 3, metaLinhas: 0.5, metaPecasPorMil: 1, faixaAmarela: 2, pesos: { pedidos: 40, linhas: 40, pecas: 20 }, amostraMinima: 30 };
+  // Primeira versão das metas (1% de pedidos com erro, sem meta própria de linhas e peças). Config gravada com exatamente isso e sem 'metasVersao' nunca foi escolha de ninguém:
+  // passa ao padrão novo. Qualquer outro valor gravado é escolha do administrador e é mantido. Os registros de conferência nunca são tocados.
+  const METAS_VERSAO = 2;
+  const PERIODO_CURTO_DIAS = 5; // menos de 5 dias com conferência no período: leitura apenas indicativa (aviso na tela)
 
   /* ---------- texto, datas, nomes ---------- */
   const texto = (v, max) => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max || 80);
@@ -63,10 +71,14 @@
     const p = b.pesos && typeof b.pesos === 'object' ? b.pesos : {};
     let pesos = { pedidos: num(p.pedidos, 0, 100, CONFIG_PADRAO.pesos.pedidos), linhas: num(p.linhas, 0, 100, CONFIG_PADRAO.pesos.linhas), pecas: num(p.pecas, 0, 100, CONFIG_PADRAO.pesos.pecas) };
     if (pesos.pedidos + pesos.linhas + pesos.pecas <= 0) pesos = Object.assign({}, CONFIG_PADRAO.pesos);
+    const primeiraVersao = (Number(b.metasVersao) || 0) < METAS_VERSAO && Number(b.metaPedidos) === 1 && Number(b.faixaAmarela) === 2 && b.metaLinhas == null && b.metaPecasPorMil == null;
     return {
-      metaPedidos: num(b.metaPedidos, 0.01, 50, CONFIG_PADRAO.metaPedidos),
+      metaPedidos: primeiraVersao ? CONFIG_PADRAO.metaPedidos : num(b.metaPedidos, 0.01, 50, CONFIG_PADRAO.metaPedidos),
+      metaLinhas: num(b.metaLinhas, 0.01, 50, CONFIG_PADRAO.metaLinhas),
+      metaPecasPorMil: num(b.metaPecasPorMil, 0.01, 500, CONFIG_PADRAO.metaPecasPorMil),
       faixaAmarela: num(b.faixaAmarela, 1, 10, CONFIG_PADRAO.faixaAmarela),
       pesos, amostraMinima: Math.round(num(b.amostraMinima, 1, 500, CONFIG_PADRAO.amostraMinima)),
+      metasVersao: METAS_VERSAO,
       versao: Math.max(0, Math.floor(Number(b.versao) || 0))
     };
   }
@@ -77,11 +89,14 @@
     const meta = faixa(e.metaPedidos, 0.01, 50, 'A meta de pedidos com erro (%)'); if (meta.erro) return meta;
     const amar = faixa(e.faixaAmarela, 1, 10, 'A faixa de atenção (múltiplo da meta)'); if (amar.erro) return amar;
     const amostra = faixa(e.amostraMinima, 1, 500, 'A amostra mínima (pedidos)'); if (amostra.erro) return amostra;
+    const vazio = (v) => v == null || String(v).trim() === '';
+    const metaL = vazio(e.metaLinhas) ? CONFIG_PADRAO.metaLinhas : faixa(e.metaLinhas, 0.01, 50, 'A meta de linhas com erro (%)'); if (metaL.erro) return metaL;
+    const metaC = vazio(e.metaPecasPorMil) ? CONFIG_PADRAO.metaPecasPorMil : faixa(e.metaPecasPorMil, 0.01, 500, 'A meta de peças divergentes (por 1.000)'); if (metaC.erro) return metaC;
     const pe = e.pesos || {}; const ped = faixa(pe.pedidos, 0, 100, 'O peso da taxa de pedidos'); if (ped.erro) return ped;
     const lin = faixa(pe.linhas, 0, 100, 'O peso da taxa de linhas'); if (lin.erro) return lin;
     const pec = faixa(pe.pecas, 0, 100, 'O peso das peças divergentes'); if (pec.erro) return pec;
     if (ped + lin + pec <= 0) return { erro: 'Pelo menos um dos pesos precisa ser maior que zero.' };
-    return { cfg: { metaPedidos: meta, faixaAmarela: amar, pesos: { pedidos: ped, linhas: lin, pecas: pec }, amostraMinima: Math.round(amostra) } };
+    return { cfg: { metaPedidos: meta, metaLinhas: metaL, metaPecasPorMil: metaC, metasVersao: METAS_VERSAO, faixaAmarela: amar, pesos: { pedidos: ped, linhas: lin, pecas: pec }, amostraMinima: Math.round(amostra) } };
   }
 
   /* ---------- o pedido como a base SC9 salva (linhas, lotes, separadores) ---------- */
@@ -280,11 +295,15 @@
     }
     const amostraPequena = n < c.amostraMinima;
     const meta = c.metaPedidos / 100;
-    let semaforo = 'insuficiente', conclusivo = false;
-    if (!amostraPequena && taxaPedidos != null) {
-      semaforo = taxaPedidos <= meta ? 'verde' : taxaPedidos <= meta * c.faixaAmarela ? 'amarelo' : 'vermelho';
-      conclusivo = semaforo !== 'verde' && Boolean(icP) && icP.lo > meta; // o intervalo inteiro está acima da meta
-    }
+    // Semáforo: verde até a meta, amarelo até `faixaAmarela` vezes a meta, vermelho acima. Cada taxa tem o seu e o PRINCIPAL é o do índice composto
+    // (meta do índice = média ponderada das três metas, com os mesmos pesos). Amostra pequena (menos de `amostraMinima` pedidos): sem semáforo.
+    const metaLin = c.metaLinhas / 100, metaPec = c.metaPecasPorMil / 1000;
+    const metaIndiceErro = w.pedidos * meta + w.linhas * metaLin + w.pecas * metaPec;
+    const luz = (taxa, m) => (amostraPequena || taxa == null ? 'insuficiente' : taxa <= m + 1e-12 ? 'verde' : taxa <= m * c.faixaAmarela + 1e-12 ? 'amarelo' : 'vermelho');
+    const semaforos = { pedidos: luz(taxaPedidos, meta), linhas: luz(taxaLinhas, metaLin), pecas: luz(taxaPecas, metaPec), indice: luz(indiceErro, metaIndiceErro) };
+    const semaforo = semaforos.indice;
+    // conclusivo: mesmo no melhor caso do intervalo de confiança (limite inferior do erro do índice) a meta continua sendo ultrapassada
+    const conclusivo = semaforo !== 'verde' && semaforo !== 'insuficiente' && Boolean(icIndice) && (1 - icIndice.hi / 100) > metaIndiceErro;
     return {
       pedidos: n, pedidosComErro: pe, pedidosPerfeitos: n - pe, linhas: lin, linhasComErro: le, pecas: arred(pec, 2), pecasDivergentes: arred(pd, 2), erros: a.erros,
       taxaPedidos, taxaLinhas, taxaPecas, pecasPorMil: pec ? arred((pd / pec) * 1000, 2) : null,
@@ -292,7 +311,8 @@
       errosPor100Pedidos: n ? arred((a.erros / n) * 100, 2) : null,
       icPedidos: icP, icLinhas: icL, icPecas: icC,
       indiceErro: indiceErro == null ? null : arred(indiceErro), indiceQualidade, icIndice,
-      amostraPequena, amostraMinima: c.amostraMinima, semaforo, conclusivo, metaPedidos: c.metaPedidos
+      amostraPequena, amostraMinima: c.amostraMinima, semaforo, semaforos, conclusivo, metaPedidos: c.metaPedidos, metaLinhas: c.metaLinhas, metaPecasPorMil: c.metaPecasPorMil, faixaAmarela: c.faixaAmarela,
+      metaIndiceErro: arred(metaIndiceErro), metaIndiceQualidade: arred(100 * (1 - metaIndiceErro), 2), limiteIndiceQualidadeAmarelo: arred(100 * (1 - metaIndiceErro * c.faixaAmarela), 2)
     };
   }
   const comNome = (obj, nome, chave) => Object.assign({ chave, nome }, obj);
@@ -408,6 +428,8 @@
     const peds = new Set(recortar(entrada.registros, { armazem: filtro.armazem, sk: filtro.sk, conferente: filtro.conferente }).map((r) => r.pedido)); // conferidos em qualquer dia carregado
     const sep = entrada.base ? contarSeparados(entrada.base, { de, ate, armazem: filtro.armazem, sk: filtro.sk, conferidos: peds }) : null;
     const geral = Object.assign(indicadores(geralAgg, cfg), { cobertura: cobertura(sep ? sep.conferidos : 0, sep ? sep.total : null) });
+    // período curto: poucos dias com conferência (ex.: primeira semana) dão uma leitura apenas indicativa, mesmo com 30 pedidos
+    geral.diasComConferencia = new Set(todosNoPeriodo.map((r) => r.dia)).size; geral.periodoCurto = geral.diasComConferencia < PERIODO_CURTO_DIAS; geral.periodoCurtoDias = PERIODO_CURTO_DIAS;
     const tendG = tendenciaDe(historico, ate, () => 'geral', cfg).get('geral') || null;
     if (tendG) geral.tendencia = tendG;
 
@@ -439,7 +461,7 @@
     const tiposPareto = pareto(todosNoPeriodo, 'tipo', 10);
     return {
       periodo: { de, ate }, filtros: { armazem: filtro.armazem, sk: filtro.sk, conferente: filtro.conferente },
-      config: { metaPedidos: cfg.metaPedidos, faixaAmarela: cfg.faixaAmarela, pesos: cfg.pesos, amostraMinima: cfg.amostraMinima, versao: cfg.versao },
+      config: { metaPedidos: cfg.metaPedidos, metaLinhas: cfg.metaLinhas, metaPecasPorMil: cfg.metaPecasPorMil, faixaAmarela: cfg.faixaAmarela, pesos: cfg.pesos, amostraMinima: cfg.amostraMinima, versao: cfg.versao },
       geral, separadores: ranque.concat(demais), conferentes, tipos: tiposPareto,
       porDia: periodo(chaveDia), porSemana: periodo(semanaDe), porMes: periodo(mesDe),
       pareto: { produtos: pareto(todosNoPeriodo, 'produto', 10), lotes: pareto(todosNoPeriodo, 'lote', 10) },
@@ -460,7 +482,7 @@
   }
 
   return {
-    TIPOS, TIPO_NOME, LIMITES, CONFIG_PADRAO, SEM_SEP, FUSO,
+    TIPOS, TIPO_NOME, LIMITES, CONFIG_PADRAO, METAS_VERSAO, PERIODO_CURTO_DIAS, SEM_SEP, FUSO,
     texto, normalizarPedido, chavePessoa, nomePessoa, diaSP, somaDias, semanaDe, mesDe, diasEntre, DIA_RE,
     normalizarConfig, validarConfig,
     montarPedido, validarErrosDaLinha, validarMarcacoes, montarRegistro, efetivo, validarAjuste,

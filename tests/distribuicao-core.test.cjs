@@ -163,7 +163,7 @@ test('capacidade: meta e limite separados para peças e linhas; limite padrão =
   const c = C.capacidadeValida({ pecas: 1115, linhasMeta: 263 });
   assert.equal(c.pecasTeto, Math.ceil(1115 * 1.1)); assert.equal(c.linhasTeto, Math.ceil(263 * 1.1)); assert.ok(c.linhasTeto >= c.linhasMeta);
   const n = C.normalizarConfig({ capacidade: { pecas: -5, linhasMeta: 'x' }, cortes: { retira02: '25:99', brasil: '' }, ordemGrupos: ['brasil', 'xx'], porSeparador: { Ana: { pecas: 300 } } });
-  assert.equal(n.capacidade.pecas, 1); assert.equal(n.cortes.retira02, '16:00'); assert.equal(n.cortes.brasil, '');
+  assert.equal(n.capacidade.pecas, 1); assert.equal(n.cortes.retira02, '18:00', 'hora inválida volta ao padrão (18:00)'); assert.equal(n.cortes.brasil, '');
   assert.equal(n.ordemGrupos[0], 'brasil'); assert.equal(n.ordemGrupos.length, C.GRUPO_IDS.length); assert.equal(n.porSeparador.Ana.pecas, 300);
 });
 
@@ -214,9 +214,10 @@ test('planejado × separado de fato, por separador', () => {
   assert.equal(r.ana.planejado.pedidos, 3); assert.equal(r.ana.feito.pedidos, 2); assert.equal(r.ana.feitoPorOutro, 1); assert.equal(r.ana.pctPedidos, 67);
 });
 test('pedidos perto do corte sem separador', () => {
-  const lista = C.proximosDoCorte([{ pedido: '1', grupo: 'retira04' }, { pedido: '2', grupo: 'outros' }], cfg, new Date('2026-12-02T14:30:00-03:00'), 120);
-  assert.deepEqual(lista.map((p) => p.pedido), ['1']); assert.equal(lista[0].minutosParaCorte, 90);
-  assert.deepEqual(C.proximosDoCorte([{ pedido: '1', grupo: 'retira04' }], cfg, new Date('2026-12-05T14:30:00-03:00')), [], 'fim de semana: sem corte');
+  const lista = C.proximosDoCorte([{ pedido: '1', grupo: 'retira04' }, { pedido: '2', grupo: 'outros' }], cfg, new Date('2026-12-02T16:30:00-03:00'), 120);
+  assert.deepEqual(lista.map((p) => p.pedido), ['1'], 'grupo sem corte (outros) nunca aparece como perto do corte'); assert.equal(lista[0].minutosParaCorte, 90);
+  assert.deepEqual(C.proximosDoCorte([{ pedido: '1', grupo: 'retira04' }], cfg, new Date('2026-12-02T14:30:00-03:00'), 120), [], 'às 14:30 ainda faltam 3h30 para as 18:00');
+  assert.deepEqual(C.proximosDoCorte([{ pedido: '1', grupo: 'retira04' }], cfg, new Date('2026-12-05T16:30:00-03:00')), [], 'fim de semana: sem corte');
 });
 
 // ---------------- estado do dia (vínculos e histórico) ----------------
@@ -255,4 +256,30 @@ test('retrocompatível: arquivo do dia antigo, incompleto ou nulo é normalizado
   const velho = S.normalizarDia({ dia: '2026-12-02', vinculos: { 5555: { sep: { id: 'a', nome: 'A' } } }, extraDeOutraVersao: 1 }, '2026-12-02');
   assert.ok(velho.vinculos['5555']); assert.equal(velho.extraDeOutraVersao, 1); assert.deepEqual(velho.historico, []);
   const v = S.visao(velho); assert.equal(v.totais.pedidos, 1);
+});
+
+// ---------------- corte às 18:00 só para Retira, Brasil e São Paulo (decisão do Arthur) ----------------
+test('corte padrão: Retira 02/03/04, Brasil e São Paulo às 18:00; os demais grupos sem corte de horário', () => {
+  const n = C.normalizarConfig({});
+  for (const g of ['retira04', 'retira02', 'retira03', 'brasil', 'sao_paulo']) assert.equal(n.cortes[g], '18:00', g);
+  assert.equal(n.cortes.outros, '', 'demais grupos: sem corte'); assert.equal(C.corteDoGrupo(n, 'outros'), null); assert.equal(C.corteDoGrupo(n, 'brasil'), 18 * 60);
+  assert.deepEqual(C.CONFIG_PADRAO.cortes, { retira04: '18:00', retira02: '18:00', retira03: '18:00', brasil: '18:00', sao_paulo: '18:00', outros: '' });
+});
+test('corte configurável por grupo: hora própria ou "sem corte"; hora inválida volta ao padrão', () => {
+  const n = C.normalizarConfig({ cortesVersao: 2, cortes: { brasil: '', outros: '17:30', sao_paulo: '24:00' } });
+  assert.equal(n.cortes.brasil, ''); assert.equal(n.cortes.outros, '17:30'); assert.equal(n.cortes.sao_paulo, '18:00'); assert.equal(C.corteDoGrupo(n, 'brasil'), null);
+});
+test('config gravada com os cortes antigos (16:00 para todos, nunca editados) passa ao padrão novo; escolha do administrador é mantida', () => {
+  const antiga = { retira04: '16:00', retira02: '16:00', retira03: '16:00', brasil: '16:00', sao_paulo: '16:00', outros: '' };
+  assert.equal(C.normalizarConfig({ cortes: antiga }).cortes.brasil, '18:00');
+  assert.equal(C.normalizarConfig({ cortes: Object.assign({}, antiga, { brasil: '17:00' }) }).cortes.brasil, '17:00', 'valor diferente do padrão antigo = escolha do administrador');
+  assert.equal(C.normalizarConfig({ cortes: antiga, cortesVersao: 2 }).cortes.brasil, '16:00', 'já na versão nova: 16:00 é escolha deliberada');
+  assert.equal(C.normalizarConfig({ cortes: antiga }).cortesVersao, 2);
+});
+test('grupo sem corte entra depois dos que têm corte, na ordem normal de prioridade, sem urgência por horário', () => {
+  const sep = (id, nome) => ({ id, nome, capacidade: C.capacidadeValida({ pecas: 1000, linhasMeta: 500 }), carga: { pecas: 0, linhas: 0, pedidos: 0, porGrupo: {} } });
+  const pedidos = [{ pedido: 'o1', grupo: 'outros', pecas: 400, linhas: 40, ordem: 0 }, { pedido: 'b1', grupo: 'brasil', pecas: 10, linhas: 1, ordem: 1 }, { pedido: 'r4', grupo: 'retira04', pecas: 10, linhas: 1, ordem: 2 }];
+  const r = C.distribuir({ pedidos, separadores: [sep('a', 'Ana')], cfg: C.normalizarConfig({}), agoraIso: '2026-12-02T12:00:00-03:00' });
+  assert.deepEqual(r.plano.separadores[0].pedidos.map((p) => p.pedido), ['r4', 'b1', 'o1'], 'Retira 04, Brasil e só então os sem corte, mesmo sendo o maior pedido');
+  assert.equal(r.plano.naoAlocados.length, 0);
 });

@@ -514,3 +514,14 @@ ol.ped-tempo { list-style: none; margin: 12px 0 0; padding: 0; }
 @media (max-width: 900px) { .gx-kpis { grid-template-columns: repeat(3, 1fr); } .gx-kpis .kpi:last-child { grid-column: auto; } .gx-setores { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 640px) { .gx-kpis { grid-template-columns: repeat(2, 1fr); } .gx-setores, .gx-resp-grade { grid-template-columns: 1fr; } }
 .gx-linha-topo { margin: 0 0 12px; } .gx-linha-topo .gx-ind { flex-direction: row; align-items: center; gap: 10px; display: inline-flex; width: auto; padding: 8px 16px; } .gx-linha-topo .gx-ind b { font-size: 20px; }
+
+/* Painel único de acessos (Distribuição e Conferência de erros) */
+.acq-linha { display: grid; grid-template-columns: minmax(180px, 2fr) 1fr 1fr 1fr; gap: 8px; align-items: center; }
+.acq-linha .acq-rot { display: none; }
+.acq-caixa input { width: 20px; height: 20px; }
+@media (max-width: 700px) {
+  .acq-cab { display: none !important; }
+  .acq-linha { grid-template-columns: 1fr 1fr; }
+  .acq-linha > span:first-child, .acq-linha > span:last-child { grid-column: 1 / -1; }
+  .acq-linha .acq-rot { display: inline; font-size: 13px; }
+}
