@@ -158,9 +158,9 @@ module.exports = function criar(d) {
       /* ----- configuração + separadores + produtividade ----- */
       if (pathname === '/api/distribuicao/config' && method === 'GET') {
         const snap = await d.loadSnapshot().catch(() => null), cfg = await config(), dia = hoje(), estado = await estadoDoDia(dia);
-        return comEtag(req, res, ['cfg', cfg.versao, baseEmDe(snap), dia, estado.versao].join('|'), async () => {
+        return comEtag(req, res, ['cfg', cfg.versao, baseEmDe(snap), dia, estado.versao, sess.role === 'admin' ? 'a' : 'o'].join('|'), async () => {
           const prod = C.produtividade(snap, { agora: new Date(), dias: cfg.janelaDias }), ef = efetiva(cfg, prod);
-          return { dia, baseEm: baseEmDe(snap), config: cfgParaCliente(ef), capacidadePadraoHistorico: prod.padrao, grupos: C.GRUPOS, separadores: listaDeSeparadores(ef, prod, estado), produtividade: { janelaDias: prod.janelaDias, de: prod.de, ate: prod.ate, armazem: prod.armazem, armazensComPick: prod.armazensComPick, minDiasRanking: prod.minDiasRanking, geral: prod.geral, padrao: prod.padrao, ranking: prod.separadores.map((s) => ({ nome: s.nome, id: s.id, diasTrabalhados: s.diasTrabalhados, ultimoDia: s.ultimoDia, pecas: s.pecas, linhas: s.linhas, posicaoPecas: s.posicaoPecas, posicaoLinhas: s.posicaoLinhas, ritmo: s.ritmo })) } };
+          return { dia, baseEm: baseEmDe(snap), config: cfgParaCliente(ef), capacidadePadraoHistorico: prod.padrao, grupos: C.GRUPOS, separadores: listaDeSeparadores(ef, prod, estado), produtividade: { janelaDias: prod.janelaDias, de: prod.de, ate: prod.ate, armazem: prod.armazem, armazensComPick: prod.armazensComPick, minDiasRanking: prod.minDiasRanking, geral: prod.geral, padrao: prod.padrao, rankingRestrito: sess.role !== 'admin', ranking: sess.role !== 'admin' ? [] : prod.separadores.map((s) => ({ nome: s.nome, id: s.id, diasTrabalhados: s.diasTrabalhados, ultimoDia: s.ultimoDia, pecas: s.pecas, linhas: s.linhas, posicaoPecas: s.posicaoPecas, posicaoLinhas: s.posicaoLinhas, ritmo: s.ritmo })) } };
         });
       }
       if (pathname === '/api/distribuicao/config' && method === 'POST') {

@@ -73,6 +73,7 @@ test('acesso: sem login 401, sem o perfil 403, vendedora nunca; o administrador 
     const ok = await call(R + 'acesso', { logins: ['lider.d'] }, { cookie: admin });
     assert.equal(ok.status, 200); assert.equal(ok.data.usuarios.find((u) => u.usuario === 'lider.d').tem, true);
     assert.equal((await call(R + 'config', null, { cookie: lider })).status, 200);
+    const cl = (await call(R + 'config', null, { cookie: lider })).data; assert.equal(cl.produtividade.rankingRestrito, true); assert.deepEqual(cl.produtividade.ranking, [], 'ranking nominal de produção: só o administrador');
     const sess = (await call('/api/session', null, { cookie: lider })).data; assert.ok(sess.perfis.includes('distribuicao'));
     // a tela de Acessos (que não conhece o perfil) edita as outras telas sem tirar a Distribuição
     const ed = await call('/api/usuarios', { acao: 'perfis', usuario: 'lider.d', perfis: ['controle0201', 'saida'] }, { cookie: admin });
