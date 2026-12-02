@@ -49,7 +49,8 @@
         h('label',null,'Dia da separação',h('input',{'aria-label':'Dia da separação',type:'date',value:dia,onChange:e=>{if(e.target.value)setDia(e.target.value);}})),
         h('button',{type:'button',className:'sc9-ui-button',onClick:()=>setDia(hojeSP())},'Hoje'),
         ultimoComDados&&ultimoComDados!==dia&&h('button',{type:'button',className:'sc9-ui-button',onClick:()=>setDia(ultimoComDados)},'Último dia com pick ('+dataBr(ultimoComDados)+')'),
-        r.linhas.length>0&&h('button',{type:'button',className:'sc9-ui-button',onClick:baixar},'Baixar CSV')),
+        r.linhas.length>0&&h('button',{type:'button',className:'sc9-ui-button',onClick:baixar},'Baixar CSV'),
+        h('a',{className:'sc9-ui-button',href:'/distribuicao.html',target:'_blank',rel:'noopener'},'Distribuir pedidos entre os separadores')),
       h('div',{className:'sc9-productivity-metrics'},[['Peças separadas',r.total.pecas,'Soma das peças com pick terminado neste dia.'],['Pedidos',r.total.pedidos,'Pedidos com ao menos uma linha separada neste dia.'],['Linhas',r.total.linhas,'Linhas de item com pick terminado neste dia.'],['Separadores',r.linhas.length,'Pessoas com ao menos uma linha neste dia.']].map(([t,v,p])=>h('div',{className:'sc9-productivity-metric',key:t},h('span',null,t),h('strong',null,number(v)),h('p',null,p)))),
       r.total.linhas===0?h('p',{className:'sc9-productivity-empty',role:'status'},'Nenhum pick terminado em '+dataBr(dia)+' na base carregada.'+(dias.length?' Dias com pick na base: de '+dataBr(dias[0])+' a '+dataBr(dias[dias.length-1])+'.':'')):
       h('div',{className:'sc9-productivity-table',style:{overflowX:'auto'}},h('table',{style:{minWidth:560}},

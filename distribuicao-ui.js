@@ -13,6 +13,7 @@
     erro: '', carregando: true, enviando: false, busca: '', achado: null, buscando: false, mostrarInativos: false, editando: '', formCap: null, acesso: null, ultimaAtualizacao: '', msgBip: ''
   };
   const etags = { cfg: '', estado: '' };
+  let irTopo = false; // depois de trocar de aba ou confirmar, a página volta ao topo
 
   /* ---------- rede ---------- */
   async function api(url, opcoes) {
@@ -145,7 +146,7 @@
       const r = await api('/api/distribuicao/confirmar', { corpo: { atribuicoes: at, marcas: marcasDe(), aceitarEstouro: estoura && est.aceitoEstouro, motivo: est.motivoDistribuicao || '' } });
       const feitos = new Set(at.map((a) => a.pedido));
       est.lista = est.lista.filter((x) => !feitos.has(x.pedido));
-      est.previa = null; est.dia = r.dados.estado; etags.estado = ''; est.aba = 'fila'; est.motivoDistribuicao = '';
+      est.previa = null; est.dia = r.dados.estado; etags.estado = ''; est.aba = 'fila'; est.motivoDistribuicao = ''; irTopo = true;
       C.toast(plural(r.dados.lote ? r.dados.lote.pedidos : 0, 'pedido vinculado', 'pedidos vinculados') + '. A fila de cada separador está abaixo.');
       carregarConfig().then(desenhar).catch(() => {});
     } catch (e) {
@@ -219,27 +220,31 @@
     if (it.carregando) return h('span', { class: 'mudo', text: 'Conferindo no SC9…' });
     const l = (it.avisos || []);
     return h('div', null,
-      h('div', { class: 'dist-avisos' }, l.length ? l.map((a) => h('span', { class: a.nivel === 'erro' ? 'erro-t' : a.nivel === 'aviso' ? 'aviso-t' : 'info-t', text: a.texto })) : h('span', { class: 'info-t', text: 'Pronto para distribuir.' })),
+      h('div', { class: 'dist-avisos' }, l.map((a) => h('span', { class: a.nivel === 'erro' ? 'erro-t' : a.nivel === 'aviso' ? 'aviso-t' : 'info-t', text: a.texto }))),
       (it.problemas || []).some((p) => p === 'ja_separado' || p === 'despachado') ? h('label', { class: 'dist-marca' }, h('input', Object.assign({ type: 'checkbox', onchange: (ev) => marcar(it, 'forcar', ev.target.checked) }, it.marcas.forcar ? { checked: true } : {})), 'Incluir mesmo assim') : null,
       (it.problemas || []).includes('ja_vinculado') ? h('label', { class: 'dist-marca' }, h('input', Object.assign({ type: 'checkbox', onchange: (ev) => marcar(it, 'reatribuir', ev.target.checked) }, it.marcas.reatribuir ? { checked: true } : {})), 'Reatribuir a outro separador') : null);
   }
   function tabelaBipados() {
     if (!est.lista.length) return C.vazio('pacote', 'Nenhum pedido bipado ainda', 'Bipe o código de barras ou cole uma lista de pedidos no campo acima. Cada pedido é conferido na base do SC9 e entra aqui com cliente, linhas, peças e prioridade.');
-    return h('div', { class: 'dist-rolagem' }, h('table', { class: 'dist-tabela', 'aria-label': 'Pedidos bipados' },
-      h('thead', null, h('tr', null, ['#', 'Pedido', 'Cliente', 'Prioridade e corte', 'Linhas', 'Peças', 'Etapa', 'Avisos', ''].map((t, i) => h('th', { class: [4, 5].includes(i) ? 'n' : '', text: t })))),
-      h('tbody', null, est.lista.map((it, i) => {
-        const fora = !it.carregando && !it.distribuivel;
-        return h('tr', { class: fora ? (it.problemas && it.problemas.some((p) => ['nao_encontrado', 'outro_armazem', 'bloqueado'].includes(p)) ? 'fora' : 'aviso-linha') : '' },
-          h('td', { 'data-r': 'Ordem', text: String(i + 1) }),
-          h('td', { 'data-r': 'Pedido', class: 'pedido' }, it.pedido, it.separadorSc9 ? h('span', { class: 'sub', text: 'SC9: ' + it.separadorSc9 }) : null),
-          h('td', { 'data-r': 'Cliente', text: it.cliente || '—' }),
-          h('td', { 'data-r': 'Prioridade' }, it.grupoNome ? C.selo(it.grupoNome + (it.corte ? ' · até ' + it.corte : ''), 'azul', true) : '—'),
-          h('td', { 'data-r': 'Linhas', class: 'n', text: it.carregando ? '…' : n0(it.linhas) }),
-          h('td', { 'data-r': 'Peças', class: 'n', text: it.carregando ? '…' : n0(it.pecas) }),
-          h('td', { 'data-r': 'Etapa' }, seloEtapa(it) || '—'),
-          h('td', { 'data-r': 'Avisos' }, avisosCelula(it)),
-          h('td', { 'data-r': '' }, h('button', { type: 'button', class: 'btn peq', 'aria-label': 'Remover o pedido ' + it.pedido + ' da lista', onclick: () => remover(it.pedido) }, ic('fechar'), h('span', { class: 'sr', text: 'Remover' }))));
-      }))));
+    const duros = ['nao_encontrado', 'outro_armazem', 'bloqueado'];
+    const linhas = [];
+    est.lista.forEach((it, i) => {
+      const fora = !it.carregando && !it.distribuivel;
+      const classe = fora ? (it.problemas && it.problemas.some((p) => duros.includes(p)) ? 'fora' : 'aviso-linha') : '';
+      const temAviso = it.carregando || fora || (it.avisos || []).length;
+      linhas.push(h('tr', { class: classe },
+        h('td', { 'data-r': 'Ordem', text: String(i + 1) }),
+        h('td', { 'data-r': 'Pedido', class: 'pedido' }, it.pedido, it.etapaTexto ? h('span', { class: 'sub', text: it.etapaTexto }) : null),
+        h('td', { 'data-r': 'Cliente', text: it.cliente || '—' }),
+        h('td', { 'data-r': 'Prioridade' }, it.grupoNome ? C.selo(it.grupoNome + (it.corte ? ' · até ' + it.corte : ''), 'azul', true) : '—'),
+        h('td', { 'data-r': 'Linhas', class: 'n', text: it.carregando ? '…' : n0(it.linhas) }),
+        h('td', { 'data-r': 'Peças', class: 'n', text: it.carregando ? '…' : n0(it.pecas) }),
+        h('td', { 'data-r': '' }, h('button', { type: 'button', class: 'btn peq', 'aria-label': 'Remover o pedido ' + it.pedido + ' da lista', onclick: () => remover(it.pedido) }, ic('fechar'), h('span', { class: 'sr', text: 'Remover' })))));
+      if (temAviso) linhas.push(h('tr', { class: 'linha-avisos ' + classe }, h('td', { colspan: '7' }, avisosCelula(it))));
+    });
+    return h('div', { class: 'dist-rolagem lista' }, h('table', { class: 'dist-tabela', 'aria-label': 'Pedidos bipados' },
+      h('thead', null, h('tr', null, ['#', 'Pedido', 'Cliente', 'Prioridade e corte', 'Linhas', 'Peças', ''].map((t, i) => h('th', { class: [4, 5].includes(i) ? 'n' : '', text: t })))),
+      h('tbody', null, linhas)));
   }
 
   /* ----- coluna dos separadores ----- */
@@ -294,15 +299,15 @@
       h('div', { class: 'dist-sep-info' }, h('span', { text: n0(s.novas.pecas) + ' peças · ' + n0(s.novas.linhas) + ' linhas' }), s.previa.pedidos ? h('span', { text: '+ já vinculado hoje: ' + n0(s.previa.pecas) + ' peças, ' + n0(s.previa.linhas) + ' linhas' }) : null),
       h('div', null, h('div', { class: 'dist-sep-info' }, h('span', { text: 'Peças: ' + n0(s.total.pecas) + ' de ' + n0(s.capacidade.pecas) + ' (' + s.pctPecas + '%)' })), barra(s.pctPecas, s.total.pecas > s.capacidade.pecasTeto ? 'estouro' : s.total.pecas > s.capacidade.pecas ? 'meta' : '')),
       h('div', null, h('div', { class: 'dist-sep-info' }, h('span', { text: 'Linhas: ' + n0(s.total.linhas) + ' de ' + n0(s.capacidade.linhasMeta) + ' (' + s.pctLinhas + '%)' })), barra(s.pctLinhas, s.total.linhas > s.capacidade.linhasTeto ? 'estouro' : s.total.linhas > s.capacidade.linhasMeta ? 'meta' : '')),
-      h('div', { class: 'dist-grupos' }, Object.entries(s.porGrupo).sort((a, b) => ordemUrgencia({ g: a[0] }, { g: b[0] })).map(([g, v]) => C.selo(nomeGrupo(g) + ': ' + v.pedidos + ' ped. · ' + n0(v.pecas) + ' pç · ' + n0(v.linhas) + ' ln', '', true))),
+      h('div', { class: 'dist-grupos' }, Object.entries(s.porGrupo).sort((a, b) => ordemUrgencia({ g: a[0] }, { g: b[0] })).map(([g, v]) => C.selo(nomeGrupo(g) + ': ' + v.pedidos + ' ped. · ' + n0(v.pecas) + ' pç · ' + n0(v.linhas) + ' lin.', '', true))),
       s.estimativa ? h('p', { class: 'dist-nota', text: 'Término estimado pelo ritmo médio dele(a): ' + s.estimativa.termino + (s.estimativa.pedidosAposCorte ? ' · ' + plural(s.estimativa.pedidosAposCorte, 'pedido passa', 'pedidos passam') + ' do corte' : ' · dentro do corte') }) : h('p', { class: 'dist-nota', text: 'Sem ritmo por hora no histórico: só o percentual da capacidade é mostrado.' }),
       s.estouro ? faixa('erro', 'Acima da capacidade máxima do dia.') : s.acimaDaMeta ? faixa('aviso', 'Acima da meta do dia, dentro do limite.') : null,
-      h('ul', null, s.pedidos.map((p) => h('li', null, h('span', { class: 'pedido', text: p.pedido }), h('span', { class: 'grow', text: (info.get(p.pedido) || {}).cliente || '' }), h('span', { class: 'dist-nota', text: nomeGrupo(p.grupo) + ' · ' + p.linhas + ' ln · ' + n0(p.pecas) + ' pç' }),
+      h('ul', null, s.pedidos.map((p) => h('li', null, h('span', { class: 'pedido', text: p.pedido }), h('span', { class: 'grow', text: (info.get(p.pedido) || {}).cliente || '' }), h('span', { class: 'dist-nota', text: nomeGrupo(p.grupo) + ' · ' + p.linhas + ' lin. · ' + n0(p.pecas) + ' pç' }),
         h('select', { 'aria-label': 'Mover o pedido ' + p.pedido + ' para outro separador', onchange: (ev) => moverNaPrevia(p.pedido, ev.target.value) }, h('option', { value: s.id, text: 'Mover…' }), lista.filter((o) => o.id !== s.id).map((o) => h('option', { value: o.id, text: o.nome })), h('option', { value: '', text: 'Sem separador' }))))));
     const nao = pl.naoAlocados;
     return h('section', { class: 'card', id: 'previa', 'aria-label': 'Prévia da distribuição' },
       h('div', { class: 'card-titulo' }, h('h2', { text: 'Prévia da distribuição' }), C.selo(plural(pl.totais.alocados, 'pedido', 'pedidos') + ' · ' + n0(pl.totais.pecas) + ' peças · ' + n0(pl.totais.linhas) + ' linhas', 'azul', true)),
-      h('p', { class: 'dist-nota', style: 'margin-bottom:10px', text: 'Nada foi gravado ainda. A divisão considera peças, linhas, a capacidade de cada pessoa, o que ela já recebeu hoje e a prioridade (corte). Um pedido nunca é dividido. Equilíbrio: diferença de ' + pl.equilibrio.diferenca + ' pontos percentuais entre o mais e o menos carregado.' + (pl.equilibrio.diferenca > 25 ? ' Atenção: a carga ficou desigual; isso acontece quando o dia anterior ou os limites já pesam mais para alguém.' : '')),
+      h('p', { class: 'dist-nota', style: 'margin-bottom:10px', text: 'Nada foi gravado ainda. A divisão considera peças, linhas, a capacidade de cada pessoa, o que ela já recebeu hoje e a prioridade (corte). Um pedido nunca é dividido. Equilíbrio: diferença de ' + pl.equilibrio.diferenca + ' pontos percentuais entre o mais e o menos carregado.' + (pl.equilibrio.diferenca > 25 ? ' Atenção: a carga ficou desigual; isso acontece quando o que já foi vinculado hoje ou os limites pesam mais para alguém.' : '') }),
       pl.avisos.filter((a) => a.nivel === 'erro' && !a.texto.includes('sem separador')).slice(0, 4).map((a) => faixa('erro', a.texto)),
       h('div', { class: 'dist-previa', style: 'margin-top:10px' }, lista.map(cartao)),
       nao.length ? h('div', { style: 'margin-top:14px' }, h('h3', { text: 'Não alocado (' + nao.length + ')' }),
@@ -319,7 +324,7 @@
     const r = resumoLista(), fora = est.lista.filter((x) => !x.carregando && !x.distribuivel).length;
     const perto = D.proximosDoCorte(distribuiveis().map((x) => ({ pedido: x.pedido, grupo: x.grupo })), cfgCli(), new Date(), 120);
     const bip = h('div', { class: 'dist-bip' },
-      h('input', { id: 'bip', class: 'entrada', type: 'text', inputmode: 'numeric', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'aria-label': 'Número do pedido: bipe o código de barras ou cole uma lista', placeholder: 'Bipe o pedido ou cole uma lista e tecle Enter', value: est.bip,
+      h('input', { id: 'bip', class: 'entrada', type: 'text', inputmode: 'numeric', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'aria-label': 'Número do pedido: bipe o código de barras ou cole uma lista', placeholder: 'Bipe ou cole os pedidos', value: est.bip,
         oninput: (ev) => { est.bip = ev.target.value; },
         onkeydown: (ev) => {
           if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); gerarPrevia(); return; }
@@ -337,7 +342,7 @@
             est.msgBip ? h('p', { class: 'dist-nota', style: 'margin-top:6px', role: 'status', text: est.msgBip }) : h('p', { class: 'dist-nota', style: 'margin-top:6px', text: 'Enter adiciona o pedido à lista. Para distribuir, use o botão Distribuir ou Ctrl+Enter.' }),
             est.lista.length ? h('div', null,
               h('div', { class: 'dist-resumo' }, h('div', { class: 'mini' }, h('b', { text: n0(r.pedidos) }), h('span', { text: 'pedidos a distribuir' })), h('div', { class: 'mini' }, h('b', { text: n0(r.linhas) }), h('span', { text: 'linhas' })), h('div', { class: 'mini' }, h('b', { text: n0(r.pecas) }), h('span', { text: 'peças' }))),
-              h('div', { class: 'dist-grupos' }, Object.entries(r.grupos).sort((a, b) => ordemUrgencia({ g: a[0] }, { g: b[0] })).map(([g, v]) => C.selo(nomeGrupo(g) + ': ' + v.pedidos + ' ped. · ' + n0(v.pecas) + ' pç · ' + n0(v.linhas) + ' ln', 'azul', true)), fora ? C.selo(fora + (fora === 1 ? ' pedido com aviso, fora da distribuição' : ' pedidos com aviso, fora da distribuição'), 'laranja', true) : null),
+              h('div', { class: 'dist-grupos' }, Object.entries(r.grupos).sort((a, b) => ordemUrgencia({ g: a[0] }, { g: b[0] })).map(([g, v]) => C.selo(nomeGrupo(g) + ': ' + v.pedidos + ' ped. · ' + n0(v.pecas) + ' pç · ' + n0(v.linhas) + ' lin.', 'azul', true)), fora ? C.selo(fora + (fora === 1 ? ' pedido com aviso, fora da distribuição' : ' pedidos com aviso, fora da distribuição'), 'laranja', true) : null),
               perto.length ? faixa('aviso', plural(perto.length, 'pedido está', 'pedidos estão') + ' a menos de 2 horas do corte e ainda sem separador: ' + perto.slice(0, 4).map((p) => p.pedido).join(', ') + (perto.length > 4 ? '…' : '') + '.') : null) : null,
             h('div', { style: 'margin-top:12px' }, tabelaBipados()),
             h('div', { class: 'dist-acoes', style: 'margin-top:14px' },
@@ -484,7 +489,8 @@
         l.erro ? h('div', { class: 'erro', role: 'alert' }, ic('alerta'), l.erro) : null)));
   }
   function desenhar() {
-    const ativo = root.document.activeElement, foco = ativo && ativo.id ? ativo.id : '', ini = ativo && ativo.selectionStart, y = root.scrollY;
+    const ativo = root.document.activeElement, foco = ativo && ativo.id ? ativo.id : '', ini = ativo && ativo.selectionStart; let y = root.scrollY;
+    if (irTopo) { y = 0; irTopo = false; }
     const logado = est.sessao && est.sessao.pode;
     const topo = h('header', { class: 'topo nao-imprimir' }, h('div', { class: 'topo-in' }, C.marca('Distribuição de pedidos'), h('div', { class: 'topo-lado' },
       h('a', { class: 'btn peq', href: '/expedicao.html' }, ic('caminhao'), h('span', { class: 'so-largo', text: 'Painel da Expedição' })),
@@ -498,7 +504,7 @@
     else {
       const pagina = est.aba === 'fila' ? abaFila() : est.aba === 'capacidade' ? abaCapacidade() : est.aba === 'historico' ? abaHistorico() : abaDistribuir();
       corpo = h('main', { class: 'pagina anima' },
-        h('div', { class: 'dist-abas nao-imprimir' }, h('div', { class: 'cx-abas', role: 'tablist', 'aria-label': 'Telas da Distribuição' }, ABAS.map(([id, rot]) => h('button', { type: 'button', role: 'tab', 'aria-pressed': String(est.aba === id), onclick: () => { est.aba = id; desenhar(); if (id === 'fila' || id === 'historico') atualizarEstado(false); } }, rot))),
+        h('div', { class: 'dist-abas nao-imprimir' }, h('div', { class: 'cx-abas', role: 'tablist', 'aria-label': 'Telas da Distribuição' }, ABAS.map(([id, rot]) => h('button', { type: 'button', role: 'tab', 'aria-pressed': String(est.aba === id), onclick: () => { est.aba = id; irTopo = true; desenhar(); if (id === 'fila' || id === 'historico') atualizarEstado(false); } }, rot))),
           h('form', { class: 'dist-busca', role: 'search', onsubmit: (ev) => { ev.preventDefault(); buscarPedido(); } },
             h('input', { id: 'busca-ped', class: 'entrada', type: 'search', inputmode: 'numeric', 'aria-label': 'Com quem está o pedido?', placeholder: 'Com quem está o pedido? Digite o número', value: est.busca, oninput: (ev) => { est.busca = ev.target.value; } }),
             h('button', { type: 'submit', class: 'btn peq', disabled: est.buscando }, ic('busca'), est.buscando ? 'Buscando…' : 'Buscar'))),
@@ -508,7 +514,7 @@
     $raiz.replaceChildren(topo, corpo);
     if (foco) { const el = root.document.getElementById(foco); if (el) { el.focus({ preventScroll: true }); if (ini != null && el.setSelectionRange && /^(text|search)$/.test(el.type || '')) { try { el.setSelectionRange(ini, ini); } catch (e) { /* tipo sem seleção */ } } } }
     else if (logado && !est.carregando && est.aba === 'distribuir' && !est.previa && !est.enviando) { const b = root.document.getElementById('bip'); if (b && !root.matchMedia('(pointer: coarse)').matches) b.focus({ preventScroll: true }); }
-    if (y) root.scrollTo(0, y);
+    root.scrollTo(0, y);
   }
 
   root.document.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey) && est.aba === 'distribuir' && est.sessao && est.sessao.pode && !est.enviando) { ev.preventDefault(); gerarPrevia(); } });
