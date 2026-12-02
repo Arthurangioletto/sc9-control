@@ -117,7 +117,7 @@ module.exports = function criar(d) {
   /* ---------- as rotas ---------- */
   async function tratar(req, res, pathname, method) {
     if (!ROTAS.has(pathname)) return false;
-    const lerCorpo = async () => { try { return (await lerCorpo()) || {}; } catch (e) { throw new S.ErroDistribuicao(400, e && e.message ? e.message : 'Corpo inválido.'); } };
+    const lerCorpo = async () => { try { return (await d.readJsonBody(req)) || {}; } catch (e) { throw new S.ErroDistribuicao(400, e && e.message ? e.message : 'Corpo inválido.'); } };
     const ehAcesso = pathname === '/api/distribuicao/acesso';
     const sess = ehAcesso ? await d.exigir(req, res, ['admin']) : await d.exigir(req, res, ['admin', 'operador'], PERFIL);
     if (!sess) return true;
