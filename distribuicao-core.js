@@ -500,29 +500,33 @@
   function andamento(vinculos, snapshot, opcoes) {
     const o = opcoes || {}, agora = o.agora instanceof Date ? o.agora : new Date(o.agora || Date.now()), cfg = o.cfg || CONFIG_PADRAO, rel = relogio(agora) || { dia: '', min: 0, util: false };
     const idx = indexar(snapshot), ctx = { nomeTransportadora: o.nomeTransportadora };
-    const vazio = () => ({ distribuidos: 0, separados: 0, conferidos: 0, saiu: 0, prontos: 0, faltam: 0, aguardandoSc9: 0, atrasados: 0, aVencer: 0, pecas: 0, linhas: 0, pecasPendentes: 0, linhasPendentes: 0 });
+    const vazio = () => ({ deAnteriores: 0, distribuidos: 0, separados: 0, conferidos: 0, saiu: 0, prontos: 0, faltam: 0, aguardandoSc9: 0, atrasados: 0, aVencer: 0, pecas: 0, linhas: 0, pecasPendentes: 0, linhasPendentes: 0 });
     const total = vazio(), porSep = new Map(), faltam = [];
     const fora = { bloqueados: 0, outroArmazem: 0 };
     const ordemGrupo = (g) => { const i = (cfg.ordemGrupos || GRUPO_IDS).indexOf(g); return i < 0 ? 99 : i; };
     for (const [ped, v] of Object.entries(vinculos || {})) {
       if (!v || !v.sep) continue;
       const d = descrever(idx, ped, Object.assign({ saidaEm: saidaDe(o.saidas, ped) }, ctx));
+      // v.deDia = pedido distribuído em dia anterior que ainda aparece no andamento (carry-over): só entra se continua pendente, está na base do SC9 e é de Cambuci sem bloqueio
+      if (v.deDia && (d.bloqueio || !d.achado || !d.cambuci)) continue;
       if (d.bloqueio) { fora.bloqueados++; continue; }
       if (d.achado && !d.cambuci) { fora.outroArmazem++; continue; }
-      const sit = situacaoDoPedido(d), grupo = d.achado ? d.grupo : (v.grupo || 'outros');
+      const sit = situacaoDoPedido(d);
+      if (v.deDia && sit.pronto) continue; // ficou pronto: sai da lista de pendentes
+      const grupo = d.achado ? d.grupo : (v.grupo || 'outros');
       const pecas = d.achado ? d.pecas : Number(v.pecas) || 0, linhas = d.achado ? d.linhas : Math.floor(Number(v.linhas) || 0);
       const corte = corteDoGrupo(cfg, grupo), minutosParaCorte = corte != null && rel.util ? corte - rel.min : null;
       const atrasado = !sit.pronto && minutosParaCorte != null && minutosParaCorte < 0;
       const aVencer = !sit.pronto && minutosParaCorte != null && minutosParaCorte >= 0 && minutosParaCorte <= 120;
       let s = porSep.get(v.sep.id); if (!s) { s = Object.assign({ id: v.sep.id, nome: v.sep.nome }, vazio()); porSep.set(v.sep.id, s); }
       for (const x of [s, total]) {
-        x.distribuidos++; x.pecas += pecas; x.linhas += linhas;
+        x.distribuidos++; x.pecas += pecas; x.linhas += linhas; if (v.deDia) x.deAnteriores++;
         if (sit.estagio === 'aguardando_sc9') x.aguardandoSc9++;
         if (sit.separado) x.separados++; if (sit.conferido) x.conferidos++; if (sit.saiu) x.saiu++;
         if (sit.pronto) x.prontos++;
         else { x.faltam++; x.pecasPendentes += pecas; x.linhasPendentes += linhas; if (atrasado) x.atrasados++; if (aVencer) x.aVencer++; }
       }
-      if (!sit.pronto) faltam.push({ pedido: ped, cliente: textoCurto(d.achado ? d.cliente : v.cliente, 60), separador: v.sep.nome, separadorId: v.sep.id, grupo, grupoNome: NOME_GRUPO[grupo] || grupo, corte: (cfg.cortes && cfg.cortes[grupo]) || '', minutosParaCorte, atrasado, aVencer, estagio: sit.estagio, estagioTexto: ESTAGIO_TEXTO[sit.estagio], pecas: Math.round(pecas * 100) / 100, linhas, _o: ordemGrupo(grupo) });
+      if (!sit.pronto) faltam.push({ deDia: v.deDia || '', pedido: ped, cliente: textoCurto(d.achado ? d.cliente : v.cliente, 60), separador: v.sep.nome, separadorId: v.sep.id, grupo, grupoNome: NOME_GRUPO[grupo] || grupo, corte: (cfg.cortes && cfg.cortes[grupo]) || '', minutosParaCorte, atrasado, aVencer, estagio: sit.estagio, estagioTexto: ESTAGIO_TEXTO[sit.estagio], pecas: Math.round(pecas * 100) / 100, linhas, _o: ordemGrupo(grupo) });
     }
     const r2 = (x) => { x.pecas = Math.round(x.pecas * 10) / 10; x.pecasPendentes = Math.round(x.pecasPendentes * 10) / 10; return x; };
     const separadores = [...porSep.values()].map(r2).map((x) => Object.assign(x, { pctProntos: pct(x.prontos, x.distribuidos) })).sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
@@ -549,6 +553,23 @@
     };
   }
 
+  /* Pedidos distribuídos que FICARAM PRONTOS (separados e conferidos segundo o SC9 carregado; ou com saída registrada) e ainda não foram despachados: o aviso para o Despacho.
+   * vinculos = { pedido: { sep, em, deDia? } }; opcoes: { saidas (pedido -> ISO), vistos (Set de pedidos já vistos), nomeTransportadora }.
+   * Devolve [{ pedido, prontoEm, saiuEm, distribuidoDia, distribuidoEm, separador, grupo, pecas, linhas }] do mais recente para o mais antigo. Bloqueado, de outro armazém, fora da base e já despachado ficam de fora. */
+  function finalizados(vinculos, snapshot, opcoes) {
+    const o = opcoes || {}, idx = indexar(snapshot), vistos = o.vistos instanceof Set ? o.vistos : new Set(o.vistos || []), r = [];
+    for (const [ped, v] of Object.entries(vinculos || {})) {
+      if (!v || !v.sep || vistos.has(ped)) continue;
+      const d = descrever(idx, ped, { saidaEm: saidaDe(o.saidas, ped), nomeTransportadora: o.nomeTransportadora });
+      if (!d.achado || !d.cambuci || d.bloqueio || d.despachado) continue;
+      const sit = situacaoDoPedido(d);
+      if (!sit.pronto) continue;
+      const prontoEm = sit.separado && sit.conferido ? maiorIso([d.pickEnd, d.confEnd]) : (d.saidaEm || '');
+      r.push({ pedido: ped, prontoEm, saiuEm: d.saidaEm || '', distribuidoDia: v.deDia || diaDe(v.em) || '', distribuidoEm: v.em || '', separador: v.sep.nome, grupo: d.grupo, pecas: d.pecas, linhas: d.linhas });
+    }
+    return r.sort((a, b) => String(b.prontoEm).localeCompare(String(a.prontoEm)) || String(a.pedido).localeCompare(String(b.pedido)));
+  }
+
   /* Pedidos que ainda não têm separador e estão perto do corte (minutos até o corte do grupo). */
   function proximosDoCorte(pedidos, cfg, agora, limiteMin) {
     const rel = relogio(agora || new Date());
@@ -561,7 +582,7 @@
     ARMAZEM, MAX_BIPADOS, GRUPOS, GRUPO_IDS, NOME_GRUPO, CONFIG_PADRAO, ETAPA_TEXTO, MOTIVO_TEXTO,
     semAcento, grupoDe, normalizarConfig, capacidadeValida, capacidadeDe, relogio, diaDe, minutosDoCorte, hhmm, corteDoGrupo, pesoPadrao,
     normalizarPedido, extrairPedidos, indexar, descrever, avaliar, repartir, montarPlano, distribuir, mover, equilibrio,
-    cargaPorSeparador, idDoSeparador, produtividade, planejadoXFeito, proximosDoCorte, andamento, situacaoDoPedido, idadeSc9, ESTAGIO_TEXTO, HORARIO_TRABALHO, SC9_VELHO_MIN, mediana, percentil, media, diaUtilAntes
+    cargaPorSeparador, idDoSeparador, produtividade, planejadoXFeito, proximosDoCorte, andamento, finalizados, situacaoDoPedido, idadeSc9, ESTAGIO_TEXTO, HORARIO_TRABALHO, SC9_VELHO_MIN, mediana, percentil, media, diaUtilAntes
   };
   if (typeof module === 'object' && module.exports) module.exports = api;
   root.SC9Distribuicao = api;

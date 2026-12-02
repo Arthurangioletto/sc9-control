@@ -6,8 +6,8 @@ const os = require('node:os');
 const vm = require('node:vm');
 const crypto = require('node:crypto');
 
-// Abas da Operação: "Conferência de erros" (ao lado de "Saída p/ Expedição") e "Distribuição" (no fim da Operação), dentro do app principal.
-// Quem vê (administrador, perfil da Saída, perfis próprios), posição no menu e na barra de abas, páginas embutidas só na mesma origem, 401/403 intactos.
+// Abas da Operação: "Conferência de erros" (ao lado de "Saída p/ Expedição", dentro do app principal) e o atalho "Distribuição" (no fim da Operação; a tela continua em /distribuicao.html).
+// Quem vê (administrador, perfil da Saída, perfis próprios), posição no menu e na barra de abas, só a Conferência é embutida (mesma origem), 401/403 intactos.
 const RAIZ = path.join(__dirname, '..');
 const ler = (f) => fs.readFileSync(path.join(RAIZ, f), 'utf8');
 
@@ -62,6 +62,7 @@ test('posição: Conferência de erros logo depois de Saída p/ Expedição e Di
   const itens = Array.from(n.root.SC9AbasExtras.itens());
   assert.equal(itens.find((i) => i.id === 'conferencia-erros').apos, 'saida');
   assert.equal(itens.find((i) => i.id === 'distribuicao').apos, '', 'Distribuição não acompanha nenhuma tela: vai para o fim');
+  assert.equal(itens.find((i) => i.id === 'distribuicao').link, '/distribuicao.html', 'Distribuição é um atalho para a página própria, não uma tela embutida'); assert.equal(itens.find((i) => i.id === 'conferencia-erros').link, '');
   assert.deepEqual(Array.from(itens, (i) => i.id), ['conferencia-erros', 'distribuicao']);
   // menu lateral (navigation.js)
   vm.runInContext(ler('navigation.js'), n.ctx);
@@ -73,6 +74,7 @@ test('posição: Conferência de erros logo depois de Saída p/ Expedição e Di
   assert.deepEqual(chaves([['retem26', 'Retem'], ['gaveta', 'Gaveta'], ['ocorrencias', 'Ocorrências']]), ['retem26', 'gaveta', 'ocorrencias', 'extra-conferencia-erros', 'extra-distribuicao'], 'tela inicial do administrador (sem Saída): as duas ficam no fim da Operação');
   assert.deepEqual(chaves([['geral', 'Geral']]), ['geral', 'extra-conferencia-erros', 'extra-distribuicao'], 'a seção Operação aparece mesmo sem nenhuma tela dela');
   // clicar abre a aba extra e fecha o menu; clicar numa tela do SC9 fecha a aba extra
+  const dl = links(render(completo, 'saida')).find((l) => l.key === 'extra-distribuicao'); assert.equal(dl.type, 'a'); assert.equal(dl.props.href, '/distribuicao.html');
   const todos = links(render(completo, 'saida')), conf = todos.find((l) => l.key === 'extra-conferencia-erros');
   conf.props.onClick(); assert.equal(n.root.SC9AbasExtras.ativo(), 'conferencia-erros');
   const nativo = links(render(completo, 'saida')).find((l) => l.key === 'saida'); assert.ok(!/is-active/.test(nativo.props.className), 'com a aba extra aberta, a Saída deixa de parecer ativa');
@@ -85,9 +87,9 @@ test('posição: Conferência de erros logo depois de Saída p/ Expedição e Di
 test('arquivos: index.html carrega o script e o CSS das abas antes do bundle; o bundle.js e o parser do SC9 não foram tocados', () => {
   const html = ler('index.html');
   assert.ok(html.indexOf('/abas-extras.js') > 0 && html.indexOf('/abas-extras.js') < html.indexOf('/bundle.js'), 'o script entra antes do bundle');
-  assert.ok(html.includes('/abas-extras.css'));
+  assert.ok(html.includes('/abas-extras.css')); assert.ok(html.indexOf('/despacho-avisos.js') > html.indexOf('/abas-extras.js') && html.indexOf('/despacho-avisos.js') < html.indexOf('/bundle.js'));
   const js = ler('abas-extras.js');
-  assert.match(js, /\/conferencia-erros\.html/); assert.match(js, /\/distribuicao\.html/); assert.match(js, /embed=1/);
+  assert.match(js, /\/conferencia-erros\.html/); assert.match(js, /link: '\/distribuicao\.html'/); assert.match(js, /embed=1/); assert.ok(!/url: '\/distribuicao\.html'/.test(js), 'a Distribuição não é embutida');
   assert.ok(!/https?:\/\//.test(js.replace(/\/\*[\s\S]*?\*\//g, '')), 'nenhum endereço externo');
   assert.ok(!/\.innerHTML\s*=|insertAdjacentHTML|eval\(|new Function/.test(js), 'nada de HTML montado como texto');
   assert.ok(ler('erros-ui.js').includes("get('embed') === '1'") && ler('distribuicao-ui.js').includes("get('embed') === '1'"), 'as páginas entendem ?embed=1 (sem a faixa da marca)');
@@ -113,11 +115,11 @@ async function subir() {
   return { base, adm, criar, sem: como(null), fechar: () => new Promise((r) => server.close(r)) };
 }
 
-test('servidor: script e CSS das abas são servidos; as duas páginas só abrem embutidas na mesma origem (X-Frame-Options SAMEORIGIN e frame-ancestors self, inclusive no 304); o resto continua protegido', async () => {
+test('servidor: script e CSS das abas são servidos; a Conferência só abre embutida na mesma origem (X-Frame-Options SAMEORIGIN e frame-ancestors self, inclusive no 304); o resto continua protegido', async () => {
   const { base, fechar } = await subir();
   try {
-    for (const f of ['abas-extras.js', 'abas-extras.css']) { const r = await fetch(base + '/' + f); assert.equal(r.status, 200, f); assert.match(r.headers.get('content-type') || '', f.endsWith('.js') ? /javascript/ : /css/); }
-    for (const pagina of ['conferencia-erros.html', 'distribuicao.html']) {
+    for (const f of ['abas-extras.js', 'abas-extras.css', 'despacho-avisos.js']) { const r = await fetch(base + '/' + f); assert.equal(r.status, 200, f); assert.match(r.headers.get('content-type') || '', f.endsWith('.js') ? /javascript/ : /css/); }
+    for (const pagina of ['conferencia-erros.html']) {
       const r = await fetch(base + '/' + pagina); assert.equal(r.status, 200);
       const csp = r.headers.get('content-security-policy') || '';
       assert.equal(r.headers.get('x-frame-options'), 'SAMEORIGIN', pagina);
@@ -128,6 +130,7 @@ test('servidor: script e CSS das abas são servidos; as duas páginas só abrem 
       const r2 = await fetch(base + '/' + pagina, { headers: { 'If-None-Match': r.headers.get('etag') } }); assert.equal(r2.status, 304);
       assert.equal(r2.headers.get('x-frame-options'), 'SAMEORIGIN', pagina + ' (304)'); assert.match(r2.headers.get('content-security-policy'), /frame-ancestors 'self'/, pagina + ' (304)');
     }
+    for (const pagina of ['distribuicao.html']) { const r = await fetch(base + '/' + pagina); assert.equal(r.status, 200); assert.equal(r.headers.get('x-frame-options'), 'DENY', pagina + ' não é embutida'); assert.match(r.headers.get('content-security-policy'), /frame-ancestors 'none'/); }
     const inicio = await fetch(base + '/'); assert.equal(inicio.headers.get('x-frame-options'), 'DENY', 'o app principal continua não embutível');
     assert.match(inicio.headers.get('content-security-policy') || '', /frame-ancestors 'none'/);
     for (const f of ['vendedoras.html', 'prioridades.html', 'fechamento-dia.html']) { const r = await fetch(base + '/' + f); assert.equal(r.headers.get('x-frame-options'), 'DENY', f); assert.match(r.headers.get('content-security-policy'), /frame-ancestors 'none'/, f); }
@@ -169,4 +172,13 @@ test('acesso: Saída p/ Expedição lança a conferência (sem perfil extra) mas
     assert.deepEqual(perfis, ['distribuicao', 'gaveta', 'saida']);
     assert.equal((await saida('/api/distribuicao/estado')).status, 200, 'a Distribuição concedida continua depois de salvar a tela Acessos');
   } finally { await fechar(); }
+});
+
+test('aviso do Despacho (cliente): só administrador e despacho, texto como textContent, consulta leve com ETag, sem nome de separador para o Despacho', () => {
+  const js = ler('despacho-avisos.js');
+  assert.match(js, /s\.admin \|\| s\.perfis\.includes\('despacho'\)/, 'só administrador e perfil despacho');
+  assert.ok(!/\.innerHTML\s*=|insertAdjacentHTML|eval\(|new Function/.test(js), 'nada de HTML montado como texto');
+  assert.match(js, /If-None-Match/); assert.match(js, /INTERVALO_MS = 120000/); assert.match(js, /visibilityState === 'visible'/);
+  assert.match(js, /\/api\/despacho\/finalizados\/visto/); assert.match(js, /admin \? \['Separador'\]/, 'a coluna do separador só existe para o administrador');
+  assert.ok(!/https?:\/\//.test(js.replace(/\/\*[\s\S]*?\*\//g, '')), 'nenhum endereço externo');
 });

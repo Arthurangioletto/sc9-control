@@ -446,7 +446,7 @@
     const filtro = est.andFiltro, todos = p.faltam, vis = filtro ? todos.filter((f) => f.separadorId === filtro) : todos;
     const sel = h('select', { id: 'and-filtro', class: 'entrada', 'aria-label': 'Filtrar os pedidos que faltam por separador', onchange: (ev) => { est.andFiltro = ev.target.value; desenhar(); } },
       h('option', Object.assign({ value: '' }, filtro ? {} : { selected: true }), 'Todos os separadores'), p.separadores.filter((s) => s.faltam).map((s) => h('option', Object.assign({ value: s.id }, filtro === s.id ? { selected: true } : {}), s.nome + ' (' + s.faltam + ')')));
-    const csv = () => C.baixarCsv(C.nomeArquivo('andamento-faltam'), ['Pedido', 'Cliente', 'Separador', 'Prioridade', 'Corte', 'Estágio', 'Situação do corte', 'Peças', 'Linhas'], vis.map((f) => [f.pedido, f.cliente, f.separador, f.grupoNome, f.corte, f.estagioTexto, f.atrasado ? 'Atrasado' : f.aVencer ? 'Perto do corte' : '', String(f.pecas).replace('.', ','), f.linhas]));
+    const csv = () => C.baixarCsv(C.nomeArquivo('andamento-faltam'), ['Pedido', 'Cliente', 'Separador', 'Prioridade', 'Corte', 'Estágio', 'Situação do corte', 'Peças', 'Linhas'], vis.map((f) => [f.pedido + (f.deDia ? ' (de ' + f.deDia.slice(8, 10) + '/' + f.deDia.slice(5, 7) + ')' : ''), f.cliente, f.separador, f.grupoNome, f.corte, f.estagioTexto, f.atrasado ? 'Atrasado' : f.aVencer ? 'Perto do corte' : '', String(f.pecas).replace('.', ','), f.linhas]));
     return h('section', { class: 'card', 'aria-label': 'Pedidos que faltam' },
       h('div', { class: 'card-titulo' }, h('h2', { text: 'Pedidos que faltam' }), C.selo(plural(p.faltamTotal, 'pedido', 'pedidos'), p.faltamTotal ? 'laranja' : 'verde', true)),
       p.faltamTotal ? h('div', null,
@@ -454,7 +454,7 @@
         h('div', { class: 'dist-rolagem lista' }, h('table', { class: 'dist-tabela', 'aria-label': 'Pedidos que faltam' },
           h('thead', null, h('tr', null, ['Pedido', 'Cliente', 'Separador', 'Prioridade e corte', 'Estágio', 'Peças', 'Linhas'].map((t, i) => h('th', { class: i > 4 ? 'n' : '', text: t })))),
           h('tbody', null, vis.map((f) => h('tr', { class: f.atrasado ? 'fora' : f.aVencer ? 'aviso-linha' : '' },
-            cel('Pedido', f.pedido, 'pedido'), cel('Cliente', f.cliente || '—'), cel('Separador', f.separador),
+            cel('Pedido', f.deDia ? h('div', null, h('span', { text: f.pedido }), h('span', { class: 'sub', text: 'de ' + f.deDia.slice(8, 10) + '/' + f.deDia.slice(5, 7) })) : f.pedido, 'pedido'), cel('Cliente', f.cliente || '—'), cel('Separador', f.separador),
             cel('Prioridade', h('div', null, h('span', { text: f.grupoNome }), h('span', { class: 'sub' }, situacaoCorte(f)))),
             cel('Estágio', f.estagio === 'aguardando_sc9' ? C.selo('Aguardando SC9', 'laranja', true) : f.estagioTexto), cel('Peças', n0(f.pecas), 'n'), cel('Linhas', n0(f.linhas), 'n')))))),
         p.faltamTotal > p.faltam.length ? h('p', { class: 'dist-nota', style: 'margin-top:8px', text: 'Mostrando os ' + p.faltam.length + ' mais urgentes de ' + p.faltamTotal + '.' }) : null)
@@ -471,8 +471,9 @@
       id.desatualizado ? faixa('aviso', 'O SC9 foi carregado ' + textoIdade(id.idadeMin).replace('há ', 'há ') + ' (mais de 2 horas em horário de trabalho). Os números abaixo só refletem o que já foi carregado: alimente o SC9 do dia para atualizar separado e conferido.') : null,
       est.andErro ? h('div', { class: 'erro', role: 'alert', style: 'margin-top:8px' }, ic('alerta'), est.andErro) : null,
       h('div', { class: 'dist-kpis dist-kpis-and', style: 'margin-top:12px' },
-        kpiAnd(t.distribuidos, 'distribuídos hoje'), kpiAnd(t.separados, 'separados (fim do pick no SC9)'), kpiAnd(t.conferidos, 'conferidos (SC9)'), kpiAnd(t.saiu, 'saíram para a expedição'),
+        kpiAnd(t.distribuidos, t.deAnteriores ? 'distribuídos (hoje + dias anteriores pendentes)' : 'distribuídos hoje'), kpiAnd(t.separados, 'separados (fim do pick no SC9)'), kpiAnd(t.conferidos, 'conferidos (SC9)'), kpiAnd(t.saiu, 'saíram para a expedição'),
         kpiAnd(t.prontos, 'PRONTOS (' + p.pctProntos + '%)', 'pronto'), kpiAnd(t.faltam, 'FALTAM', t.faltam ? 'falta' : 'pronto'), kpiAnd(t.atrasados, 'atrasados no corte', t.atrasados ? 'atraso' : ''), kpiAnd(t.aguardandoSc9, 'aguardando SC9', t.aguardandoSc9 ? 'espera' : '')),
+      t.deAnteriores ? h('p', { class: 'dist-nota', style: 'margin-top:10px', text: 'Inclui ' + plural(t.deAnteriores, 'pedido', 'pedidos') + ' distribuído' + (t.deAnteriores === 1 ? '' : 's') + ' em dias anteriores (até ' + (p.diasAnteriores || 7) + ' dias) que ainda não estão finalizados, marcados como "de DD/MM". Ao ficarem prontos, saem da lista.' }) : null,
       h('p', { class: 'dist-nota', style: 'margin-top:10px', text: 'Falta fazer: ' + n0(t.pecasPendentes) + ' peças e ' + n0(t.linhasPendentes) + ' linhas. ' + (est.andEm ? 'Consultado às ' + hh(new Date(est.andEm).toISOString()) + '; a tela confere sozinha a cada 90 segundos enquanto está aberta.' : '')}),
       h('details', { class: 'dist-ajuda', style: 'margin-top:6px' }, h('summary', { class: 'peq', style: 'cursor:pointer;font-weight:700', text: 'Como ler estes números' }),
         h('ul', { class: 'dist-nota', style: 'margin:6px 0 0;padding-left:18px;line-height:1.55' },
