@@ -31,17 +31,21 @@ test('capitulos.json: campos, nomes seguros, ids únicos, arquivos existem, MP4 
   assert.ok(bytes <= 6 * 1024 * 1024, 'total ' + bytes);
 });
 
-test('versão 4 (#171): "Acompanhar um pedido" e "Retirada e prazo" dizem o que a tela mostra agora, e a lista bate com o roteiro', () => {
+test('versão 5 (#173, só a saída prova): "Acompanhar um pedido", "Pedir ajuda" e "Retirada e prazo" dizem o que a tela mostra agora, e a lista bate com o roteiro', () => {
   const roteiro = JSON.parse(ler('videos/fonte/roteiro.json')), porId = Object.fromEntries(manifesto.capitulos.map((c) => [c.id, c]));
   assert.equal(manifesto.capitulos.length, 9);
-  for (const r of roteiro) { assert.equal(r.versao, 4, r.id); assert.deepEqual(porId[r.id].texto, r.cenas.map((c) => c.texto), 'transcrição = legenda de ' + r.id); assert.match(porId[r.id].arquivo, /-v4\.mp4$/); }
-  const a = porId.acompanhar.texto.join(' '), r = porId['retirada-e-prazo'].texto.join(' ');
+  for (const r of roteiro) { assert.equal(r.versao, 5, r.id); assert.deepEqual(porId[r.id].texto, r.cenas.map((c) => c.texto), 'transcrição = legenda de ' + r.id); assert.match(porId[r.id].arquivo, /-v5\.mp4$/); }
+  const a = porId.acompanhar.texto.join(' '), r = porId['retirada-e-prazo'].texto.join(' '), aj = porId['o-que-voce-precisa'].texto.join(' ');
   assert.ok(!/oito etapas/.test(a), 'a tela tem 8 ou 9 etapas');
-  for (const t of ['número do pedido', 'em destaque', 'em ordem', 'verde', 'azul', 'cinza', 'O que significa cada etapa', 'fechamento do mês', 'a nota', 'Recebido', 'separado, conferido e despachado', 'Última atualização', 'Atualizar acompanhamento']) assert.ok(a.includes(t), t);
-  for (const t of ['Pronto para despacho', 'coleta da transportadora', '18h']) assert.ok(r.includes(t), t);
+  for (const t of ['número do pedido', 'em destaque', 'em ordem', 'verde', 'azul', 'cinza', 'O que significa cada etapa', 'fechamento do mês', 'a nota', 'Recebido', 'separado, conferido e levado para a expedição', 'ainda não desceu para a expedição', 'Pronto para despacho', 'só a etapa Na expedição quer dizer que o pedido está pronto', 'Última atualização', 'Atualizar acompanhamento']) assert.ok(a.includes(t), t);
+  for (const t of ['Pronto para despacho', 'coleta da transportadora', '18h', 'já desceu para a expedição', 'falta conferir e descer para a expedição']) assert.ok(r.includes(t), t);
+  assert.ok(aj.includes('separação já foi registrada') && aj.includes('A logística vai avaliar'), 'Pedir ajuda: aviso de separação registrada');
+  // só a saída prova: nenhuma legenda afirma pronto/despachar sem a saída (a nota sozinha não prova nada)
+  for (const c of manifesto.capitulos) for (const t of c.texto) assert.ok(!/separado, conferido e despachado|já está pronto\./.test(t), t);
+  assert.ok(!/está separado, conferido e na expedição/.test(r) || /já desceu para a expedição/.test(r));
   // os nomes ditos no vídeo existem na tela
   const tela = ler('vendedoras.js') + ler('rastreio.js');
-  for (const t of ['Andamento do pedido', 'O que significa cada etapa', 'Última atualização', 'Atualizar acompanhamento', 'Nota fiscal emitida', 'Pronto para despacho']) assert.ok(tela.includes(t), t);
+  for (const t of ['Andamento do pedido', 'O que significa cada etapa', 'Última atualização', 'Atualizar acompanhamento', 'Nota fiscal emitida', 'Pronto para despacho', 'Na expedição', 'ainda não desceu para a expedição', 'Há separação registrada']) assert.ok(tela.includes(t) || ler('solicitacoes-store.js').includes(t) || ler('risco-hoje.js').includes(t) || ler('vendedoras-inicio.js').includes(t), t);
   assert.match(ler('rastreio.js'), /A nota foi emitida ' \+ quandoFoi/);
 });
 
