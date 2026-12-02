@@ -13,6 +13,10 @@ const Rastreio = require('./rastreio.js');
 const OBJ_CFG = 'distribuicao-config.json';
 const PERFIL = 'distribuicao';
 const ROTAS = new Set(['/api/distribuicao/estado', '/api/distribuicao/config', '/api/distribuicao/validar', '/api/distribuicao/previa', '/api/distribuicao/confirmar', '/api/distribuicao/reatribuir', '/api/distribuicao/pedido', '/api/distribuicao/andamento', '/api/distribuicao/acesso']);
+const DIAS_CARRY = 7;          // Andamento e aviso do Despacho: também olham os pedidos distribuídos nos 7 dias anteriores que ainda não estão prontos
+const DIAS_VISTOS = 9;         // janela (dias) dos arquivos de "visto" consultados
+const MAX_VISTOS_DIA = 5000, MAX_VISTO_LOTE = 200;
+const OBJ_VISTOS = (dia) => 'distribuicao-vistos-' + dia + '.json';
 const DIAS_BUSCA = 5;          // "com quem está o pedido": procura hoje e nos 5 dias anteriores
 const MAX_ALTERACOES = 50;
 const DIA_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -40,6 +44,43 @@ module.exports = function criar(d) {
   /* ---------- estado do dia ---------- */
   const arquivoDoDia = (dia) => S.nomeDoArquivo(dia);
   async function estadoDoDia(dia) { return S.normalizarDia(await d.objLoad(arquivoDoDia(dia)).catch((e) => { throw e; }), dia); }
+
+  /* Dias anteriores (carry-over): dias passados quase não mudam, então ficam 5 min em memória (o Andamento já confere o ETag a cada 5 min). */
+  const cacheAnteriores = new Map();
+  async function estadoAnterior(dia) {
+    const c = cacheAnteriores.get(dia);
+    if (c && Date.now() - c.at < 5 * 60 * 1000) return c.estado;
+    const estado = await estadoDoDia(dia);
+    cacheAnteriores.set(dia, { at: Date.now(), estado });
+    return estado;
+  }
+  /* Vínculos de hoje + os dos 7 dias anteriores que NÃO foram redistribuídos hoje (o do dia mais recente vale), marcados com deDia. Nada é gravado nem apagado. */
+  async function vinculosComAnteriores(dia, estadoHoje) {
+    const hojeE = estadoHoje || await estadoDoDia(dia), merged = Object.assign({}, hojeE.vinculos), versoes = [];
+    for (let i = 1; i <= DIAS_CARRY; i++) {
+      const e = await estadoAnterior(somaDias(dia, -i));
+      if (!Object.keys(e.vinculos).length) continue;
+      versoes.push(e.dia + ':' + e.versao);
+      for (const [ped, v] of Object.entries(e.vinculos)) if (v && v.sep && !Object.prototype.hasOwnProperty.call(merged, ped)) merged[ped] = Object.assign({}, v, { deDia: e.dia });
+    }
+    return { vinculos: merged, hoje: hojeE, assinatura: versoes.join(',') };
+  }
+
+  /* ---------- "visto" dos pedidos finalizados (arquivo por dia, só acrescenta) ---------- */
+  const cacheVistos = new Map();
+  async function vistosDoDia(dia) {
+    const c = cacheVistos.get(dia);
+    if (c && Date.now() - c.at < 60 * 1000) return c.itens;
+    const b = await d.objLoad(OBJ_VISTOS(dia)).catch(() => null);
+    const itens = b && Array.isArray(b.itens) ? b.itens : [];
+    cacheVistos.set(dia, { at: Date.now(), itens });
+    return itens;
+  }
+  async function vistos(dia) {
+    const set = new Set(); let n = 0;
+    for (let i = 0; i < DIAS_VISTOS; i++) for (const it of await vistosDoDia(somaDias(dia, -i))) { if (it && it.pedido) set.add(String(it.pedido)); n++; }
+    return { set, n };
+  }
 
   /* ---------- resposta com ETag (304 quando nada mudou) ---------- */
   function comEtag(req, res, chave, montar) {
@@ -317,10 +358,11 @@ module.exports = function criar(d) {
       if (pathname === '/api/distribuicao/andamento' && method === 'GET') {
         const snap = await d.loadSnapshot().catch(() => null), dia = hoje(), estado = await estadoDoDia(dia), cfg = await config();
         const sig = typeof d.saidaAssinatura === 'function' ? await Promise.resolve(d.saidaAssinatura()).catch(() => '') : '';
-        return comEtag(req, res, ['and', dia, estado.versao, baseEmDe(snap), cfg.versao, sig, Math.floor(Date.now() / 300000)].join('|'), async () => {
-          const saidas = typeof d.saidasDosPedidos === 'function' ? await Promise.resolve(d.saidasDosPedidos(Object.keys(estado.vinculos))).catch(() => new Map()) : new Map();
-          const r = C.andamento(estado.vinculos, snap, { agora: new Date(), cfg, saidas, nomeTransportadora: d.nomeTransportadora });
-          return Object.assign(r, { baseEm: baseEmDe(snap), semBase: !snap, versao: estado.versao, cortes: cfg.cortes });
+        const ant = await vinculosComAnteriores(dia, estado); // hoje + dias anteriores ainda pendentes (carry-over de até 7 dias)
+        return comEtag(req, res, ['and', dia, estado.versao, ant.assinatura, baseEmDe(snap), cfg.versao, sig, Math.floor(Date.now() / 300000)].join('|'), async () => {
+          const saidas = typeof d.saidasDosPedidos === 'function' ? await Promise.resolve(d.saidasDosPedidos(Object.keys(ant.vinculos))).catch(() => new Map()) : new Map();
+          const r = C.andamento(ant.vinculos, snap, { agora: new Date(), cfg, saidas, nomeTransportadora: d.nomeTransportadora });
+          return Object.assign(r, { baseEm: baseEmDe(snap), semBase: !snap, versao: estado.versao, cortes: cfg.cortes, diasAnteriores: DIAS_CARRY });
         });
       }
 
@@ -344,5 +386,71 @@ module.exports = function criar(d) {
     }
   }
 
-  return { tratar, config, vinculoDoPedido, efetiva, estadoDoDia, PERFIL };
+  /* ---------- aviso do Despacho: pedidos distribuídos que ficaram prontos (/api/despacho/finalizados) ----------
+   * Quem vê: administrador e quem tem o perfil "despacho". Só o administrador recebe o nome do separador; o Despacho vê pedido, horas e o dia da distribuição.
+   * Detectado a cada SC9 carregado: o ETag muda com a base, os vínculos, a saída e os "vistos"; sem mudança a resposta é 304.
+   * "Marcar como visto" só acrescenta (arquivo distribuicao-vistos-AAAA-MM-DD.json); o que já foi visto não volta. */
+  const ROTAS_DESPACHO = new Set(['/api/despacho/finalizados', '/api/despacho/finalizados/visto']);
+  const MAX_LISTA_DESPACHO = 200;
+  async function montarFinalizados(admin) {
+    const snap = await d.loadSnapshot().catch(() => null), dia = hoje();
+    const ant = await vinculosComAnteriores(dia), v = await vistos(dia);
+    const sig = typeof d.saidaAssinatura === 'function' ? await Promise.resolve(d.saidaAssinatura()).catch(() => '') : '';
+    const chave = ['fin', admin ? 'a' : 'd', dia, ant.hoje.versao, ant.assinatura, baseEmDe(snap), sig, v.n].join('|');
+    const calcular = async () => {
+      if (!snap) return { itens: [], total: 0, semBase: true, baseEm: '', admin };
+      const saidas = typeof d.saidasDosPedidos === 'function' ? await Promise.resolve(d.saidasDosPedidos(Object.keys(ant.vinculos))).catch(() => new Map()) : new Map();
+      const todos = C.finalizados(ant.vinculos, snap, { saidas, vistos: v.set, nomeTransportadora: d.nomeTransportadora });
+      const itens = todos.slice(0, MAX_LISTA_DESPACHO).map((f) => {
+        const r = { pedido: f.pedido, prontoEm: f.prontoEm, saiuEm: f.saiuEm, distribuidoDia: f.distribuidoDia };
+        if (admin) r.separador = f.separador;
+        return r;
+      });
+      return { itens, total: todos.length, semBase: false, baseEm: baseEmDe(snap), admin, _todos: todos.map((f) => ({ pedido: f.pedido, dia: f.distribuidoDia, prontoEm: f.prontoEm })) };
+    };
+    return { chave, calcular, dia };
+  }
+  async function tratarDespacho(req, res, pathname, method) {
+    if (!ROTAS_DESPACHO.has(pathname)) return false;
+    const sess = await d.exigir(req, res, ['admin', 'operador'], 'despacho');
+    if (!sess) return true;
+    const escrita = method === 'POST';
+    if (d.limite('despacho|fin|' + (escrita ? 'w|' : 'r|') + sess.usuario, escrita ? 60 : 240, 60 * 1000)) { d.sendJson(res, 429, { error: 'Muitas requisições em pouco tempo. Aguarde um instante.' }); return true; }
+    const admin = sess.role === 'admin';
+    try {
+      if (pathname === '/api/despacho/finalizados' && method === 'GET') {
+        const m = await montarFinalizados(admin);
+        return comEtag(req, res, m.chave, async () => { const r = await m.calcular(); delete r._todos; return r; });
+      }
+      if (pathname === '/api/despacho/finalizados/visto' && method === 'POST') {
+        res.setHeader('Cache-Control', 'no-store');
+        let corpo; try { corpo = (await d.readJsonBody(req)) || {}; } catch (e) { d.sendJson(res, 400, { error: e && e.message ? e.message : 'Corpo inválido.' }); return true; }
+        const pedidos = Array.isArray(corpo.pedidos) ? corpo.pedidos.map((x) => C.normalizarPedido(x)).filter(Boolean) : [];
+        if (corpo.todos !== true && !pedidos.length) { d.sendJson(res, 400, { error: 'Informe os pedidos a marcar como vistos.' }); return true; }
+        if (pedidos.length > MAX_VISTO_LOTE) { d.sendJson(res, 400, { error: 'No máximo ' + MAX_VISTO_LOTE + ' pedidos por vez.' }); return true; }
+        const m0 = await montarFinalizados(admin), r0 = await m0.calcular();
+        const atuais = new Map((r0._todos || []).map((f) => [f.pedido, f]));
+        const quer = corpo.todos === true ? [...atuais.keys()].slice(0, MAX_LISTA_DESPACHO * 2) : pedidos.filter((p) => atuais.has(p)); // só marca o que de fato está na lista de finalizados
+        if (quer.length) {
+          const dia = hoje(), em = new Date().toISOString();
+          await d.comFila('distribuicao-vistos', async () => {
+            const bruto = await (d.objLoadParaGravar ? d.objLoadParaGravar(OBJ_VISTOS(dia)) : d.objLoad(OBJ_VISTOS(dia))).catch(() => null);
+            const itens = bruto && Array.isArray(bruto.itens) ? bruto.itens.slice() : [];
+            const ja = new Set(itens.map((x) => x && x.pedido));
+            for (const p of quer) { if (ja.has(p) || itens.length >= MAX_VISTOS_DIA) continue; const f = atuais.get(p); itens.push({ pedido: p, em, por: String(sess.usuario || '').slice(0, 60), porNome: String(sess.nome || sess.usuario || '').slice(0, 60), distribuidoDia: f.dia, prontoEm: f.prontoEm }); }
+            await d.objSave(OBJ_VISTOS(dia), { v: 1, dia, itens });
+          });
+          cacheVistos.delete(dia);
+        }
+        const m1 = await montarFinalizados(admin), r1 = await m1.calcular(); delete r1._todos;
+        d.sendJson(res, 200, Object.assign({ ok: true, marcados: quer.length }, r1)); return true;
+      }
+      d.sendJson(res, 405, { error: 'método não permitido' }); return true;
+    } catch (e) {
+      console.error('Erro no aviso do Despacho:', e);
+      d.sendJson(res, 500, d.erroPublico(e, 'erro no aviso de pedidos finalizados')); return true;
+    }
+  }
+
+  return { tratar, tratarDespacho, config, vinculoDoPedido, efetiva, estadoDoDia, PERFIL };
 };

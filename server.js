@@ -646,6 +646,9 @@ SERVABLE.add("distribuicao-core.js");
 SERVABLE.add("distribuicao.css");
 SERVABLE.add("acessos-qualidade-ui.js");
 SERVABLE.add("desempenho-ui.js");
+SERVABLE.add("abas-extras.js");
+SERVABLE.add("abas-extras.css");
+SERVABLE.add("despacho-avisos.js");
 
 function serveStatic(req, res, urlPath) {
   // qualquer coisa fora da lista (inclusive rotas de navegação tipo /alguma-coisa)
@@ -662,10 +665,11 @@ function serveStatic(req, res, urlPath) {
     }
     // o vídeo "como usar" (pasta videos/, ver videos-servidor.js) só toca na página das vendedoras
     if (name === "vendedoras.html") cabecalhos["Content-Security-Policy"] += "; media-src 'self'";
-    if (name === "expedicao.html") {
-      // o Painel da Expedição abre DENTRO do SC9 (aba Recebimento Expedição), numa moldura da mesma origem
+    if (name === "expedicao.html" || name === "conferencia-erros.html") {
+      // o Painel da Expedição (aba Recebimento Expedição) e a aba Conferência de erros (Operação) abrem DENTRO do SC9, numa moldura da mesma origem: só 'self', nada externo. A Distribuição continua na página própria (não é embutida)
       if (!FRAMING_OK) cabecalhos["X-Frame-Options"] = "SAMEORIGIN";
       cabecalhos["Content-Security-Policy"] = cabecalhos["Content-Security-Policy"].replace("frame-ancestors 'none'", "frame-ancestors 'self'");
+      cabecalhos["Content-Security-Policy-Report-Only"] = cabecalhos["Content-Security-Policy"]; // o relatório global dizia frame-ancestors 'none' e acusava violação a cada abertura embutida
     }
     if (name === "conferencia-de-lotes.html" || name === "transferencia-de-lotes.html") {
       // essas duas páginas abrem DENTRO do SC9 (moldura da mesma origem): o X-Frame-Options DENY global as bloqueava ("recusou a se conectar")
@@ -3227,6 +3231,7 @@ async function handleApi(req, res, pathname) {
     return mapa;
   };
   if (pathname.startsWith("/api/distribuicao/") && await distribuicao().tratar(req, res, pathname, method)) return;
+  if (pathname.startsWith("/api/despacho/") && await distribuicao().tratarDespacho(req, res, pathname, method)) return; // aviso do Despacho: pedidos distribuídos que ficaram prontos (admin e perfil despacho)
   if (pathname === "/api/acessos-qualidade" && await acessosQualidade().tratar(req, res, pathname, method)) return;
   if (pathname.startsWith("/api/desempenho/") && await desempenho().tratar(req, res, pathname, method)) return;
   if (pathname.startsWith("/api/gestao/") && await gestao().tratar(req, res, pathname, method, { prioridadesLinhas: async () => { await fecharPrioridadesDespachadas(); return prioridadesLinhas(); }, situacoes: situacoesDePrioridades })) return;

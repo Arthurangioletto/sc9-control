@@ -6,6 +6,8 @@
   'use strict';
   const C = root.Central, K = root.ErrosCore, h = C.h, ic = C.icone;
   const $raiz = root.document.getElementById('raiz');
+  // Dentro do SC9 (aba Conferência de erros, moldura da mesma origem: ?embed=1): sem a faixa da marca; a sessão, o nome e o Sair são os do SC9.
+  if (new root.URLSearchParams(root.location.search).get('embed') === '1') root.document.body.classList.add('embed');
   const CAB = { 'Content-Type': 'application/json', 'X-SC9-App': '1' };
   const est = {
     sessao: null, eu: null, aba: 'conferir', login: { usuario: '', senha: '', erro: '', entrando: false },
@@ -498,5 +500,5 @@
     else if (idFoco) { const e = root.document.getElementById(idFoco); if (e && e.focus) { e.focus({ preventScroll: true }); if (pos != null && e.setSelectionRange && e.type !== 'date' && e.type !== 'number') { try { e.setSelectionRange(pos, pos); } catch (x) { /* tipo sem seleção */ } } } }
   }
   root.setTimeout(async () => { await carregarSessao(); if (est.eu) abaInicial(); desenhar(); }, 0);
-  root.ErrosUI = { est, buscar, desenhar }; // usado só nos testes de tela
+  root.ErrosUI = { est, buscar, desenhar, focar: () => { if (est.aba === 'conferir' && inputPedido && inputPedido.isConnected) inputPedido.focus({ preventScroll: true }); } }; // usado só nos testes de tela
 })(window);

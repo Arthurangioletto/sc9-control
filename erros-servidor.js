@@ -1,6 +1,7 @@
 /* Medição de erros de separação: rotas /api/erros/* e a gravação (um arquivo por dia: erros-separacao-AAAA-MM-DD.json).
  * Quem pode o quê (regra do Arthur: quem LANÇA só lança; quem ANALISA é só o administrador):
- *   - LANÇAR (bipar o pedido, itens e lotes, marcar o erro, concluir, ajuste do próprio lançamento): administrador ou o acesso "conferencia_erros" (perfil do servidor; o bundle.js não o conhece, como "gestao_setor").
+ *   - LANÇAR (bipar o pedido, itens e lotes, marcar o erro, concluir, ajuste do próprio lançamento): administrador, quem tem o acesso "Saída p/ Expedição" (perfil "saida": a aba Conferência de erros aparece ao lado dela, sem concessão separada)
+ *     ou o perfil "conferencia_erros" (mantido por compatibilidade; o bundle.js não o conhece, como "gestao_setor").
  *     Esse perfil nunca recebe resultado agregado, taxa, meta, ranking, nome de separador nem o histórico do pedido;
  *   - TUDO o que é leitura de resultado (painel "Qualidade da separação", pedidos com erro, metas e semáforo, configuração, histórico do pedido, quem confere): SÓ o administrador.
  *     Nenhum outro perfil interno (inclusive "Ocorrências", "geral" e "distribuicao") entra nessas rotas. Vendedora nunca passa: ela não tem sessão aqui.
@@ -64,7 +65,7 @@ module.exports = function criar(d) {
   const ehAdmin = (s) => s.role === 'admin';
   const tem = (s, p) => ehAdmin(s) || (s.perfis || []).includes(p);
   const papeis = (s) => ({
-    registrar: tem(s, PERFIL), descer: tem(s, 'saida'),
+    registrar: tem(s, PERFIL) || tem(s, 'saida'), descer: tem(s, 'saida'), // lança quem tem "Conferência de erros" (compatibilidade) ou a aba "Saída p/ Expedição": a aba aparece ao lado dela
     // tudo abaixo é só do administrador: resultados, metas, nomes de separador e histórico do pedido
     painel: ehAdmin(s), config: ehAdmin(s), verSeparador: ehAdmin(s), historico: ehAdmin(s)
   });

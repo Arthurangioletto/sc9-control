@@ -141,6 +141,30 @@ O sistema possui administrador e usuários com combinações dos perfis `geral`,
 - A recuperação de posição anterior é uma ação administrativa e preserva os achados e observações.
 - Filtros de análise delimitam consultas e exportações; não representam uma substituição da base completa.
 
+## Onde fica cada tela (Operação)
+
+| Tela | Onde aparece | Quem vê | O que faz |
+| --- | --- | --- | --- |
+| **Conferência de erros** | Dentro do SC9, em **Operação**, logo abaixo (menu lateral) ou ao lado (barra de abas) de **Saída p/ Expedição** | Administrador, **quem tem o acesso à Saída p/ Expedição** e, por compatibilidade, o perfil `conferencia_erros` | Lançar a conferência: bipar o pedido, ver itens e lotes, marcar o erro e concluir. Quem só lança não vê nome de separador, taxas, ranking nem metas. |
+| **Distribuição** | Página própria `/distribuicao.html` (como sempre). No fim da **Operação** há apenas um atalho (menu lateral e barra de abas) que abre essa página | Administrador e perfil `distribuicao` | Distribuir os pedidos entre os separadores, acompanhar a fila e o andamento do dia. |
+| **Qualidade da separação**, **Desempenho por separador**, **Metas e acessos** | Subabas dentro da aba **Conferência de erros** | **Somente administrador** (não aparecem para os demais; as rotas respondem 401/403) | Análise da medição de erros, desempenho, metas e acessos. |
+| **Pedidos distribuídos finalizados** (aviso) | No topo da área de **Despacho** (aba **Recebimento Expedição**), com selo de quantidade no item | Administrador e quem tem o perfil `despacho` | Avisa quando um pedido distribuído fica pronto. Ver *Aviso do Despacho* abaixo. |
+
+**Como o acesso é concedido.**
+- **Conferência de erros:** não precisa de concessão própria. Basta marcar, na tela **Acessos** (Administração), a caixa de acesso à **Saída p/ Expedição**: a pessoa passa a ver a aba Conferência de erros ao lado, só para lançar. O perfil `conferencia_erros` continua válido e pode ser dado a quem precisa só da Conferência, sem a Saída.
+- **Distribuição:** o administrador marca a pessoa no painel **Acessos de Distribuição e Conferência** (dentro da página da Distribuição, em "Capacidade e histórico"). Na tela **Acessos** há um aviso com o botão que abre direto esse painel. A caixa não foi acrescentada ao formulário de perfis da tela **Acessos** porque ele faz parte do `bundle.js`, que não é alterado (o teste de hash prova que o SC9 não muda).
+- A tela **Acessos** preserva os perfis `distribuicao` e `conferencia_erros` ao salvar.
+
+**Como funciona por baixo.** O script `abas-extras.js` (carregado pelo `index.html` antes do `bundle.js`) consulta `/api/session`, acrescenta os itens ao menu (via `navigation.js`) ou à barra de abas do operador e abre `/conferencia-erros.html?embed=1` em um quadro (`iframe`) da mesma origem. O quadro é criado na primeira abertura e mantido ao trocar de aba, então o que foi digitado ou bipado não se perde. O servidor só permite embutir essa página (e o Painel da Expedição, que já era assim) na própria origem (`frame-ancestors 'self'` e `X-Frame-Options: SAMEORIGIN`); o app principal, a Distribuição e as demais páginas continuam bloqueados para embutir. Nada de endereço externo foi acrescentado.
+
+### Aviso do Despacho: pedidos distribuídos finalizados
+
+- **O que é.** Quando um pedido distribuído na Distribuição fica **pronto** (separado e conferido, segundo o SC9 carregado; ou com saída registrada) e ainda não foi despachado, ele aparece em um quadro **Pedidos distribuídos finalizados** no topo da área de Despacho (aba **Recebimento Expedição**), com o pedido, a **hora em que ficou pronto**, se já **saiu** para a expedição e o dia da distribuição. O item **Recebimento** do menu (e da barra de abas) ganha um selo com a quantidade.
+- **Quem vê.** Administrador e quem tem o perfil `despacho` (quem só tem `recebimento`, `exp_*` ou outro perfil não vê). **O nome do separador só aparece para o administrador**: o servidor nem envia o nome ao Despacho.
+- **Marcar como visto.** Botão por pedido e "Marcar todos como vistos". O visto é gravado em `distribuicao-vistos-AAAA-MM-DD.json` (um arquivo por dia, só acrescenta: quem marcou, quando, dia da distribuição e hora em que ficou pronto) e vale para todos: o pedido visto não volta.
+- **Quando é detectado.** A cada SC9 carregado (também com nova saída ou novo vínculo). Rota `GET /api/despacho/finalizados` com ETag/304; a tela consulta a cada 2 minutos só com a aba do navegador visível. Sem SC9 carregado a lista vem vazia. Rotas: 401 sem sessão, 403 para quem não é administrador nem `despacho`.
+- **Janela.** Pedidos distribuídos hoje e nos 7 dias anteriores. Pedido já despachado, bloqueado, de outro armazém ou fora da base não entra.
+
 ## Validação
 
 Para executar a suíte automatizada disponível:
@@ -168,6 +192,8 @@ sc9-control/
 ├── server.js                  # HTTP, autenticação, permissões e persistência
 ├── storage.js                 # Utilitários de armazenamento
 ├── navigation.js / .css       # Navegação e componentes visuais compartilhados
+├── abas-extras.js / .css      # Aba Conferência de erros e atalho da Distribuição na Operação (sem alterar o bundle)
+├── despacho-avisos.js         # Quadro "Pedidos distribuídos finalizados" na área de Despacho
 ├── operation-*.js             # Apresentação das telas operacionais
 ├── inventory-*.js             # Integridade e apresentação do cadastro
 ├── stock-*.js                 # Posição e importação de saldos
@@ -205,10 +231,10 @@ O [registro técnico anterior](docs/registro-tecnico-anterior.md) preserva integ
 
 ## Medição de erros de separação
 
-Aba **Conferência de erros**, ao lado da Saída para expedição (atalho no menu e página própria `/conferencia-erros.html`). O conferente bipa o pedido, vê todos os itens com o **lote** ao lado, marca o item onde está o erro e conclui (o conferente só lança: não vê nome de separador, taxas, ranking nem metas). **A análise é só do administrador**: painel **Qualidade da separação**, **Desempenho por separador**, metas e exportações. Análise, cobertura dos dados do SC9 e parecer: `docs/erros-separacao-analise.md`.
+Aba **Conferência de erros**, ao lado da Saída para expedição, dentro da Operação (ver *Onde fica cada tela*; a página `/conferencia-erros.html` continua abrindo direto). O conferente bipa o pedido, vê todos os itens com o **lote** ao lado, marca o item onde está o erro e conclui (o conferente só lança: não vê nome de separador, taxas, ranking nem metas). **A análise é só do administrador**: painel **Qualidade da separação**, **Desempenho por separador**, metas e exportações. Análise, cobertura dos dados do SC9 e parecer: `docs/erros-separacao-analise.md`.
 
 ### Passo a passo do conferente
-1. Entre com o seu usuário do SC9 (precisa do acesso de conferência) e abra **Conferência de erros**. O campo de bipagem já fica ativo: leia o código de barras (ou digite/cole o número) e dê Enter.
+1. Entre com o seu usuário do SC9 (quem tem a Saída para expedição já vê a aba) e abra **Conferência de erros**, ao lado da Saída. O campo de bipagem já fica ativo: leia o código de barras (ou digite/cole o número) e dê Enter.
 2. Aparecem o cabeçalho (pedido, cliente, armazém, linhas, peças, conferente do SC9, fim do pick) e a tabela de itens com **produto, descrição, quantidade e lote** (só o administrador vê também o separador da linha).
 3. No item com problema, toque no quadrado **Erro**. Escolha o tipo (produto trocado/item errado, quantidade a menos, quantidade a mais, lote errado, avaria/embalagem, falta de item, outro), as **peças divergentes** e, se quiser, uma observação. É possível adicionar mais de um erro na mesma linha.
 4. Conclua: **Conferido sem erros** (conta como pedido conferido sem erro) ou **Conferido com N erro(s)**. Depois de concluído o registro **não muda**. Se for preciso corrigir ou complementar, use **Registrar ajuste**, com justificativa; o original continua guardado e o ajuste é somado a ele.
@@ -247,7 +273,7 @@ Filtros de período (atalhos 7/30 dias e mês), armazém, separador e conferente
 Dentro da aba (e na lista de pedidos com erro): separador e conferente de cada linha, horários (liberação, início/fim do pick, conferência), saída p/ Expedição, despacho, nota e o registro de erros. Só perfis internos. O número da linha é a ordem na base (o parser não guarda o item do Protheus).
 
 ### Perfis, limites e dados
-* `conferencia_erros` (conferente): concedido pelo administrador no painel único **Acessos de Distribuição e Conferência** (aba Metas e acessos, ou aba Capacidade e histórico da Distribuição); o bundle não o conhece e a tela de Acessos o preserva. **Medição de erros = só administrador**: o perfil `conferencia_erros` fica restrito à tela de lançamento (bipar, itens e lotes, tique de erro, concluir) e ao atalho; painel, Pareto, taxas, metas, semáforo, ranking, configuração, exportações, histórico e todas as rotas de leitura/estatística (`/api/erros/painel`, `/lista`, `/historico`, `/config`, `/acessos` e `/api/desempenho/*`) respondem 401 sem sessão e 403 para qualquer outro perfil (inclusive `geral`, `distribuicao` e a liderança com acesso "Ocorrências"). Conferente não vê nome de separador nem resultados. Vendedora nunca vê a aba nem nomes de separador ou conferente. Concessões e retiradas ficam na auditoria (`acessos-qualidade-auditoria.json`).
+* Lança a conferência: administrador, quem tem a aba **Saída p/ Expedição** (perfil `saida`, sem concessão separada) e o perfil `conferencia_erros` (compatibilidade; para quem precisa só da Conferência). `conferencia_erros` é concedido pelo administrador no painel único **Acessos de Distribuição e Conferência** (aba Metas e acessos, ou aba Capacidade e histórico da Distribuição); o bundle não o conhece e a tela de Acessos o preserva. **Medição de erros = só administrador**: o perfil `conferencia_erros` fica restrito à tela de lançamento (bipar, itens e lotes, tique de erro, concluir) e ao atalho; painel, Pareto, taxas, metas, semáforo, ranking, configuração, exportações, histórico e todas as rotas de leitura/estatística (`/api/erros/painel`, `/lista`, `/historico`, `/config`, `/acessos` e `/api/desempenho/*`) respondem 401 sem sessão e 403 para qualquer outro perfil (inclusive `geral`, `distribuicao` e a liderança com acesso "Ocorrências"). Conferente não vê nome de separador nem resultados. Vendedora nunca vê a aba nem nomes de separador ou conferente. Concessões e retiradas ficam na auditoria (`acessos-qualidade-auditoria.json`).
 * Dados em `erros-separacao-AAAA-MM-DD.json` (um por dia, só acrescenta), `erros-separacao-config.json` e `erros-separacao-dias.json`. Rotas `/api/erros/*` com ETag/304, sem polling, limites de taxa e gravação em fila.
 * Se existir `distribuicao-AAAA-MM-DD.json` (aba Distribuição), o separador designado é mostrado e guardado; nada depende dele.
 * **Fica para depois:** arquivamento mensal, foto do erro, comparação designado × separador do SC9, nº do item e Qt Conf. Rea (exigem mudar o parser do SC9, decisão do líder), alertas por tendência.
@@ -906,7 +932,7 @@ E-mail, WhatsApp e rastreio de transportadora: **não ligados** (nada externo). 
 
 O líder logístico bipa **todos** os pedidos do dia, escolhe quais separadores estão trabalhando e o sistema **divide** os pedidos entre eles, de forma equilibrada, e **vincula** cada pedido a um separador. Assim passa a ser possível responder "com quem está o pedido?". Análise completa e parecer de viabilidade: `docs/distribuicao-analise.md`.
 
-**Onde fica.** Página própria (`/distribuicao.html`), com login próprio, como o Fechamento do dia. Não há aba nova dentro do SC9, porque o `bundle.js` não é alterado (o teste de hash prova que o SC9 não muda). Há atalhos na Expedição (botão "Distribuição"), na Central de prioridades e na tela "Separador do dia".
+**Onde fica.** Página própria (`/distribuicao.html`), com login próprio, como o Fechamento do dia (administrador e perfil `distribuicao`). Há um atalho no fim da **Operação** do SC9 (ver *Onde fica cada tela*), além dos atalhos na Expedição, na Central de prioridades e na tela "Separador do dia". O `bundle.js` não é alterado (o teste de hash prova que o SC9 não muda).
 
 **Como usar (passo a passo)**
 1. Entrar em `/distribuicao.html`. A aba **Distribuir** abre com o campo de bipagem.
@@ -943,6 +969,8 @@ O líder logístico bipa **todos** os pedidos do dia, escolhe quais separadores 
 - **Sem separador designado:** pedidos Cambuci liberados nos últimos 5 dias, sem fim de pick, sem bloqueio e fora da distribuição de hoje.
 - **Atualização automática:** a tela mostra "SC9 de HH:MM" e avisa se o SC9 tem mais de 2 h em horário de trabalho (segunda a sexta, 06:00 às 19:00). Ela consulta a rota `GET /api/distribuicao/andamento` (mesmo snapshot, ETag e 304) a cada **90 s**, só com a aba visível, e ao voltar para a aba se passaram mais de 30 s; novo SC9 carregado = números novos sem recarregar. Botão **Atualizar** força a leitura. Nenhum arquivo novo do SC9 e nenhuma leitura do snapshot inteiro no navegador.
 - **"Com quem está o pedido?"** também mostra a etapa (separado, conferido, saiu, pronto, bloqueado). Em campo vazio, **Enter** com lista e separadores marcados gera a prévia.
+
+**Pedidos de dias anteriores no Andamento (carry-over).** O que foi bipado e vinculado não é apagado nem zerado na virada do dia (os vínculos ficam em `distribuicao-AAAA-MM-DD.json`, só acrescentando). O **Andamento do dia** passa a incluir, além de hoje, os pedidos distribuídos nos **7 dias anteriores que ainda não estão finalizados**, marcados como "de DD/MM" e contados em "distribuídos (hoje + dias anteriores pendentes)". Um pedido redistribuído hoje aparece uma vez, com o separador de hoje; o de dia anterior só entra se está na base do SC9, é de Cambuci e sem bloqueio; ao ficar pronto (separado e conferido) sai da lista de pendentes. O ETag acompanha a versão dos dias anteriores, então continua dando 304 quando nada muda. Quando um pedido distribuído fica pronto, o Despacho é avisado (ver *Aviso do Despacho*).
 
 **Desempenho por separador (só administrador).** Aba dentro da página **Conferência de erros** (rota `GET /api/desempenho/painel?dias=&peso=`, só administrador: 401 sem sessão, 403 para qualquer outro perfil, inclusive `distribuicao` e `conferencia_erros`; a CSV sai pela mesma tela). Nada disso aparece para separadores, conferentes, vendedoras ou outros perfis da Distribuição.
 - **Por pessoa e por dia:** pedidos, linhas e **volume**. O SC9 **não tem campo de volumes** (o parser não guarda embalagens/volumes; só a Expedição registra volumes à mão), então **volume = peças liberadas**, dito na tela e no PR. Se o campo passar a existir, basta trocar a fonte do volume.
