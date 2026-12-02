@@ -4,8 +4,8 @@
     {
       "id": "cadastro",
       "titulo": "Como fazer o seu cadastro",
-      "arquivo": "01-cadastro-v3.mp4",
-      "duracao": 29.1,
+      "arquivo": "01-cadastro-v4.mp4",
+      "duracao": 28.7,
       "data": "2026-12-01",
       "texto": [
         "O cadastro é opcional. Para fazer, toque em Entrar, no alto da tela.",
@@ -18,22 +18,27 @@
     {
       "id": "acompanhar",
       "titulo": "Acompanhar um pedido",
-      "arquivo": "02-acompanhar-v3.mp4",
-      "duracao": 33.0,
+      "arquivo": "02-acompanhar-v4.mp4",
+      "duracao": 58.6,
       "data": "2026-12-01",
       "texto": [
         "Para acompanhar um pedido, digite o número e toque em Consultar pedido.",
-        "A tela mostra a situação do pedido e as oito etapas.",
+        "Aparecem o número do pedido e, em destaque, a situação dele.",
+        "As etapas aparecem em ordem, pelo horário em que aconteceram.",
         "Em verde, a etapa já terminou. Em azul, está em andamento. Em cinza, ainda não aconteceu.",
+        "Sob cada etapa, uma frase explica o que ela significa.",
+        "No computador, essas frases também ficam em O que significa cada etapa.",
+        "No fechamento do mês, a nota pode ser emitida antes da separação. Ela aparece logo depois de Recebido.",
+        "O aviso lembra que o pedido ainda precisa ser separado, conferido e despachado.",
         "Em Última atualização, você vê a hora do dado. Toque em Atualizar acompanhamento para buscar de novo.",
-        "Em Mais opções, está a mensagem pronta para a cliente. Toque em Copiar mensagem para a cliente e cole no WhatsApp."
+        "Em Mais opções, toque em Copiar mensagem para a cliente e cole no WhatsApp."
       ]
     },
     {
       "id": "prioridade",
       "titulo": "Solicitar prioridade",
-      "arquivo": "03-prioridade-v3.mp4",
-      "duracao": 33.4,
+      "arquivo": "03-prioridade-v4.mp4",
+      "duracao": 33.8,
       "data": "2026-12-01",
       "texto": [
         "Quando o pedido precisa de pressa, toque em Solicitar prioridade.",
@@ -46,8 +51,8 @@
     {
       "id": "o-que-voce-precisa",
       "titulo": "Pedir ajuda",
-      "arquivo": "04-o-que-voce-precisa-v3.mp4",
-      "duracao": 30.3,
+      "arquivo": "04-o-que-voce-precisa-v4.mp4",
+      "duracao": 30.2,
       "data": "2026-12-01",
       "texto": [
         "Na aba Pedir ajuda, digite o número do pedido. Se forem vários, cole todos os números de uma vez.",
@@ -60,8 +65,8 @@
     {
       "id": "transferencia",
       "titulo": "Transferência de peças",
-      "arquivo": "05-transferencia-v3.mp4",
-      "duracao": 27.5,
+      "arquivo": "05-transferencia-v4.mp4",
+      "duracao": 27.4,
       "data": "2026-12-01",
       "texto": [
         "Em Transferência e estoque, escolha a filial e o armazém de origem e de destino.",
@@ -74,7 +79,7 @@
     {
       "id": "minhas",
       "titulo": "Minhas solicitações",
-      "arquivo": "06-minhas-v3.mp4",
+      "arquivo": "06-minhas-v4.mp4",
       "duracao": 28.0,
       "data": "2026-12-01",
       "texto": [
@@ -88,8 +93,8 @@
     {
       "id": "conversa-e-anexos",
       "titulo": "Conversa e anexos",
-      "arquivo": "07-conversa-e-anexos-v3.mp4",
-      "duracao": 20.5,
+      "arquivo": "07-conversa-e-anexos-v4.mp4",
+      "duracao": 20.7,
       "data": "2026-12-01",
       "texto": [
         "Se aparece Aguardando você, a logística fez uma pergunta. Responda dentro da conversa.",
@@ -100,8 +105,8 @@
     {
       "id": "consultar-bloqueado",
       "titulo": "Consultar um pedido bloqueado",
-      "arquivo": "08-consultar-bloqueado-v3.mp4",
-      "duracao": 29.9,
+      "arquivo": "08-consultar-bloqueado-v4.mp4",
+      "duracao": 29.7,
       "data": "2026-12-01",
       "texto": [
         "O bloqueio só aparece quando você digita o número do pedido e toca em Consultar pedido.",
@@ -114,14 +119,15 @@
     {
       "id": "retirada-e-prazo",
       "titulo": "Retirada e prazo de hoje",
-      "arquivo": "09-retirada-e-prazo-v3.mp4",
-      "duracao": 22.9,
+      "arquivo": "09-retirada-e-prazo-v4.mp4",
+      "duracao": 27.9,
       "data": "2026-12-01",
       "texto": [
         "Quando o pedido é de retirada e já está pronto, aparece o aviso Pronto para retirar.",
         "Para avisar a cliente, abra Mais opções e copie a mensagem pronta.",
         "Quando o pedido pode não sair hoje, aparece o aviso Atenção ao prazo de hoje.",
-        "Quando o pedido já está pronto para despacho, a tela mostra a saída provável: hoje, na coleta."
+        "Quando o pedido está separado, conferido e na expedição, com nota fiscal, aparece Pronto para despacho.",
+        "Ele aguarda a coleta da transportadora, após as 18h."
       ]
     }
   ]

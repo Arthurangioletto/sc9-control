@@ -8,6 +8,8 @@ const RAIZ = path.join(__dirname, '..', '..');
 const SAIDA = path.resolve(process.argv[2] || path.join(os.tmpdir(), 'sc9-quadros'));
 const horas = (n) => new Date(Date.now() - n * 36e5).toISOString();
 const dias = (n, h = 12) => { const d = new Date(Date.now() - n * 864e5); d.setUTCHours(h, 10, 0, 0); return d.toISOString(); };
+// nota do faturamento em lote: o dia 28 (ou depois) mais recente, às 18:32 em São Paulo; o pedido chegou 3 horas antes e a nota saiu ANTES da separação
+const notaLote = (() => { const d = new Date(Date.now() - 864e5); while (d.getUTCDate() < 28) d.setUTCDate(d.getUTCDate() - 1); d.setUTCHours(21, 32, 0, 0); return d; })();
 const pedido = (o) => Object.assign({ armazem: 'Cambuci', nf: '', cliente: '001', dt: dias(1), dtLiberacaoHora: dias(1), qt: 5, itens: 2, status: 'Pendente', transportadora: '4', separador: '', conferente: '' }, o);
 const BASE = {
   orders: [
@@ -20,10 +22,12 @@ const BASE = {
     pedido({ pedido: '900105', nome: 'CLINICA SORRISO EXEMPLO', transportadora: '5', nf: '700002', status: 'Liberado', dt: horas(6), dtLiberacaoHora: horas(6), pickStart: horas(5), pickEnd: horas(4), confStart: horas(3), confEnd: horas(2), separador: 'EQUIPE', conferente: 'EQUIPE' }),
     // Brasil com nota e já na expedição: provável saída hoje, na coleta
     pedido({ pedido: '900106', nome: 'ODONTO CENTRAL EXEMPLO', transportadora: '2', nf: '700003', status: 'Liberado', dt: horas(6), dtLiberacaoHora: horas(6), pickStart: horas(5), pickEnd: horas(4), confStart: horas(3), confEnd: horas(2), separador: 'EQUIPE', conferente: 'EQUIPE' }),
+    // faturamento do fechamento do mês: nota emitida ANTES de separar (o pedido ainda está aguardando a separação)
+    pedido({ pedido: '900108', nome: 'CLINICA FECHAMENTO EXEMPLO', nf: '700004', status: 'Liberado', dt: new Date(+notaLote - 3 * 36e5).toISOString(), dtLiberacaoHora: new Date(+notaLote - 3 * 36e5).toISOString() }),
     // bloqueio PARCIAL: uma parte anda, a outra está bloqueada por crédito
     pedido({ pedido: '900107', nome: 'CLINICA PARCIAL EXEMPLO', dt: horas(3), dtLiberacaoHora: horas(3) })
   ],
-  faturamento: [['700001', dias(1, 17)], ['700002', horas(2)], ['700003', horas(2)]], entregaInfo: [], valores: [], items: [], warehousesPresent: ['Cambuci'], cutoff: new Date().toISOString().slice(0, 10),
+  faturamento: [['700001', dias(1, 17)], ['700002', horas(2)], ['700003', horas(2)], ['700004', notaLote.toISOString()]], entregaInfo: [], valores: [], items: [], warehousesPresent: ['Cambuci'], cutoff: new Date().toISOString().slice(0, 10),
   itemNames: [['999001', 'PRODUTO DE EXEMPLO RESINA A2'], ['999002', 'PRODUTO DE EXEMPLO RESINA A3'], ['999003', 'PRODUTO DE EXEMPLO BROCA 2MM']],
   saldoPorLote: [['LT-TESTE1', { itens: [{ arm: '01', produto: '999001', saldo: 40 }, { arm: 'BH', produto: '999001', saldo: 6 }] }], ['LT-TESTE2', { itens: [{ arm: '01', produto: '999002', saldo: 12 }] }]],
   bloqueioPorPedido: [
@@ -89,10 +93,21 @@ const BASE = {
   await abrir();
   await foto('a1', '.landing form', '.landing');
   await consultar('900101');
-  await foto('a2', '.ped-tempo', '.ped-situacao');
-  await foto('a3', '.ped-atualizado', '.ped-atualizado', false, '.ped-acoes');
+  await foto('a2', '.ped-topo', '.ped-card', false, '.ped-situacao');
+  await foto('a3', '.ped-tempo-tit', '.ped-tempo-tit', false, '.ped-passo:nth-child(2)');
+  // cores: a última etapa verde, a azul (atual) e a primeira cinza
+  await page.evaluate(() => { const f = [...document.querySelectorAll('.ped-passo.feita')].pop(), c = document.querySelector('.ped-passo.pendente'); f.id = 'v-feita'; c.id = 'v-pendente'; });
+  await foto('a4', '#v-feita', '.ped-passo.atual', true, '#v-pendente');
+  await foto('a5', '.ped-passo.atual .ped-passo-n', '.ped-passo.atual', true);
+  // faturamento do fechamento do mês: a nota sai antes da separação
+  await consultar('900108');
+  await page.evaluate(() => { const n = [...document.querySelectorAll('.ped-passo')].find((e) => /Nota fiscal emitida/.test(e.textContent)); n.id = 'v-nota'; });
+  await foto('a6', '#v-nota', '.ped-passo:nth-child(1)', false, '.ped-passo:nth-child(1)');
+  await foto('a7', '.ped-aviso-nota', '.ped-aviso-nota', true);
+  await consultar('900101');
+  await foto('a8', '.ped-atualizado', '.ped-atualizado', false, '.ped-acoes');
   await maisOpcoes();
-  await foto('a4', '.ped-msg');
+  await foto('a9', '.ped-msg');
 
   /* 2. Solicitar prioridade e acompanhar a resposta */
   await consultar('900101');
