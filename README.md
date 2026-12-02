@@ -877,37 +877,11 @@ O líder logístico bipa **todos** os pedidos do dia, escolhe quais separadores 
 - Métrica: **média diária** de cada separador na janela (mínimo de 3 dias trabalhados para entrar no ranking). O ranking é feito separadamente por peças e por linhas.
 - **Padrão para todos = média do top 3** (peças e linhas, cada uma com o seu top 3). **Meta** = essa média; **teto** = **+10%** (documentado também como o melhor dia do top 3, mostrado ao lado para comparação).
 - Cada separador pode ter capacidade própria (**Ajustar**) ou voltar a usar a média dele/dela. O botão **Recalcular pelo histórico** reaplica a regra com a janela escolhida (padrão 30 dias úteis). Sem nenhum histórico, o sistema parte de 800 peças / 350 linhas (teto 400), só até haver dados.
-- O ranking completo aparece na aba "Capacidade e histórico". Para o arquivo SC9 de 30/11/2026 (janela de 30 dias úteis, de 21/10 a 30/11), o resultado é:
-
-| # | Separador | Peças/dia | Linhas/dia | Dias |
-|---|---|---|---|---|
-| 1 | THIAGO JESUS | 1.391 | 139 | 20 |
-| 2 | DANILO FRANCISCO DA CONCEICAO | 1.085 | 346 | 20 |
-| 3 | ANDREA FELIPE | 868 | 222 | 15 |
-| 4 | LUIS CARLOS DE OLIVEIRA | 833 | 184 | 15 |
-| 5 | EDMILSON BENTO DE SOUZA JUNIOR | 743 | 222 | 7 |
-| 6 | ARTHUR SOUZA DE OLIVEIRA | 595 | 184 | 13 |
-| 7 | ELIAS EMANUEL | 571 | 138 | 19 |
-| 8 | JOAO VICTOR CALHEIROS | 508 | 92 | 16 |
-| 9 | SERGIO.CARLOS | 475 | 152 | 17 |
-| 10 | THAINARA BORDINASSI ROMERO | 418 | 125 | 19 |
-| 11 | PAULO GUILHERME | 373 | 104 | 7 |
-| 12 | ARTHUR DE SOUSA ANGIOLETTO | 314 | 113 | 6 |
-| 13 | DANIEL LUCAS VENTURA | 272 | 51 | 3 |
-| 14 | MARIA COSTA | 200 | 49 | 9 |
-| 15 | ANA RITA LINO CRAVO MIRANDA | 173 | 44 | 11 |
-| 16 | CARLA AVELINO | 168 | 61 | 18 |
-| 17 | VICTOR SAMUEL | 104 | 37 | 6 |
-| 18 | ADRIANO ALVES PEIXOTO | 25 | 5 | 8 |
-| 19 | THIAGO OLIVEIRA | 23 | 4 | 5 |
-
-(Fora do ranking, por terem menos de 3 dias: Rafael Santana Matias, Paulo Ricardo Gomes Oliveira, Thiago Jesus do Nascimento e Tabata Melissa.)
-
-  - **Top 3 por peças** (Thiago Jesus, Danilo, Andrea): média **1.115 peças/dia**, teto 1.227.
-  - **Top 3 por linhas** (Danilo, Andrea, Edmilson): média **263 linhas/dia**, teto 290.
+- O ranking completo (por pessoa) aparece só na aba "Capacidade e histórico", dentro do sistema; ele **não** é registrado aqui porque este repositório é público e o ranking traz nomes e produção de pessoas. Com o SC9 de 30/11/2026 (janela de 30 dias úteis, 21/10 a 30/11, só Cambuci):
+  - **Top 3 por peças:** média **1.115 peças/dia**, teto 1.227.
+  - **Top 3 por linhas:** média **263 linhas/dia**, teto 290.
   - Média de todos os separadores: 410 peças e 104 linhas por dia.
-  - **Diferença para a conferência feita à mão** (Thiago 1.521 e top 3 de 1.158 peças): ela inclui 2.605 peças do armazém "2" em 27/11, que não é o Cambuci e por isso a distribuição não conta. O domingo 29/11 (3.006 peças) também fica de fora pela regra de dias úteis. Edmilson 743 contra 745 e 222 contra 223 é só arredondamento. Linhas e peças não andam juntas (Thiago é o 1º em peças e só o 7º em linhas), por isso são duas restrições.
-  - Estes números têm nomes e produção de pessoas; é dado interno.
+  - Diferença para a conferência feita à mão: ela inclui 2.605 peças do armazém "2" em 27/11 (não é Cambuci) e o domingo 29/11, que a regra de dias úteis exclui. Linhas e peças não andam juntas (quem lidera em peças não lidera em linhas), por isso são duas restrições.
 
 **Produtividade extra (leve)**: planejado × efetivamente separado por pessoa (a partir da saída/fim de separação do próprio SC9, sem coleta nova); alerta de carga acima da capacidade; alerta de pedidos perto do prazo sem separador; redistribuição quando alguém falta; horário estimado de término (só quando há ritmo histórico suficiente: mediana de peças e linhas por hora em dias com 2h ou mais e pelo menos 3 desses dias).
 
