@@ -358,7 +358,7 @@ Cada pedido em atraso gravado na exportação leva também (campo extra da linha
 
 ### Painel executivo do Histórico de Atraso (padrão no link de sempre)
 
-O painel aparece no próprio `/historico-atraso.html` (com login ou com o link `?k=`), **acima** da página de sempre; nada foi removido. O botão "Só a página antiga" (ou `?painel=0`) esconde o painel e o botão "Painel executivo" volta a mostrá-lo. Ele só lê o histórico já gravado: não grava nem apaga nada.
+O painel aparece no próprio `/historico-atraso.html` (com login ou com o link `?k=`), **acima** da página de sempre; nada foi removido. O botão "Página anterior" (ou `?painel=0`) esconde o painel e o botão "Painel executivo" volta a mostrá-lo. Ele só lê o histórico já gravado: não grava nem apaga nada.
 
 - Barra de controle: período (7, 15, 30 dias, mês atual, personalizado, podendo cruzar meses), armazém e transportadora (ficam na URL: `p`, `arm`, `tr`, `de`, `ate`), selo de atualização e Imprimir.
 - Cartões com valor, variação contra a posição anterior, % e melhora/piora (cor + seta + texto); clicar abre os pedidos na lista. Despachados e faturados são sempre o total da empresa (o dado não tem armazém) e o cartão avisa quando há filtro.
@@ -367,6 +367,27 @@ O painel aparece no próprio `/historico-atraso.html` (com login ou com o link `
 - Modo TV: `&modo=tv` (4 telas em rodízio de 20 s, setas trocam, Esc sai). Impressão: A4 paisagem, 3 páginas (painel + os 20 pedidos mais atrasados).
 - Dados novos gravados a partir da próxima exportação (campos opcionais; o que já está gravado não muda): `totalPorArmazem` (pedidos da base por armazém, dá a % de atraso de cada um) e `por` dentro de despachados/faturados de cada dia (detalhe por armazém, faz o filtro de armazém valer também para esses cartões). Antes disso o painel mostra o total da empresa e avisa.
 - Código: `atraso-painel.js` (cálculo puro, testado em `tests/atraso-painel.test.cjs`) e `atraso-painel-ui.js` (tela). `historico-atraso.js` ganhou só o ponto de entrada, o filtro `diasMin` e a lista de ações separada por vírgula no `filtrar`.
+
+### Linguagem do painel de atraso
+
+Todo texto exibido no painel de atraso (`atraso-painel-ui.js`, `atraso-painel.js`), na página do histórico (`historico-atraso.js`, `historico-atraso.html`), no botão Histórico de Atraso (`atraso-historico-ui.js`) e nas legendas do Excel (`atraso-historico-xlsx.js`) segue o padrão corporativo: impessoal, objetivo e sem gíria; sem "a gente" nem "nós"; datas em dd/mm (dd/mm/aaaa quando o ano importa); milhar com ponto (29.968) e decimal com vírgula (77,9%). Só o texto mudou: nenhum cálculo, dado gravado, chave de campo ou nome de coluna de exportação foi alterado. O teste `tests/linguagem-painel-atraso.test.cjs` reprova "a gente", "nós", "feito/feitos/feita/feitas", "foto" e frases coloquiais nesses arquivos.
+
+Glossário (termo adotado → significado):
+
+| Termo | Significado |
+| --- | --- |
+| **Lançado / liberado (no SC9)** | Pedido ou peça liberado no SC9 no período (liberação). |
+| **Expedido / enviado** | Pedido com status **Enviado** pela regra do Consolidado: **Cambuci** = pedido registrado na planilha de Entrega; **filiais** = pedido com nota fiscal emitida. Substitui "feito". Não mede peça separada ou conferida: compara liberação × envio. |
+| **Despachado** | Pedido que consta na planilha de Entrega no dia (cartões e gráficos de produtividade). |
+| **Pendente** | Pedido lançado e ainda não enviado que não está classificado como atrasado (status Pendente do Consolidado). |
+| **Atraso / em atraso** | Pedido não despachado que passou do prazo, ou já conferido e aguardando apenas a nota (Em processo). **5 dias ou mais** = atraso de 5 dias ou mais. |
+| **Percentual expedido** | Pedidos (ou peças) expedidos ÷ pedidos (ou peças) lançados no período. |
+| **Semana regular / semana de pico** | Pico = semana (ou dia) com volume lançado acima de Q3 + 1,5 × (Q3 − Q1) (regra de Tukey; com menos de 5 semanas, 1,5 × a mediana). As demais são regulares. "Excluindo picos" calcula as médias só com semanas e dias regulares. |
+| **Capacidade de expedição** | Média semanal expedida nas semanas regulares (linha vermelha tracejada do gráfico semana a semana). Volume acima do limite de pico tende a exceder a capacidade. |
+| **Posição (do dia)** | Registro do atraso gravado quando o Histórico de Atraso é exportado no SC9. Substitui "foto". |
+| **Encaminhado à expedição** | Pedido que passou pela Saída p/ Expedição. Substitui "desceu". Só a saída registrada comprova que o pedido está pronto. |
+
+Exemplo do texto de impacto: "Impacto do volume: nas 3 semanas de volume regular, foram expedidos 100% das peças liberadas; na semana de pico, 77,9%. A capacidade de expedição em semana regular é de 29.968 peças; volume acima de 50.059 peças por semana excede a capacidade."
 
 ## Central intuitiva (página das vendedoras)
 

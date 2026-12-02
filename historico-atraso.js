@@ -151,15 +151,15 @@
     if (aberta) return { cod: 'ocorrencia', texto: ocor.av.acao };
     let r;
     if (st.tipo === 'exp') r = ['despachar', 'Já está na Saída p/ Expedição: conferir a nota e despachar.'];
-    else if (x.e === 'D') r = ['levar', 'Tem nota fiscal, mas ainda não desceu para a Saída p/ Expedição: separar, conferir e levar para a expedição (só a saída prova que está pronto).'];
-    else if (x.e === 'F' || (!x.e && it[4] === 'F')) r = ['faturar', 'Separação e conferência registradas, mas ainda sem nota fiscal: faturar (emitir a nota) e descer para a expedição.'];
-    else if (x.e === 'C') r = ['conferir', 'Separação registrada: falta conferir e descer para a expedição.'];
+    else if (x.e === 'D') r = ['levar', 'Possui nota fiscal, mas ainda não foi encaminhado à Saída p/ Expedição: separar, conferir e encaminhar à expedição (somente a saída comprova que o pedido está pronto).'];
+    else if (x.e === 'F' || (!x.e && it[4] === 'F')) r = ['faturar', 'Separação e conferência registradas, mas ainda sem nota fiscal: faturar (emitir a nota) e encaminhar à expedição.'];
+    else if (x.e === 'C') r = ['conferir', 'Separação registrada: falta conferir e encaminhar à expedição.'];
     else r = ['separar', 'Ainda em separação: separar e conferir.'];
     return { cod: r[0], texto: (ocor ? 'Ocorrência resolvida. ' : '') + r[1] + (it[6] >= 5 ? ' Atrasado há ' + fmtN(it[6]) + ' dias: prioridade.' : '') };
   }
   const TITULO_ACAO = {
     ocorrencia: 'com ocorrência aberta: resolver o problema', fechar: 'despachados com ocorrência aberta: fechar a ocorrência', despachar: 'na Saída p/ Expedição: falta despachar',
-    levar: 'com nota fiscal, mas ainda sem saída: separar, conferir e levar para a expedição', faturar: 'separação e conferência registradas: falta faturar (nota fiscal)', conferir: 'separação registrada: falta conferir', separar: 'ainda em separação'
+    levar: 'com nota fiscal e sem saída registrada: separar, conferir e encaminhar à expedição', faturar: 'separação e conferência registradas: falta faturar (nota fiscal)', conferir: 'separação registrada: falta conferir', separar: 'ainda em separação'
   };
   const TITULO_ACAO_MAIUSCULO = Object.fromEntries(Object.entries(TITULO_ACAO).map(([c, t]) => [c, t.charAt(0).toUpperCase() + t.slice(1)]));
   const ORDEM_ACAO = ['ocorrencia', 'fechar', 'despachar', 'levar', 'faturar', 'conferir', 'separar'];
@@ -239,20 +239,20 @@
   const SIT = { A: 'Atrasado', P: 'Em processo' };
   const FILTRO_VAZIO = () => ({ tipo: '', sit: '', status: '', arm: '', transp: '', busca: '', acao: '', ocorr: '', ordem: 'dias', desc: true });
 
-  // Vocabulário da página, em linguagem simples (aparece em "Como ler esta página").
+  // Vocabulário da página, em linguagem corporativa (aparece em "Definições desta página").
   const GLOSSARIO = [
-    ['Em atraso', 'pedido ainda não despachado que passou do prazo ("Atrasado"), ou já conferido e esperando só a nota ("Em processo"). A foto do dia lista todos.'],
-    ['Estoque', 'atraso que não está só esperando a nota: o pedido ainda está em separação ou conferência, ou já tem nota mas ainda não saiu (falta a expedição e o despacho).'],
-    ['Faturamento', 'pedido que só espera a nota fiscal: separação e conferência registradas e sem nota, ou já registrado na Saída p/ Expedição (o SC9 ainda marcava como estoque).'],
-    ['Atrasado / Em processo', '"Atrasado" já passou do prazo; "Em processo" ainda está no prazo, mas já conferido esperando a nota.'],
+    ['Em atraso', 'pedido ainda não despachado que passou do prazo ("Atrasado"), ou já conferido e aguardando apenas a nota ("Em processo"). A posição do dia lista todos.'],
+    ['Estoque', 'atraso que não depende apenas da nota fiscal: o pedido ainda está em separação ou conferência, ou já possui nota e ainda não saiu (faltam o encaminhamento à expedição e o despacho).'],
+    ['Faturamento', 'pedido que aguarda apenas a nota fiscal: separação e conferência registradas e sem nota, ou já registrado na Saída p/ Expedição (o SC9 ainda marcava como estoque).'],
+    ['Atrasado / Em processo', '"Atrasado" já passou do prazo; "Em processo" ainda está no prazo, mas já conferido e aguardando a nota.'],
     ['Dias de atraso', 'dias desde a liberação do pedido. Número vermelho = 5 dias ou mais.'],
-    ['Etapa em que parou', 'Separação, Conferência, Faturamento (falta a nota) ou Com nota (a nota não prova separação nem conferência: só a saída para a expedição prova que está pronto; falta a expedição e o despacho).'],
+    ['Etapa em que parou', 'Separação, Conferência, Faturamento (falta a nota) ou Com nota (a nota não prova separação nem conferência: só a saída para a expedição prova que está pronto; faltam o encaminhamento à expedição e o despacho).'],
     ['Status do pedido', 'Despachado (está na planilha de Entrega), Saída p/ expedição (saiu do estoque, falta despachar) ou Em atraso.'],
-    ['Ocorrência (expedição)', 'problema que a expedição registrou na aba Ocorrências do SC9 (endereço, cadastro...). A página liga a ocorrência ao pedido pela nota fiscal. Aberta = sem solução; Em andamento = tem retorno, falta a data da solução; Resolvida = solução registrada. Vermelho = aberta há 3 dias ou mais.'],
-    ['O que fazer', 'próximo passo sugerido, calculado sozinho pela etapa do pedido, pela ocorrência e pelos dias de atraso. "O que fazer agora" agrupa os pedidos da foto por esse passo.'],
-    ['Saíram / Continuam / Entraram', 'comparação com a foto gravada imediatamente antes (pode ser de mais de um dia atrás, se algum dia não foi gravado).'],
+    ['Ocorrência (expedição)', 'problema que a expedição registrou na aba Ocorrências do SC9 (endereço, cadastro...). A ocorrência é vinculada ao pedido pela nota fiscal. Aberta = sem solução; Em andamento = tem retorno, falta a data da solução; Resolvida = solução registrada. Vermelho = aberta há 3 dias ou mais.'],
+    ['O que fazer', 'próximo passo sugerido, calculado automaticamente a partir da etapa do pedido, pela ocorrência e pelos dias de atraso. "O que fazer agora" agrupa os pedidos da posição por esse passo.'],
+    ['Saíram / Continuam / Entraram', 'comparação com a posição registrada imediatamente antes (pode ser de mais de um dia atrás, caso algum dia não tenha sido registrado).'],
     ['Despachados', 'pedidos que estão na planilha de Entrega, no dia da data de entrega; cada pedido conta uma vez. As peças são a soma dos itens desse pedido na base do SC9.'],
-    ['Setas e cores', '▲ vermelho = piorou em relação ao dia anterior; ▼ verde = melhorou (em despachados, subir é bom e fica verde).']
+    ['Setas e cores', '▲ vermelho = piorou em relação ao dia anterior; ▼ verde = melhorou (em despachados, o aumento é favorável e é exibido em verde).']
   ];
 
   // colunas extras do CSV: o que fazer + ocorrência da expedição
@@ -312,10 +312,10 @@
     $app.replaceChildren(h('p', { class: 'carregando', text: 'Carregando o histórico…' }));
     let r;
     try { r = await fetch(comChave('/api/atraso-historico?meses=24'), { cache: 'no-store', credentials: 'same-origin' }); }
-    catch (e) { return telaErro('Não consegui falar com o servidor. Verifique a internet e tente de novo.'); }
-    if (r.status === 401) return chaveLink ? telaErro('Este link não vale mais. Peça um link novo ao administrador do SC9.') : telaLogin('');
-    if (r.status === 403) return telaErro('Seu usuário não tem acesso a esta página. Peça ao administrador o perfil "Geral".');
-    if (!r.ok) return telaErro('O servidor não conseguiu abrir o histórico agora. Tente de novo em instantes.');
+    catch (e) { return telaErro('Não foi possível conectar ao servidor. Verifique a conexão com a internet e tente novamente.'); }
+    if (r.status === 401) return chaveLink ? telaErro('Este link não é mais válido. Solicite um novo link ao administrador do SC9.') : telaLogin('');
+    if (r.status === 403) return telaErro('Seu usuário não tem acesso a esta página. Solicite ao administrador o perfil "Geral".');
+    if (!r.ok) return telaErro('Não foi possível carregar o histórico no momento. Tente novamente em instantes.');
     estado.data = await r.json();
     estado.p = preparar(estado.data);
     const hash = (location.hash || '').replace('#', '');
@@ -328,7 +328,7 @@
   }
 
   function telaErro(msg) {
-    $app.replaceChildren(h('div', { class: 'cartao centro' }, h('h2', { text: 'Não deu para abrir' }), h('p', { text: msg }), chaveLink ? null : h('button', { class: 'btn primario', onclick: carregar, text: 'Tentar de novo' })));
+    $app.replaceChildren(h('div', { class: 'cartao centro' }, h('h2', { text: 'Não foi possível abrir' }), h('p', { text: msg }), chaveLink ? null : h('button', { class: 'btn primario', onclick: carregar, text: 'Tentar novamente' })));
   }
 
   function telaLogin(erro) {
@@ -342,9 +342,9 @@
         const j = await r.json().catch(() => ({}));
         if (!r.ok || !j.ok) { msg.textContent = j.error || 'Usuário ou senha incorretos.'; return; }
         carregar();
-      } catch (e) { msg.textContent = 'Não consegui falar com o servidor.'; }
+      } catch (e) { msg.textContent = 'Não foi possível conectar ao servidor.'; }
     } },
-      h('h2', { text: 'Entre para ver o histórico' }),
+      h('h2', { text: 'Faça login para acessar o histórico' }),
       h('p', { class: 'mudo', text: 'Use o mesmo usuário e senha do SC9.' }),
       h('label', { for: 'u', text: 'Usuário' }), usuario,
       h('label', { for: 's', text: 'Senha' }), senha, msg,
@@ -379,14 +379,14 @@
       h('div', null,
         h('p', { class: 'sobre', text: 'SC9 Control' }),
         h('h1', { text: 'Histórico de Atraso' }),
-        h('p', { class: 'mudo', text: 'Foto diária dos pedidos em atraso (estoque e faturamento), com o que mudou em relação ao dia anterior e o que foi despachado (planilha de Entrega).' }),
+        h('p', { class: 'mudo', text: 'Posição diária dos pedidos em atraso (estoque e faturamento), com a variação em relação ao dia anterior e os pedidos despachados (planilha de Entrega).' }),
         h('p', { class: 'atualizado', text: ultimaAtualizacao() })),
       h('div', { class: 'acoes' },
         h('button', { class: 'btn', onclick: () => i < meses.length - 1 && trocarMes(meses[i + 1]), disabled: i >= meses.length - 1, 'aria-label': 'Mês anterior', text: '◀' }),
         sel,
         h('button', { class: 'btn', onclick: () => i > 0 && trocarMes(meses[i - 1]), disabled: i <= 0, 'aria-label': 'Próximo mês', text: '▶' }),
         h('button', { class: 'btn', type: 'button', title: 'Ver e registrar as ocorrências da expedição (quem registra entra com usuário e senha)', onclick: () => { const c = document.getElementById('ocorrencias-box'); if (c && c.scrollIntoView) c.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, text: 'Ocorrências da expedição ↓' }),
-        painelLigado ? h('a', { class: 'btn', href: urlComPainel('0'), title: 'Esconde o painel e mostra só a página de antes', text: 'Só a página antiga' }) : h('a', { class: 'btn primario', href: urlComPainel('1'), text: 'Painel executivo' }),
+        painelLigado ? h('a', { class: 'btn', href: urlComPainel('0'), title: 'Oculta o painel executivo e exibe a página anterior', text: 'Página anterior' }) : h('a', { class: 'btn primario', href: urlComPainel('1'), text: 'Painel executivo' }),
         chaveLink ? null : h('a', { class: 'btn', href: '/', text: 'Voltar ao SC9' })));
   }
 
@@ -397,20 +397,20 @@
     if (!ultimo) return 'Atualizada sempre que o Histórico de Atraso é exportado no SC9.';
     // (a Saída p/ Expedição é cruzada em tempo real, abaixo)
     const q = new Date(ultimo);
-    return 'Atualizada em ' + q.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) + ' às ' + q.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' }) + ', na última exportação do Histórico de Atraso (fotos e despachados da Entrega só mudam quando o atraso é exportado de novo). A Saída p/ Expedição é cruzada em tempo real, a cada 30 segundos.';
+    return 'Atualizada em ' + q.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) + ' às ' + q.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' }) + ', na última exportação do Histórico de Atraso (posições e despachados da Entrega só são atualizados quando o atraso é exportado novamente). A Saída p/ Expedição é cruzada em tempo real, a cada 30 segundos.';
   }
 
   function faixaDeDias() {
     const dias = diasDoMes(estado.mes);
     return h('section', { class: 'cartao', 'aria-label': 'Dias do mês' },
       h('h2', { text: 'Escolha o dia' }),
-      h('p', { class: 'mudo', text: 'Clique em um dia para ver todos os pedidos em atraso daquela foto. Dias sem foto aparecem apagados (o histórico só é gravado quando o Histórico de Atraso é exportado no SC9).' }),
+      h('p', { class: 'mudo', text: 'Clique em um dia para ver todos os pedidos em atraso daquela posição. Dias sem posição aparecem esmaecidos (o histórico só é registrado quando o Histórico de Atraso é exportado no SC9).' }),
       h('div', { class: 'dias' }, dias.map((d) => {
         const a = estado.p.porDia.get(d), ex = estado.p.exp[d];
         const tem = Boolean(a || ex);
         const ant = a && a.cmp ? a.cmp.resumoAnt.tot : null;
         const delta = a && ant != null ? a.resumo.tot - ant : 0;
-        return h('button', { class: 'dia' + (d === estado.dia ? ' ativo' : '') + (tem ? '' : ' vazio') + (a ? '' : ' semfoto'), disabled: !tem, 'aria-pressed': d === estado.dia, title: tem ? ddmmaaaa(d) + (a ? ' · ' + a.resumo.tot + ' em atraso' : ' · sem foto de atraso') + (ex ? ' · ' + ex.pedidos + ' despachados' : '') : ddmmaaaa(d) + ' · sem dados', onclick: () => escolherDia(d) },
+        return h('button', { class: 'dia' + (d === estado.dia ? ' ativo' : '') + (tem ? '' : ' vazio') + (a ? '' : ' semfoto'), disabled: !tem, 'aria-pressed': d === estado.dia, title: tem ? ddmmaaaa(d) + (a ? ' · ' + a.resumo.tot + ' em atraso' : ' · sem posição de atraso') + (ex ? ' · ' + ex.pedidos + ' despachados' : '') : ddmmaaaa(d) + ' · sem dados', onclick: () => escolherDia(d) },
           h('span', { class: 'n', text: d.slice(8, 10) }),
           h('span', { class: 's', text: semana(d, 'short').replace('.', '') }),
           h('span', { class: 'v', text: a ? String(a.resumo.tot) : (ex ? '—' : '') }),
@@ -436,7 +436,7 @@
     const fatur = dias.filter((d) => estado.p.fat[d]).map((d) => ({ dia: d, v: estado.p.fat[d].pedidos }));
     return h('section', { class: 'cartao', 'aria-label': 'Gráficos do mês' },
       h('h2', { text: 'O mês em números' }),
-      h('p', { class: 'mudo', text: 'Cada barra é um dia (clique para destacar o dia; o número aparece na barra escolhida ou ao passar o mouse). Em atraso: quantos pedidos estavam atrasados na foto. Despachados: pedidos da planilha de Entrega com a data daquele dia.' }),
+      h('p', { class: 'mudo', text: 'Cada barra é um dia (clique para destacar o dia; o número aparece na barra escolhida ou ao passar o mouse). Em atraso: quantos pedidos estavam atrasados na posição. Despachados: pedidos da planilha de Entrega com a data daquele dia.' }),
       h('div', { class: 'graficos' },
         barras('Pedidos em atraso por dia', 'Estoque + faturamento', atraso, '#c63828', (v) => fmtN(v)),
         barras('Pedidos despachados por dia', 'Pedidos da planilha de Entrega', desp, '#1f8a4c', (v) => fmtN(v)),
@@ -459,7 +459,7 @@
         h('td', { class: 'num', 'data-l': 'Estoque', text: a ? fmtN(a.resumo.e) : '—' }),
         h('td', { class: 'num', 'data-l': 'Faturamento', text: a ? fmtN(a.resumo.f) : '—' }),
         h('td', { class: 'num', 'data-l': '% dos pedidos', text: a ? pct(a.resumo.tot, a.resumo.total) : '—' }),
-        h('td', { class: 'num', 'data-l': 'Mudou vs dia anterior' }, a && ant != null ? seta(a.resumo.tot, ant, true) : (a ? h('span', { class: 'mudo', text: 'primeiro dia' }) : '—')),
+        h('td', { class: 'num', 'data-l': 'Variação vs dia anterior' }, a && ant != null ? seta(a.resumo.tot, ant, true) : (a ? h('span', { class: 'mudo', text: 'primeiro dia' }) : '—')),
         h('td', { class: 'num', 'data-l': 'Pedidos despachados', text: ex ? fmtN(ex.pedidos) : '—' }),
         h('td', { class: 'num', 'data-l': 'Peças despachadas', text: ex ? fmtN(ex.pecas) : '—' }),
         h('td', { class: 'num', 'data-l': 'Pedidos faturados', text: ft ? fmtN(ft.pedidos) : '—' }),
@@ -469,7 +469,7 @@
       h('h2', { text: 'Dia a dia de ' + rotuloMes(estado.mes) }),
       h('p', { class: 'mudo', text: 'Todos os dias do mês em uma tabela. Clique na linha para abrir os pedidos do dia.' }),
       h('div', { class: 'rolagem' }, h('table', { class: 'tab mes' },
-        h('thead', null, h('tr', null, ['Dia', 'Em atraso', 'Estoque', 'Faturamento', '% dos pedidos', 'Mudou vs dia anterior', 'Pedidos despachados', 'Peças despachadas', 'Pedidos faturados', 'Peças faturadas'].map((t, i) => h('th', { class: i ? 'num' : '', title: i === 7 || i === 8 ? 'Pedidos com nota fiscal emitida neste dia (aba SF2 do SC9). Pode faturar mais do que despachar.' : '', text: t })))),
+        h('thead', null, h('tr', null, ['Dia', 'Em atraso', 'Estoque', 'Faturamento', '% dos pedidos', 'Variação vs dia anterior', 'Pedidos despachados', 'Peças despachadas', 'Pedidos faturados', 'Peças faturadas'].map((t, i) => h('th', { class: i ? 'num' : '', title: i === 7 || i === 8 ? 'Pedidos com nota fiscal emitida neste dia (aba SF2 do SC9). Pode faturar mais do que despachar.' : '', text: t })))),
         h('tbody', null, linhas),
         nd || nf ? h('tfoot', null, h('tr', null, h('td', { text: 'Total do mês' }), h('td', { colspan: 5, class: 'mudo', text: [nd ? nd + (nd === 1 ? ' dia com despacho' : ' dias com despacho') + ' · média de ' + fmtN(sd / nd) + ' pedidos por dia' : '', nf ? nf + (nf === 1 ? ' dia com faturamento' : ' dias com faturamento') + ' · média de ' + fmtN(sf / nf) + ' pedidos por dia' : ''].filter(Boolean).join(' · ') }), h('td', { class: 'num', text: nd ? fmtN(sd) : '—' }), h('td', { class: 'num', text: nd ? fmtN(sp) : '—' }), h('td', { class: 'num', text: nf ? fmtN(sf) : '—' }), h('td', { class: 'num', text: nf ? fmtN(sfp) : '—' }))) : null)));
   }
@@ -480,13 +480,13 @@
 
   function detalheDoDia() {
     const dia = estado.dia;
-    if (!dia) return h('section', { class: 'cartao centro', id: 'dia-detalhe' }, h('h2', { text: 'Nenhuma foto gravada neste mês' }), h('p', { class: 'mudo', text: 'No SC9, abra o painel e use o botão "Histórico de Atraso" (ao lado do Relatório Geral). Ao exportar, ele grava a foto do dia aqui.' }));
+    if (!dia) return h('section', { class: 'cartao centro', id: 'dia-detalhe' }, h('h2', { text: 'Nenhuma posição gravada neste mês' }), h('p', { class: 'mudo', text: 'No SC9, abra o painel e use o botão "Histórico de Atraso" (ao lado do Relatório Geral). Ao exportar, ele registra a posição do dia aqui.' }));
     const a = estado.p.porDia.get(dia), dp = despacho(estado.p, dia);
     const caixa = h('section', { class: 'cartao', id: 'dia-detalhe', 'aria-label': 'Detalhe do dia' });
     const hora = a && a.reg.atualizadoEm ? new Date(a.reg.atualizadoEm).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' }) : '';
     caixa.appendChild(h('div', { class: 'dia-titulo' },
-      h('div', null, h('h2', { text: semana(dia).replace(/^./, (c) => c.toUpperCase()) + ', ' + ddmmaaaa(dia) }), h('p', { class: 'mudo', text: a ? 'Foto gravada' + (hora ? ' às ' + hora : '') + '.' : 'Sem foto de atraso neste dia (só há dados de despacho).' })),
-      h('button', { class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(location.origin + location.pathname + location.search + '#' + dia); estado.aviso = 'Link do dia copiado.'; } catch (e) { estado.aviso = 'Não consegui copiar sozinho. Copie o endereço que está na barra do navegador.'; } desenhar(); }, text: 'Copiar link deste dia' })));
+      h('div', null, h('h2', { text: semana(dia).replace(/^./, (c) => c.toUpperCase()) + ', ' + ddmmaaaa(dia) }), h('p', { class: 'mudo', text: a ? 'Posição registrada' + (hora ? ' às ' + hora : '') + '.' : 'Sem posição de atraso neste dia (há apenas dados de despacho).' })),
+      h('button', { class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(location.origin + location.pathname + location.search + '#' + dia); estado.aviso = 'Link do dia copiado.'; } catch (e) { estado.aviso = 'Não foi possível copiar automaticamente. Copie o endereço exibido na barra do navegador.'; } desenhar(); }, text: 'Copiar link deste dia' })));
     if (estado.aviso) { caixa.appendChild(h('p', { class: 'aviso', role: 'status', text: estado.aviso })); estado.aviso = ''; }
     const reclass = a ? a.reg.itens.filter((it) => it[10]).length : 0;
     if (a) caixa.appendChild(h('p', { class: 'frase ' + (a.cmp ? (a.resumo.tot < a.cmp.resumoAnt.tot ? 'bom' : a.resumo.tot > a.cmp.resumoAnt.tot ? 'ruim' : '') : ''), text: X().frase(a) }));
@@ -496,8 +496,8 @@
     const kpis = h('div', { class: 'kpis' });
     if (r) {
       kpis.append(
-        cartaoKpi('Em atraso', fmtN(r.tot), pct(r.tot, r.total) + ' dos ' + fmtN(r.total) + ' pedidos', ra ? h('span', { class: 'ks' }, seta(r.tot, ra.tot, true), refTxt) : null, 'atraso', 'Pedidos em atraso na foto deste dia (estoque + faturamento).'),
-        cartaoKpi('Atraso de estoque', fmtN(r.e), pct(r.e, r.total) + ' · ' + fmtN(r.ep) + ' peças', ra ? h('span', { class: 'ks' }, seta(r.e, ra.e, true), refTxt) : null, '', 'Atrasados que não estão só esperando a nota: em separação/conferência, ou com nota e ainda sem saída/despacho.'),
+        cartaoKpi('Em atraso', fmtN(r.tot), pct(r.tot, r.total) + ' dos ' + fmtN(r.total) + ' pedidos', ra ? h('span', { class: 'ks' }, seta(r.tot, ra.tot, true), refTxt) : null, 'atraso', 'Pedidos em atraso na posição deste dia (estoque + faturamento).'),
+        cartaoKpi('Atraso de estoque', fmtN(r.e), pct(r.e, r.total) + ' · ' + fmtN(r.ep) + ' peças', ra ? h('span', { class: 'ks' }, seta(r.e, ra.e, true), refTxt) : null, '', 'Atrasados que não aguardam apenas a nota fiscal: em separação/conferência, ou com nota e ainda sem saída/despacho.'),
         cartaoKpi('Atraso de faturamento', fmtN(r.f), pct(r.f, r.total) + ' · ' + fmtN(r.fp) + ' peças', ra ? h('span', { class: 'ks' }, seta(r.f, ra.f, true), refTxt) : null, '', 'Pedidos que já saíram do estoque e esperam a nota fiscal (inclui os que o SC9 marcava como estoque mas já estão na Saída p/ Expedição).'),
         cartaoKpi('Valor em atraso', somaValor(a.reg.itens) ? brl(somaValor(a.reg.itens)) : '—', somaValor(a.reg.itens) ? 'só pedidos já faturados (valor da nota)' : 'sem nota fiscal ainda', null, '', 'Soma do valor das notas dos pedidos em atraso que já têm nota fiscal.'),
         cartaoKpi('Peças em atraso', fmtN(r.pecas), 'estoque + faturamento', ra ? h('span', { class: 'ks' }, seta(r.pecas, ra.pecas, true), refTxt) : null, '', 'Soma das peças dos pedidos em atraso.'));
@@ -509,13 +509,13 @@
     const diasFat = Object.keys(estado.p.fat).sort().filter((d) => d < dia);
     const ftRef = diasFat.length ? estado.p.fat[diasFat[diasFat.length - 1]] : null;
     kpis.append(
-      cartaoKpi('Pedidos faturados', ft ? fmtN(ft.pedidos) : '—', ft ? (dp.atual ? (ft.pedidos > dp.atual.pedidos ? 'faturou ' + fmtN(ft.pedidos - dp.atual.pedidos) + ' a mais do que despachou' : ft.pedidos < dp.atual.pedidos ? 'faturou ' + fmtN(dp.atual.pedidos - ft.pedidos) + ' a menos do que despachou' : 'o mesmo que despachou') : 'notas emitidas neste dia') : 'sem faturamento registrado neste dia', ft && ftRef ? h('span', { class: 'ks' }, seta(ft.pedidos, ftRef.pedidos, false), ' vs ' + ddmm(diasFat[diasFat.length - 1])) : null, 'ok', 'Pedidos com nota fiscal emitida neste dia (data de emissão da aba SF2 do SC9); cada pedido conta uma vez. Pode faturar mais do que despachar.'),
+      cartaoKpi('Pedidos faturados', ft ? fmtN(ft.pedidos) : '—', ft ? (dp.atual ? (ft.pedidos > dp.atual.pedidos ? 'faturados superam os despachados em ' + fmtN(ft.pedidos - dp.atual.pedidos) : ft.pedidos < dp.atual.pedidos ? 'faturados abaixo dos despachados em ' + fmtN(dp.atual.pedidos - ft.pedidos) : 'faturados e despachados em igual quantidade') : 'notas emitidas neste dia') : 'sem faturamento registrado neste dia', ft && ftRef ? h('span', { class: 'ks' }, seta(ft.pedidos, ftRef.pedidos, false), ' vs ' + ddmm(diasFat[diasFat.length - 1])) : null, 'ok', 'Pedidos com nota fiscal emitida neste dia (data de emissão da aba SF2, de notas fiscais emitidas, do SC9); cada pedido conta uma vez. O faturamento pode superar o despacho.'),
       cartaoKpi('Peças faturadas', ft ? fmtN(ft.pecas) : '—', ft ? 'peças desses pedidos' : '', ft && ftRef ? h('span', { class: 'ks' }, seta(ft.pecas, ftRef.pecas, false), ' vs ' + ddmm(diasFat[diasFat.length - 1])) : null, 'ok', 'Soma das peças dos pedidos faturados neste dia (itens do pedido na base do SC9).'));
     caixa.appendChild(kpis);
     const painel = a ? painelDeAcoes(a) : null;
     if (painel) caixa.appendChild(painel);
     caixa.appendChild(h('details', { class: 'ajuda', open: estado.ajuda, ontoggle: (ev) => { estado.ajuda = ev.target.open; } },
-      h('summary', { text: 'Como ler esta página' }),
+      h('summary', { text: 'Definições desta página' }),
       h('ul', null, GLOSSARIO.map(([t, d]) => h('li', null, h('b', { text: t + ': ' }), d)))));
     if (a) caixa.appendChild(listaDePedidos(a));
     return caixa;
@@ -547,7 +547,7 @@
     try {
       const r = await fetch('/api/login', { method: 'POST', credentials: 'same-origin', headers: CAB_POST, body: JSON.stringify({ usuario: l.usuario, password: l.senha }) });
       const j = await r.json().catch(() => ({}));
-      if (!r.ok || !j.ok) throw new Error(j.error || 'Não consegui entrar.');
+      if (!r.ok || !j.ok) throw new Error(j.error || 'Não foi possível entrar.');
       l.senha = ''; await carregarSessao();
     } catch (e) { l.erro = e.message; }
     l.entrando = false; desenhar();
@@ -560,16 +560,16 @@
     const j = estado.just; j.erro = ''; j.aviso = '';
     const nf = nfNum(extra(it).nf), pedido = nfNum(it[0]);
     const dataOcorrencia = OC().lerData(j.data, new Date());
-    if (!dataOcorrencia) { j.erro = 'A data não foi entendida. Escreva assim: 24/11/2026.'; return desenhar(); }
-    if (!j.detalhes.trim()) { j.erro = 'Escreva o motivo do atraso (observação).'; return desenhar(); }
+    if (!dataOcorrencia) { j.erro = 'Data inválida. Use o formato dd/mm/aaaa (exemplo: 24/11/2026).'; return desenhar(); }
+    if (!j.detalhes.trim()) { j.erro = 'Informe o motivo do atraso (observação).'; return desenhar(); }
     let dataSolucao = '';
-    if (j.dataSolucao.trim()) { dataSolucao = OC().lerData(j.dataSolucao, new Date()); if (!dataSolucao) { j.erro = 'Não entendi a data da solução. Escreva assim: 24/11/2026.'; return desenhar(); } }
+    if (j.dataSolucao.trim()) { dataSolucao = OC().lerData(j.dataSolucao, new Date()); if (!dataSolucao) { j.erro = 'Data da solução inválida. Use o formato dd/mm/aaaa (exemplo: 24/11/2026).'; return desenhar(); } }
     j.salvando = true; desenhar();
     try {
       const r = await fetch(comChave('/api/ocorrencias'), { method: 'POST', credentials: 'same-origin', headers: CAB_POST, body: JSON.stringify({ acao: 'salvar', linha: { id: j.id || undefined, nf, pedido, dataOcorrencia, detalhes: j.detalhes, responsavel: j.responsavel, solucao: j.solucao, dataSolucao }, baseAtualizadoEm: j.id ? (j.base || undefined) : undefined }) });
       const resp = await r.json().catch(() => ({}));
-      if (r.status === 401 || r.status === 403) { await carregarSessao(); throw new Error(chaveLink ? 'O link não vale mais. Peça um link novo ao administrador.' : 'Sem acesso para registrar. Entre com usuário e senha de quem tem o acesso "Ocorrências".'); }
-      if (!r.ok) throw new Error(r.status === 409 ? (resp.error || 'Outra pessoa alterou esta ocorrência. Recarregue a página e confira antes de salvar.') : (resp.error || 'Não consegui salvar.'));
+      if (r.status === 401 || r.status === 403) { await carregarSessao(); throw new Error(chaveLink ? 'O link não é mais válido. Solicite um novo link ao administrador.' : 'Sem permissão para registrar. Entre com usuário e senha de um perfil com acesso a "Ocorrências".'); }
+      if (!r.ok) throw new Error(r.status === 409 ? (resp.error || 'Esta ocorrência foi alterada por outro usuário. Recarregue a página e confira antes de salvar.') : (resp.error || 'Não foi possível salvar.'));
       estado.data.ocorrencias = (resp.linhas || []).map((l) => ({ nf: l.nf, pedido: l.pedido || '', dataOcorrencia: l.dataOcorrencia, detalhes: l.detalhes, responsavel: l.responsavel, solucao: l.solucao, dataSolucao: l.dataSolucao, id: l.id, atualizadoEm: l.atualizadoEm }));
       ultimaSaidas = JSON.stringify([estado.data.saidas || {}, estado.data.ocorrencias]);
       estado.p = preparar(estado.data);
@@ -592,7 +592,7 @@
     });
     const caixa = h('div', { class: 'just', id: 'just-' + k.replace(/\W/g, '_'), onclick: (ev) => ev.stopPropagation() },
       h('h3', { text: 'Por que este pedido está atrasado? (ocorrência)' }),
-      lista.length ? h('ul', { class: 'just-lista' }, itens) : h('p', { class: 'mudo peq', text: 'Nenhuma ocorrência registrada para este pedido' + (extra(it).nf ? ' (nota ' + extra(it).nf + ')' : ' (ainda sem nota fiscal)') + '. Registre o motivo para explicar o atraso (por exemplo cliente pediu para segurar, endereço, cadastro).' }));
+      lista.length ? h('ul', { class: 'just-lista' }, itens) : h('p', { class: 'mudo peq', text: 'Nenhuma ocorrência registrada para este pedido' + (extra(it).nf ? ' (nota ' + extra(it).nf + ')' : ' (ainda sem nota fiscal)') + '. Registre o motivo do atraso (por exemplo: solicitação do cliente para reter o pedido, endereço ou cadastro).' }));
     if (!j) {
       caixa.appendChild(h('button', { class: 'btn primario', type: 'button', onclick: () => abrirJustificativa(it, k), text: lista.length ? '+ Nova ocorrência' : 'Justificar atraso' }));
       return caixa;
@@ -601,7 +601,7 @@
     if (!estado.sessao && !chaveLink) { caixa.appendChild(h('p', { class: 'mudo peq', text: 'Carregando…' })); return caixa; } // com o link não precisa esperar a sessão (antes, "Editar" sem ter aberto "Justificar" ficava preso aqui)
     if (!pode) {
       const l = estado.login;
-      caixa.appendChild(h('p', { class: 'mudo peq', text: estado.sessao.authed ? 'Seu usuário não tem o acesso "Ocorrências". Peça ao administrador para liberar, ou entre com outro usuário.' : 'Quem registra entra com usuário e senha (os mesmos do SC9). O administrador deixa o usuário vazio.' }));
+      caixa.appendChild(h('p', { class: 'mudo peq', text: estado.sessao.authed ? 'Seu usuário não tem o acesso "Ocorrências". Solicite a liberação ao administrador ou entre com outro usuário.' : 'Quem registra entra com usuário e senha (os mesmos do SC9). O administrador deixa o usuário vazio.' }));
       caixa.appendChild(h('form', { class: 'just-form', onsubmit: (ev) => { ev.preventDefault(); entrarParaJustificar(); } },
         h('label', { class: 'campo' }, h('span', { text: 'Usuário' }), h('input', { id: 'just-usuario', value: l.usuario, autocomplete: 'username', oninput: (ev) => { l.usuario = ev.target.value; } })),
         h('label', { class: 'campo' }, h('span', { text: 'Senha' }), h('input', { id: 'just-senha', type: 'password', value: l.senha, autocomplete: 'current-password', oninput: (ev) => { l.senha = ev.target.value; } })),
@@ -625,7 +625,7 @@
 
   // Célula "Ocorrência (expedição)" da tabela, com o botão de justificar o atraso.
   function celulaOcorrencia(v, it, k) {
-    const botao = v.st.tipo !== 'desp' ? h('button', { class: 'btn peq', type: 'button', title: 'Escrever o motivo deste pedido estar atrasado (ocorrência), por exemplo cliente, endereço ou cadastro', onclick: (ev) => { ev.stopPropagation(); abrirJustificativa(it, k); } }, v.ocor ? '+ Ocorrência' : 'Justificar atraso') : null;
+    const botao = v.st.tipo !== 'desp' ? h('button', { class: 'btn peq', type: 'button', title: 'Registrar o motivo do atraso deste pedido (ocorrência), por exemplo cliente, endereço ou cadastro', onclick: (ev) => { ev.stopPropagation(); abrirJustificativa(it, k); } }, v.ocor ? '+ Ocorrência' : 'Justificar atraso') : null;
     return h('div', null, celulaOcorrenciaTexto(v, it), botao);
   }
   function celulaOcorrenciaTexto(v, it) {
@@ -641,12 +641,12 @@
     const ir = (filtro) => () => { estado.aba = 'atraso'; estado.aberto = ''; estado.limite = 100; estado.filtro = Object.assign(FILTRO_VAZIO(), filtro); desenhar(); const alvo = document.getElementById('f-busca'); if (alvo) alvo.scrollIntoView({ block: 'center' }); };
     return h('section', { class: 'acoes-agora', 'aria-label': 'O que fazer agora' },
       h('h3', { text: 'O que fazer agora' }),
-      h('p', { class: 'mudo peq', text: 'Os pedidos desta foto agrupados pelo próximo passo (considera a ocorrência registrada pela expedição). Clique para ver só esses pedidos na lista.' }),
+      h('p', { class: 'mudo peq', text: 'Os pedidos desta posição agrupados pelo próximo passo (considera a ocorrência registrada pela expedição). Clique para ver só esses pedidos na lista.' }),
       h('div', { class: 'grupos' },
         pr.grupos.map((g) => h('button', { class: 'grupo' + (g.cod === 'ocorrencia' || g.cod === 'fechar' ? ' ruim' : ''), type: 'button', onclick: ir({ acao: g.cod }) },
           h('b', { text: fmtN(g.qtd) }), ' ' + g.titulo + ' · ' + fmtN(g.pecas) + ' peças', g.antigos ? h('span', { class: 'forte', text: ' · ' + fmtN(g.antigos) + ' com 5+ dias' }) : null)),
         pr.semOcorrencia.qtd ? h('button', { class: 'grupo', type: 'button', onclick: ir({ ocorr: 'sem5' }) }, h('b', { text: fmtN(pr.semOcorrencia.qtd) }), ' atrasados há 5+ dias sem ocorrência registrada: a expedição precisa informar o motivo na aba Ocorrências do SC9') : null,
-        pr.despachados ? h('span', { class: 'mudo peq', text: fmtN(pr.despachados) + (pr.despachados === 1 ? ' pedido desta foto já foi despachado (nada a fazer).' : ' pedidos desta foto já foram despachados (nada a fazer).') }) : null));
+        pr.despachados ? h('span', { class: 'mudo peq', text: fmtN(pr.despachados) + (pr.despachados === 1 ? ' pedido desta posição já foi despachado (nada a fazer).' : ' pedidos desta posição já foram despachados (nada a fazer).') }) : null));
   }
 
   const hora = (iso) => (iso ? new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' }) : '—');
@@ -659,8 +659,8 @@
     const cmp = a.cmp;
     const abas = [{ id: 'atraso', nome: 'Em atraso', itens: a.reg.itens, dica: 'Todos os pedidos em atraso neste dia.' }];
     if (cmp) {
-      abas.push({ id: 'novos', nome: 'Entraram', itens: cmp.novos, dica: 'Não estavam em atraso na foto anterior.' });
-      abas.push({ id: 'saiu', nome: 'Saíram do atraso', itens: cmp.saiu, dica: 'Estavam em atraso na foto anterior e não estão mais (despachados, faturados ou regularizados).' });
+      abas.push({ id: 'novos', nome: 'Entraram', itens: cmp.novos, dica: 'Não estavam em atraso na posição anterior.' });
+      abas.push({ id: 'saiu', nome: 'Saíram do atraso', itens: cmp.saiu, dica: 'Estavam em atraso na posição anterior e não estão mais (despachados, faturados ou regularizados).' });
     }
     if (!abas.some((x) => x.id === estado.aba)) estado.aba = 'atraso';
     const aba = abas.find((x) => x.id === estado.aba);
@@ -703,7 +703,7 @@
     const total = aba.itens.length;
     if (!total) return null;
     if (aba.id === 'saiu') return h('p', { class: 'resumo-status', text: 'Dos ' + fmtN(total) + (total === 1 ? ' pedido que saiu' : ' pedidos que saíram') + ' do atraso, ' + fmtN(desp) + (desp === 1 ? ' foi despachado' : ' foram despachados') + ' (planilha de Entrega) e ' + fmtN(total - desp) + ' saíram sem despacho registrado (faturados ou regularizados).' });
-    return desp ? h('p', { class: 'resumo-status', text: fmtN(desp) + (desp === 1 ? ' pedido desta lista já foi despachado' : ' pedidos desta lista já foram despachados') + ' depois da foto (planilha de Entrega).' }) : null;
+    return desp ? h('p', { class: 'resumo-status', text: fmtN(desp) + (desp === 1 ? ' pedido desta lista já foi despachado' : ' pedidos desta lista já foram despachados') + ' depois da posição (planilha de Entrega).' }) : null;
   }
 
   function status(a, it, aba) {
@@ -719,7 +719,7 @@
     const v = Object.assign(avaliarPedido(estado.p, it, a.reg.dia, new Date()), { st });
     const tr = h('tr', { class: 'clicavel' + (aberto ? ' sel' : ''), tabindex: '0', 'aria-expanded': aberto, onclick: () => { estado.aberto = aberto ? '' : k; desenhar(); }, onkeydown: (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); tr.click(); } } },
       h('td', { class: 'ped', text: it[0] }), h('td', { class: 'cli', 'data-l': 'Cliente', title: extra(it).n || '', text: extra(it).n || '—' }), h('td', { 'data-l': 'Ocorrência' }, celulaOcorrencia(v, it, k)), h('td', { class: 'acao', 'data-l': 'O que fazer', text: v.acao.texto }), h('td', { 'data-l': 'Armazém', text: it[1] || '—' }), h('td', { 'data-l': 'Liberado em', text: it[2] ? ddmmaaaa(it[2]) : '—' }), h('td', { class: 'num', 'data-l': 'Peças', text: fmtN(it[3]) }),
-      h('td', { 'data-l': 'Tipo' }, h('span', { class: 'tag ' + (it[4] === 'F' ? 'fat' : 'est'), title: it[10] ? 'O SC9 marcou como estoque, mas o pedido foi achado na Saída p/ Expedição: contado como faturamento (falta a nota).' : '', text: TIPO[it[4]] + (it[10] ? ' (saída)' : '') })), h('td', { 'data-l': 'Situação' }, h('span', { class: 'tag ' + (it[5] === 'A' ? 'atr' : 'proc'), text: SIT[it[5]] })),
+      h('td', { 'data-l': 'Tipo' }, h('span', { class: 'tag ' + (it[4] === 'F' ? 'fat' : 'est'), title: it[10] ? 'O SC9 marcou como estoque, mas o pedido foi localizado na Saída p/ Expedição: classificado como faturamento (falta a nota).' : '', text: TIPO[it[4]] + (it[10] ? ' (saída)' : '') })), h('td', { 'data-l': 'Situação' }, h('span', { class: 'tag ' + (it[5] === 'A' ? 'atr' : 'proc'), text: SIT[it[5]] })),
       h('td', { class: 'num' + (it[6] >= 5 ? ' forte' : ''), 'data-l': 'Dias de atraso', text: fmtN(it[6]) }), h('td', { 'data-l': 'Transportadora', text: it[7] || '—' }), h('td', { 'data-l': 'Status' }, h('span', { class: 'tag ' + st.tipo, text: st.texto })), aba.id === 'novos' ? null : h('td', { 'data-l': aba.id === 'saiu' ? 'Estava em' : 'Mudou', text: status(a, it, aba) }));
     if (!aberto) return tr;
     const p = estado.p, seq = sequencia(p, chave(it), a.reg.dia), dias = p.historico.get(chave(it)) || [];
@@ -734,13 +734,13 @@
         campo('Peças', fmtN(it[3])), campo('Dias de atraso', fmtN(it[6])),
         campo('Tipo de atraso', it[10] ? 'Faturamento (reclassificado): o SC9 marcava estoque, mas o pedido está na Saída p/ Expedição; falta a nota fiscal' : it[4] === 'F' ? 'Faturamento: conferência registrada, falta a nota fiscal' : 'Estoque: ainda em separação/conferência, ou já tem nota mas ainda não saiu (falta a expedição e o despacho)'),
         campo('Situação', it[5] === 'A' ? 'Atrasado: passou do prazo' : 'Em processo: andando dentro do atraso'),
-        campo('Status do pedido', st.tipo === 'exp' ? 'Está na Saída p/ Expedição (' + st.texto.replace('Saída p/ expedição em ', '') + '); ainda sem despacho na planilha de Entrega' : st.tipo === 'desp' ? 'Despachado em ' + ddmmaaaa(st.em) + (aba.id !== 'saiu' && st.em > a.reg.dia ? ' (estava em atraso nesta foto)' : '') : st.tipo === 'saiu' ? 'Saiu do atraso; não há despacho registrado na planilha de Entrega' : 'Em atraso; sem despacho registrado'),
+        campo('Status do pedido', st.tipo === 'exp' ? 'Está na Saída p/ Expedição (' + st.texto.replace('Saída p/ expedição em ', '') + '); ainda sem despacho na planilha de Entrega' : st.tipo === 'desp' ? 'Despachado em ' + ddmmaaaa(st.em) + (aba.id !== 'saiu' && st.em > a.reg.dia ? ' (estava em atraso nesta posição)' : '') : st.tipo === 'saiu' ? 'Saiu do atraso; não há despacho registrado na planilha de Entrega' : 'Em atraso; sem despacho registrado'),
         campo('O que fazer', v.acao.texto),
         campo('Ocorrência da expedição', v.ocor ? v.ocor.av.status + ' (' + fmtN(v.ocor.av.dias) + (v.ocor.av.dias === 1 ? ' dia' : ' dias') + ')' + (v.ocor.total > 1 ? ' · mais ' + (v.ocor.total - 1) + ' na mesma nota' : '') : 'nenhuma registrada para esta nota'),
         v.ocor ? campo('Detalhes da ocorrência', v.ocor.oc.detalhes || '—') : null, v.ocor ? campo('Responsável', v.ocor.oc.responsavel || 'não informado') : null,
         v.ocor ? campo('Solução', (v.ocor.oc.solucao || 'sem solução ainda') + (v.ocor.oc.dataSolucao ? ' (' + ddmmaaaa(v.ocor.oc.dataSolucao) + ')' : '')) : null,
         campo('Comparado ao dia anterior', status(a, it, { id: 'atraso' }) || '—'),
-        campo('Dias seguidos em atraso', seq.n ? seq.n + (seq.n === 1 ? ' dia' : ' dias') + ' (desde ' + ddmm(seq.desde) + ')' : aba.id === 'saiu' ? 'saiu do atraso nesta foto (estava na anterior)' : 'não estava em atraso neste dia')),
+        campo('Dias seguidos em atraso', seq.n ? seq.n + (seq.n === 1 ? ' dia' : ' dias') + ' (desde ' + ddmm(seq.desde) + ')' : aba.id === 'saiu' ? 'saiu do atraso nesta posição (estava na anterior)' : 'não estava em atraso neste dia')),
       formularioDeJustificativa(it, k),
       dias.length ? h('div', { class: 'linha-tempo' }, h('span', { class: 'mudo', text: 'Dias gravados em que apareceu em atraso: ' }), dias.map((d) => h('button', { class: 'chip' + (d === a.reg.dia ? ' ativo' : ''), onclick: (ev) => { ev.stopPropagation(); escolherDia(d); }, text: ddmm(d) }))) : null));
     return [tr, det];
@@ -793,7 +793,7 @@
     const y = root.scrollY;
     const foco = guardarFoco();
     const vazio = !estado.p.porDia.size && !Object.keys(estado.p.exp).length;
-    const blocos = vazio ? [h('section', { class: 'cartao centro' }, h('h2', { text: 'Ainda não há histórico gravado' }), h('p', { class: 'mudo', text: 'No SC9, abra o painel e use o botão "Histórico de Atraso" (ao lado do Relatório Geral). Cada vez que o atraso é exportado, a foto do dia fica guardada aqui.' }))]
+    const blocos = vazio ? [h('section', { class: 'cartao centro' }, h('h2', { text: 'Não há histórico registrado' }), h('p', { class: 'mudo', text: 'No SC9, abra o painel e use o botão "Histórico de Atraso" (ao lado do Relatório Geral). Cada vez que o atraso é exportado, a posição do dia fica registrada aqui.' }))]
       : [painelExecutivo(), faixaDeDias(), detalheDoDia(), graficos(), tabelaDoMes()];
     $app.replaceChildren(cabecalho(), ...blocos.filter(Boolean));
     montarOcorrencias();

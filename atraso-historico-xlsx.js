@@ -69,7 +69,7 @@
     [13, 12, 13, 11, 11, 14, 12, 12, 12, 12, 11, 11, 11, 11, 78].forEach((w, i) => { ws.getColumn(i + 1).width = w; });
     B.banner(ws, 15, 'HISTÓRICO DE ATRASO — ' + rotuloMes(mes), ctx.subtitulo);
     ws.getRow(3).height = 28;
-    B.legenda(ws, 3, 15, 'Uma aba por dia, com a foto dos pedidos em atraso e o comparativo com o dia anterior gravado. ' + (ctx.p ? 'Dúvida sobre alguma palavra (Estoque, Faturamento, Ocorrência...)? Veja a aba "Como ler". ' : '') + '% = pedidos em atraso ÷ pedidos da base no dia. "Saíram" = estavam em atraso no dia anterior e não aparecem mais.');
+    B.legenda(ws, 3, 15, 'Uma aba por dia, com a posição dos pedidos em atraso e o comparativo com o dia anterior registrado. ' + (ctx.p ? 'Dúvida sobre alguma palavra (Estoque, Faturamento, Ocorrência...)? Veja a aba "Como ler". ' : '') + '% = pedidos em atraso ÷ pedidos da base no dia. "Saíram" = estavam em atraso no dia anterior e não aparecem mais.');
 
     const ult = doMes[doMes.length - 1];
     const cartoes = [
@@ -119,7 +119,7 @@
     ['Armazém', 'Armazém do pedido.'], ['Liberado em', 'Data em que o pedido foi liberado para separação.'], ['Dias de atraso', 'Dias desde a liberação. 5 dias ou mais merece atenção.'],
     ['Peças', 'Quantidade de peças do pedido.'], ['Transportadora', 'Transportadora do pedido.'], ['Tipo', 'Estoque ou Faturamento (veja "Palavras usadas"). "(saída)" = o SC9 marcava estoque, mas o pedido já está na Saída p/ Expedição.'],
     ['Situação', 'Atrasado (passou do prazo) ou Em processo (ainda no prazo).'], ['Etapa em que parou', 'Separação, Conferência, Faturamento (falta a nota) ou Com nota (a nota não prova separação nem conferência: só a saída para a expedição prova que está pronto; falta a expedição e o despacho).'],
-    ['Nota fiscal / Valor da nota', 'Aparecem quando o pedido já foi faturado.'], ['Comparativo', 'Novo = não estava na foto anterior; Continua = já estava; Passou de Estoque p/ Faturamento = andou uma etapa.'],
+    ['Nota fiscal / Valor da nota', 'Aparecem quando o pedido já foi faturado.'], ['Comparativo', 'Novo = não estava na posição anterior; Continua = já estava; Passou de Estoque p/ Faturamento = andou uma etapa.'],
     ['Status do pedido', 'Despachado em dd/mm (planilha de Entrega), Saída p/ expedição (saiu do estoque, falta despachar) ou Em atraso.'],
     ['Ocorrência (situação atual)', 'Problema que a expedição registrou na aba Ocorrências do SC9, ligado ao pedido pela nota fiscal: status, responsável e o que aconteceu. "sem registro" = atrasado há 5+ dias e ninguém informou o motivo.'],
     ['O que fazer', 'Próximo passo sugerido (só na aba do dia mais recente; nos dias antigos o passo já passou).']
@@ -133,7 +133,7 @@
     const texto = (t) => { ws.mergeCells(r, 1, r, 2); const c = ws.getCell(r, 1); c.value = t; c.font = B.fonte(11, { color: { argb: cor.preto } }); c.alignment = { vertical: 'top', wrapText: true }; ws.getRow(r).height = Math.max(18, Math.ceil(t.length / 120) * 16); r++; };
     const par = (rot, def, zebra) => { B.celula(ws, r, 1, rot, { negrito: true, cor: cor.navy, fundo: zebra ? cor.zebra : undefined, sz: 10 }).alignment = { vertical: 'top', wrapText: true }; B.celula(ws, r, 2, def, { fundo: zebra ? cor.zebra : undefined, sz: 10 }).alignment = { vertical: 'top', wrapText: true }; ws.getRow(r).height = Math.max(18, Math.ceil(def.length / 105) * 15); r++; };
     B.secao(ws, r, 2, 'PARA QUE SERVE'); r++;
-    texto('Cada vez que o Histórico de Atraso é exportado no SC9, a foto dos pedidos em atraso daquele dia fica gravada. Esta planilha tem o Resumo do Mês (uma linha por dia; clique na data para abrir o dia) e uma aba por dia, com os pedidos em atraso, o que mudou em relação ao dia anterior e, na aba mais recente, o próximo passo de cada pedido.');
+    texto('Cada vez que o Histórico de Atraso é exportado no SC9, a posição dos pedidos em atraso daquele dia fica gravada. Esta planilha tem o Resumo do Mês (uma linha por dia; clique na data para abrir o dia) e uma aba por dia, com os pedidos em atraso, o que mudou em relação ao dia anterior e, na aba mais recente, o próximo passo de cada pedido.');
     r++; B.secao(ws, r, 2, 'PALAVRAS USADAS'); r++;
     ((Hh && Hh.GLOSSARIO) || []).forEach(([t, d], i) => par(t, d, i % 2));
     r++; B.secao(ws, r, 2, 'COLUNAS DA LISTA DE PEDIDOS'); r++;
@@ -167,7 +167,7 @@
     const B = base(), cor = B.COR, Hh = HP();
     const pr = Hh.prioridades(ctx.p, a.reg.itens, a.reg.dia, ctx.agora);
     if (!pr.grupos.length && !pr.semOcorrencia.qtd) return r;
-    B.secao(ws, r, 24, 'O QUE FAZER AGORA — pedidos desta foto agrupados pelo próximo passo (considera a ocorrência da expedição)');
+    B.secao(ws, r, 24, 'O QUE FAZER AGORA — pedidos desta posição agrupados pelo próximo passo (considera a ocorrência da expedição)');
     r++;
     B.cabecalho(ws, r, 1, ['Próximo passo', '', '', 'Pedidos', 'Peças', 'Com 5+ dias']);
     ws.mergeCells(r, 1, r, 3); ws.getRow(r).height = 22; r++;
@@ -180,7 +180,7 @@
       [l[1], l[2], l[3]].forEach((v, j) => B.celula(ws, r, 4 + j, v, { fundo, fmt: '#,##0', h: 'center', negrito: true }));
       r++;
     });
-    if (pr.despachados) { B.legenda(ws, r, 12, pr.despachados + (pr.despachados === 1 ? ' pedido desta foto já foi despachado (nada a fazer).' : ' pedidos desta foto já foram despachados (nada a fazer).')); r++; }
+    if (pr.despachados) { B.legenda(ws, r, 12, pr.despachados + (pr.despachados === 1 ? ' pedido desta posição já foi despachado (nada a fazer).' : ' pedidos desta posição já foram despachados (nada a fazer).')); r++; }
     return r + 1;
   }
 
@@ -191,13 +191,13 @@
     [12, 30, 11, 12, 10, 10, 18, 13, 13, 18, 13, 14, 24, 26, 32, 46, 3, 12, 30, 11, 9, 18, 13, 12].forEach((w, i) => { ws.getColumn(i + 1).width = w; });
     const dia = a.reg.dia, x = a.resumo;
     const sem = diaDaSemana(dia);
-    B.banner(ws, 24, 'ATRASO DO DIA — ' + ddmmaaaa(dia) + ' · ' + sem, (isNaN(new Date(a.reg.atualizadoEm)) ? 'Foto do dia.' : 'Foto gravada em ' + new Date(a.reg.atualizadoEm).toLocaleString('pt-BR') + '.'));
+    B.banner(ws, 24, 'ATRASO DO DIA — ' + ddmmaaaa(dia) + ' · ' + sem, (isNaN(new Date(a.reg.atualizadoEm)) ? 'Posição do dia.' : 'Posição gravada em ' + new Date(a.reg.atualizadoEm).toLocaleString('pt-BR') + '.'));
     cartao(ws, 4, [
       ['Em atraso', x.tot, 'pedidos · ' + (razao(x.tot, x.total) * 100).toFixed(1).replace('.', ',') + '% da base', cor.vermelho],
       ['Atraso de Estoque', x.e, (razao(x.e, x.total) * 100).toFixed(1).replace('.', ',') + '% da base', 'FFB87708'],
       ['Atraso de Faturamento', x.f, (razao(x.f, x.total) * 100).toFixed(1).replace('.', ',') + '% da base', cor.azul],
       ['Peças em atraso', Math.round(x.pecas), 'estoque ' + Math.round(x.ep).toLocaleString('pt-BR') + ' · fat. ' + Math.round(x.fp).toLocaleString('pt-BR'), cor.navy],
-      ['Pedidos na base', x.total, 'no dia da foto', cor.mudo]
+      ['Pedidos na base', x.total, 'no dia da posição', cor.mudo]
     ]);
 
     // comparativo com o dia anterior
@@ -380,7 +380,7 @@
     try { extra = await lerCompleto(24); meses = extra.meses; } catch (e) { if (root.console) root.console.warn(e); }
     if (registro.total) { meses = R.mesclarLocal(meses, registro); extra.entregues = Object.assign({}, extra.entregues, registro.entregues || {}); }
     const mes = dados.mes || B.diaDeHoje().slice(0, 7);
-    const subtitulo = 'Gerado em ' + new Date().toLocaleString('pt-BR') + (salvo ? '' : ' · a foto de hoje não foi gravada no servidor (indisponível)');
+    const subtitulo = 'Gerado em ' + new Date().toLocaleString('pt-BR') + (salvo ? '' : ' · a posição de hoje não foi gravada no servidor (indisponível)');
     const bytes = await gerar(meses, mes, { subtitulo, saidas: extra.saidas, entregues: extra.entregues, ocorrencias: extra.ocorrencias }, { ExcelJS: root.ExcelJS, JSZip: root.JSZip });
     B.baixarBytes(bytes, nomeArquivo(mes));
     return { mes, salvo };
