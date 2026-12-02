@@ -76,3 +76,15 @@ test('rota /api/atraso-geral: sem login 401; com login devolve o geral do últim
     assert.equal((await (await fetch(base + '/api/atraso-geral?arm=BH', { headers: { ...hdr, Cookie: ck } })).json()).total.pedidos, 0);
   } finally { server.close(); }
 });
+
+test('geral: Tamboré entra como armazém (regra do Cambuci) e o filtro aceita "Tamboré" do painel', () => {
+  const items = [it('1', '2026-11-09', 10), it('2', '2026-11-09', 20, 'Tambore'), it('3', '2026-11-09', 30, 'Tambore')];
+  const snap = { items, entregaCounts: [['2', 1]], sc5PorPedido: [], itemNames: [] };
+  const g = G.montarGeral(snap, {});
+  assert.equal(g.total.pedidos, 3);
+  const tb = g.armazens.find((a) => a.armazem === 'Tambore');
+  assert.deepEqual([tb.rotulo, tb.pedidos, tb.enviados, tb.atrasados], ['Tamboré', 2, 1, 1]);
+  assert.equal(G.montarGeral(snap, { arm: 'Tamboré' }).total.pedidos, 2);
+  assert.equal(G.montarGeral(snap, { arm: 'Tambore' }).total.pedidos, 2);
+  assert.equal(G.montarGeral(snap, { arm: 'Cambuci' }).total.pedidos, 1);
+});

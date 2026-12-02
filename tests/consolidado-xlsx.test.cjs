@@ -40,12 +40,13 @@ test('Excel formatado: quatro abas, cartões, tabelas e base com os mesmos núme
   const wb = new ExcelJS.Workbook(); await wb.xlsx.load(Buffer.from(bytes));
   assert.deepEqual(wb.worksheets.map(w => w.name), ['Dashboard', 'Base de Dados', 'Ranking Itens por Armazém', 'Por Transportadora']);
   const ws = wb.getWorksheet('Dashboard');
-  assert.match(ws.getCell('A1').value, /CONFERÊNCIA SC9 — CONSOLIDADO CAMBUCI \+ FILIAIS — 09\/11 A 13\/11\/2026/);
+  assert.match(ws.getCell('A1').value, /CONFERÊNCIA SC9 — CONSOLIDADO CAMBUCI \+ FILIAIS \+ TAMBORÉ — 09\/11 A 13\/11\/2026/);
   assert.equal(ws.getCell('A1').fill.fgColor.argb, 'FF1E2761');
   assert.equal(ws.getCell('A6').value, r.dados.kpis[0].valor);
   assert.equal(ws.getCell('A5').value, 'Pedidos (Combinado)');
   assert.equal(ws.getCell('H18').value, r.dados.armazens[0].pct);
-  assert.equal(ws.getCell('A23').value, 'Total Geral');
+  assert.equal(ws.getCell('A23').value, 'Tamboré'); assert.equal(ws.getCell('A24').value, 'Total Geral');
+  assert.match(String(ws.getCell('A2').value), /Armazéns: Cambuci, BH, CE, DF, RJ e Tamboré/);
   assert.equal(ws.getCell('A29').value, '09/11/2026'); assert.equal(ws.getCell('B29').value, r.dados.dias[0].pedidos);
   const base = wb.getWorksheet('Base de Dados');
   assert.equal(base.getCell('A4').value, 'Armazém'); assert.equal(base.rowCount, 4 + r.pedidos);
@@ -97,4 +98,22 @@ test('recorte de mês: cartões dia a dia em linhas de 5, tabela por semana e va
 test('sem as bibliotecas ou sem os dados estruturados, avisa em vez de gerar arquivo quebrado', async () => {
   await assert.rejects(() => X.gerar({}, { ExcelJS, JSZip }), /dados estruturados/);
   await assert.rejects(() => X.gerar(C.construir(semana(), '2026-11-09', '2026-11-13'), {}), /bibliotecas/);
+});
+
+test('Excel com Tamboré: linha própria no Dashboard, base com nome acentuado, bloco no ranking e aviso quando não há Tamboré', async () => {
+  const dados = semana();
+  dados.items.push(item({ pedido: 'T1', armazem: 'Tambore', dt: d('2026-11-10'), qt: 4, produto: 'A0' }), item({ pedido: 'T2', armazem: 'Tambore', dt: d('2026-11-10'), qt: 6, produto: 'A1' }));
+  dados.entregaCounts.set('T1', 1);
+  const { r, bytes } = await gerar(dados, '2026-11-09', '2026-11-13');
+  const wb = new ExcelJS.Workbook(); await wb.xlsx.load(Buffer.from(bytes));
+  const ws = wb.getWorksheet('Dashboard');
+  assert.equal(ws.getCell('A23').value, 'Tamboré'); assert.equal(ws.getCell('B23').value, 2); assert.equal(ws.getCell('C23').value, 1); assert.equal(ws.getCell('F23').value, 1);
+  assert.equal(ws.getCell('A24').value, 'Total Geral'); assert.equal(ws.getCell('B24').value, r.pedidos);
+  const base = wb.getWorksheet('Base de Dados'); const arms = new Set(); base.eachRow((row, n) => { if (n > 4) arms.add(row.getCell(1).value); });
+  assert.ok(arms.has('Tamboré') && !arms.has('Tambore'));
+  const rk = wb.getWorksheet('Ranking Itens por Armazém'); assert.equal(rk.getCell('Z3').value, 'Tamboré');
+  assert.match(String(ws.getCell('A4').value), /^Tamboré \(regra do Cambuci\): 2 pedidos, 1 na Entrega e 1 sem Entrega/); assert.doesNotMatch(String(ws.getCell('A4').value), /ATENÇÃO/);
+  const sem = await gerar(semana(), '2026-11-09', '2026-11-13');
+  const wb2 = new ExcelJS.Workbook(); await wb2.xlsx.load(Buffer.from(sem.bytes));
+  assert.match(String(wb2.getWorksheet('Dashboard').getCell('A4').value), /^ATENÇÃO — Tamboré: não há linhas de Tamboré/);
 });
