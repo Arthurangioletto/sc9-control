@@ -52,10 +52,9 @@ Pedidos: mediana de 3 linhas, 90% até 27 linhas, máximo 150 linhas; um pedido 
 
 | Quem | Como | Pode |
 |---|---|---|
-| Conferente | perfil `conferencia_erros` (o administrador marca no painel único **Acessos de Distribuição e Conferência**, na aba Metas e acessos ou na aba Capacidade e histórico da Distribuição) | bipar, marcar erros, concluir, registrar ajuste, ver o histórico do pedido (horários e conferente). **Não vê o nome do separador** em nenhuma resposta (conferência, histórico, registro); o servidor guarda o nome no registro, só não o envia |
-| Líder | acesso "Ocorrências" (o mesmo do painel da logística) ou administrador | painel "Qualidade da separação" (com nome de separador), pedidos com erro, exportar, ler a configuração |
-| Administrador | | tudo, inclusive meta/pesos/amostra mínima e quem registra |
-| Perfis internos (`geral`, `saida`, `ocorrencias`, `recebimento`, `despacho`, `exp_planilha`, `conferencia_erros`) | | só o "Histórico do pedido" (separador, conferente e horários) |
+| Conferente | perfil `conferencia_erros` (o administrador marca no painel único **Acessos de Distribuição e Conferência**, na aba Metas e acessos ou na aba Capacidade e histórico da Distribuição) | bipar, marcar erros, concluir, registrar ajuste, **só isso**: tela de lançamento e atalho. **Não vê o nome do separador**, taxas, ranking, metas nem histórico em nenhuma resposta; o contador mostra apenas "já conferidos hoje por você". O servidor guarda o nome no registro, só não o envia |
+| Administrador | | **toda a análise**: painel "Qualidade da separação", "Desempenho por separador", Pareto, taxas, metas, semáforo, ranking, configuração, exportações, histórico do pedido, lista de erros e concessão de acessos |
+| Demais perfis internos (`geral`, `saida`, `ocorrencias`, `distribuicao`, `recebimento`, `despacho`, `exp_planilha`) | | nada desta medição: 403 em todas as rotas `/api/erros/*` e `/api/desempenho/*` (decisão: medição de erros é só do administrador) |
 | Vendedora | não tem sessão aqui | nada (401). Nenhuma rota `/api/vendedoras/*` foi alterada; nome de separador/conferente nunca vai a ela |
 
 ## 4. Dados e tráfego
@@ -85,14 +84,14 @@ Pedidos: mediana de 3 linhas, 90% até 27 linhas, máximo 150 linhas; um pedido 
 
 ## 6. Quem acessa (concessão de perfis)
 
-Painel único do administrador, **Acessos de Distribuição e Conferência** (`/api/acessos-qualidade`, `acessos-qualidade.js` e `acessos-qualidade-ui.js`), visível na aba Metas e acessos desta página e na aba Capacidade e histórico da Distribuição. Lista os acessos internos ativos com duas caixas por pessoa, **Distribuição** e **Conferência de erros**, e mostra, só para leitura, quem já vê o painel de qualidade (acesso "Ocorrências", concedido na tela "Acessos" do sistema).
+Painel único do administrador, **Acessos de Distribuição e Conferência** (`/api/acessos-qualidade`, `acessos-qualidade.js` e `acessos-qualidade-ui.js`), visível na aba Metas e acessos desta página e na aba Capacidade e histórico da Distribuição. Lista os acessos internos ativos com duas caixas por pessoa, **Distribuição** e **Conferência de erros**, (a análise de qualidade e o desempenho são só do administrador e não têm caixa).
 
 Padrão sugerido (não obrigatório; o administrador decide pessoa a pessoa):
 
 | Papel | Acesso | Por quê |
 |---|---|---|
-| Liderança da expedição e da separação | Distribuição + "Ocorrências" (painel de qualidade com nomes) | decide a divisão do dia e lê a qualidade |
-| Conferentes | Conferência de erros (registrar) | só registram; não veem o nome do separador, o que evita ranking informal e constrangimento |
+| Liderança da expedição e da separação | Distribuição (inclui o Andamento do dia) | decide a divisão do dia e acompanha o andamento; **não** vê a medição de erros nem o desempenho |
+| Conferentes | Conferência de erros (registrar) | só registram; não veem nome de separador nem resultado, o que evita ranking informal e constrangimento |
 | Administrador | tudo | sempre |
 | Vendedora | nenhum | a conta não tem sessão de equipe: toda rota responde 401 |
 
@@ -127,3 +126,12 @@ Definidas para o perfil real da operação: pedidos com **muitas linhas** (media
 * Racklify, "Order Accuracy Benchmarks": faixas observadas de 99,5% a 99,9% (e-commerce de uma linha por pedido, com código de barras) e de 99,0% a 99,8% (e-commerce ou omnicanal com várias linhas); a página reforça que a definição de medida muda o número. https://racklify.com/encyclopedia/order-accuracy-benchmarks-what-good-looks-like-for-e-commerce-and-b2b-fulfillment/
 * BEUMER Group, glossário "Order fulfilment accuracy": 96% a 98% é desempenho forte na maioria dos armazéns (medida por pedido); operações líderes buscam 99,5% ou mais. https://www.beumergroup.com/knowledge/wd/glossary-warehouse-distribution/glossary-order-fulfilment-accuracy/
 * Limite desta pesquisa: as fontes são guias de mercado, não normas; o patamar de 99,9% aparece como ponta alta das faixas, não como "classe mundial" definido por uma fonte. A conversão de linha para pedido é cálculo próprio (probabilidade de ao menos um erro entre L linhas independentes), que subestima o erro real quando os erros se agrupam em pedidos difíceis.
+
+## 8. Desempenho por separador (só administrador)
+
+Tela dentro da Conferência de erros, rota `GET /api/desempenho/painel` (`desempenho-core.js`, `desempenho-servidor.js`, `desempenho-ui.js`). Por pessoa e por dia: pedidos, linhas e volume; média por dia trabalhado na janela (padrão 30 dias úteis, só dias com produção; fora bloqueados, outro armazém, fins de semana e hoje).
+
+* **Volume = peças liberadas.** O SC9 não tem campo de volumes (o parser não guarda esse dado); a tela e o PR dizem isso. Com o campo no parser, a fonte pode ser trocada (mudar o parser altera o hash do SC9).
+* **Índice de produtividade** = 100 × média dos componentes (média diária ÷ referência) de pedidos, linhas e peças; referência = média do top 3 de cada métrica (mesma regra da capacidade da Distribuição; mínimo de 3 dias trabalhados).
+* **Desempenho** = (1 − p) × produtividade + p × índice de qualidade, p padrão 30% (0 a 50%). A qualidade vem da taxa de erro desta medição e só entra com amostra mínima (30 pedidos; abaixo de 100, aviso de amostra pequena); sem amostra, só produtividade.
+* Fórmula visível na tela, ranking com detalhe por dia e exportação CSV, tudo restrito ao administrador.

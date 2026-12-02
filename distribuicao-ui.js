@@ -6,13 +6,15 @@
   const C = root.Central, D = root.SC9Distribuicao, h = C.h, ic = C.icone;
   const $raiz = root.document.getElementById('raiz');
   const CAB = { 'Content-Type': 'application/json', 'X-SC9-App': '1' };
-  const ABAS = [['distribuir', 'Distribuir'], ['fila', 'Fila de cada separador'], ['capacidade', 'Capacidade e histórico'], ['historico', 'Histórico do dia']];
+  const ABAS = [['distribuir', 'Distribuir'], ['andamento', 'Andamento do dia'], ['fila', 'Fila de cada separador'], ['capacidade', 'Capacidade e histórico'], ['historico', 'Histórico do dia']];
   const REFRESCO_MS = 120000; // a fila do dia só é perguntada de novo a cada 2 min, com a aba visível, e com ETag (304 quando nada mudou)
+  const REFRESCO_ANDAMENTO_MS = 90000; // o andamento do dia: a cada 90 s com a aba visível; a base (SC9) e a saída são as mesmas do servidor, então quase sempre volta 304 sem corpo
   const est = {
     sessao: null, login: { usuario: '', senha: '', erro: '', entrando: false }, aba: 'distribuir', bip: '', lista: [], cfg: null, dia: null, selecionados: new Set(), previa: null, aceitoEstouro: false,
-    erro: '', carregando: true, enviando: false, busca: '', achado: null, buscando: false, mostrarInativos: false, editando: '', formCap: null, acesso: null, ultimaAtualizacao: '', msgBip: ''
+    erro: '', carregando: true, enviando: false, busca: '', achado: null, buscando: false, mostrarInativos: false, editando: '', formCap: null, acesso: null, ultimaAtualizacao: '', msgBip: '',
+    and: null, andErro: '', andCarregando: false, andEm: 0, andFiltro: ''
   };
-  const etags = { cfg: '', estado: '' };
+  const etags = { cfg: '', estado: '', and: '' };
   let irTopo = false; // depois de trocar de aba ou confirmar, a página volta ao topo
 
   /* ---------- rede ---------- */
@@ -43,6 +45,16 @@
   async function carregarEstado() {
     const r = await api('/api/distribuicao/estado', { etag: 'estado', cache: est.dia });
     est.dia = r.dados; est.ultimaAtualizacao = new Date().toISOString();
+  }
+  /* Andamento do dia: GET com ETag. 304 = nada mudou (mesmo vínculo, mesma base do SC9, mesma saída, mesma faixa de 5 min): só marca a hora da consulta. */
+  async function carregarAndamento(manual) {
+    if (!est.sessao || !est.sessao.pode || est.andCarregando) return;
+    est.andCarregando = true; if (manual) desenhar();
+    try {
+      const r = await api('/api/distribuicao/andamento', { etag: 'and', cache: est.and });
+      est.and = r.dados; est.andErro = ''; est.andEm = Date.now();
+    } catch (e) { est.andErro = e.message; }
+    est.andCarregando = false; desenhar();
   }
   async function carregarTudo(silencioso) {
     if (!est.sessao || !est.sessao.pode) { est.carregando = false; return; }
@@ -146,7 +158,7 @@
       const r = await api('/api/distribuicao/confirmar', { corpo: { atribuicoes: at, marcas: marcasDe(), aceitarEstouro: estoura && est.aceitoEstouro, motivo: est.motivoDistribuicao || '' } });
       const feitos = new Set(at.map((a) => a.pedido));
       est.lista = est.lista.filter((x) => !feitos.has(x.pedido));
-      est.previa = null; est.dia = r.dados.estado; etags.estado = ''; est.aba = 'fila'; est.motivoDistribuicao = ''; irTopo = true;
+      est.previa = null; est.dia = r.dados.estado; etags.estado = ''; etags.and = ''; est.aba = 'fila'; est.motivoDistribuicao = ''; irTopo = true;
       C.toast(plural(r.dados.lote ? r.dados.lote.pedidos : 0, 'pedido vinculado', 'pedidos vinculados') + '. A fila de cada separador está abaixo.');
       carregarConfig().then(desenhar).catch(() => {});
     } catch (e) {
@@ -164,7 +176,7 @@
     est.enviando = true; desenhar();
     try {
       const r = await api('/api/distribuicao/reatribuir', { corpo: { pedidos, para, motivo: motivo || '' } });
-      est.dia = r.dados.estado; etags.estado = '';
+      est.dia = r.dados.estado; etags.estado = ''; etags.and = '';
       C.toast('Reatribuído. O histórico guarda quem tinha o pedido antes.');
       carregarConfig().then(desenhar).catch(() => {});
     } catch (e) {
@@ -307,7 +319,7 @@
     const nao = pl.naoAlocados;
     return h('section', { class: 'card', id: 'previa', 'aria-label': 'Prévia da distribuição' },
       h('div', { class: 'card-titulo' }, h('h2', { text: 'Prévia da distribuição' }), C.selo(plural(pl.totais.alocados, 'pedido', 'pedidos') + ' · ' + n0(pl.totais.pecas) + ' peças · ' + n0(pl.totais.linhas) + ' linhas', 'azul', true)),
-      h('p', { class: 'dist-nota', style: 'margin-bottom:10px', text: 'Nada foi gravado ainda. A divisão considera peças, linhas, a capacidade padrão (ou o ajuste manual, quando houver), o que cada pessoa já recebeu hoje e a prioridade (corte às 18:00 só para Retira, Brasil e São Paulo; os demais grupos entram na ordem normal, sem urgência por horário). Um pedido nunca é dividido. Equilíbrio: diferença de ' + pl.equilibrio.diferenca + ' pontos percentuais entre o mais e o menos carregado.' + (pl.equilibrio.diferenca > 25 ? ' Atenção: a carga ficou desigual; isso acontece quando o que já foi vinculado hoje ou os limites pesam mais para alguém.' : '') }),
+      h('p', { class: 'dist-nota', style: 'margin-bottom:10px', text: 'Nada foi gravado ainda. A divisão considera peças, linhas, a capacidade padrão (ou o ajuste manual, quando houver), o que cada pessoa já recebeu hoje e a prioridade (corte às 16:00 para Retira 02, 03 e 04 e às 18:00 para Brasil e São Paulo; os demais grupos entram na ordem normal, sem urgência por horário). Um pedido nunca é dividido. Equilíbrio: diferença de ' + pl.equilibrio.diferenca + ' pontos percentuais entre o mais e o menos carregado.' + (pl.equilibrio.diferenca > 25 ? ' Atenção: a carga ficou desigual; isso acontece quando o que já foi vinculado hoje ou os limites pesam mais para alguém.' : '') }),
       pl.avisos.filter((a) => a.nivel === 'erro' && !a.texto.includes('sem separador')).slice(0, 4).map((a) => faixa('erro', a.texto)),
       h('div', { class: 'dist-previa', style: 'margin-top:10px' }, lista.map(cartao)),
       nao.length ? h('div', { style: 'margin-top:14px' }, h('h3', { text: 'Não alocado (' + nao.length + ')' }),
@@ -328,7 +340,7 @@
         oninput: (ev) => { est.bip = ev.target.value; },
         onkeydown: (ev) => {
           if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); gerarPrevia(); return; }
-          if (ev.key === 'Enter') { ev.preventDefault(); const t = est.bip; est.bip = ''; ev.target.value = ''; adicionar(t); }
+          if (ev.key === 'Enter') { ev.preventDefault(); const t = est.bip; est.bip = ''; ev.target.value = ''; if (!t.trim() && distribuiveis().length && est.selecionados.size && !est.enviando && !est.previa) { gerarPrevia(); return; } adicionar(t); } // Enter num campo vazio, com pedidos na lista e separadores marcados: gera a prévia (distribui)
         },
         onpaste: (ev) => { const t = ev.clipboardData ? ev.clipboardData.getData('text') : ''; if (/[\s,;]/.test(t.trim())) { ev.preventDefault(); adicionar(t); } } }),
       h('button', { type: 'button', class: 'btn', onclick: () => { const t = est.bip; est.bip = ''; adicionar(t); } }, ic('ok'), 'Adicionar'));
@@ -339,7 +351,7 @@
           h('section', { class: 'card', 'aria-label': 'Pedidos bipados' },
             h('div', { class: 'card-titulo' }, h('h2', { text: 'Pedidos bipados' }), est.lista.length ? C.selo(est.lista.length + ' na lista', 'azul', true) : null),
             bip,
-            est.msgBip ? h('p', { class: 'dist-nota', style: 'margin-top:6px', role: 'status', text: est.msgBip }) : h('p', { class: 'dist-nota', style: 'margin-top:6px', text: 'Enter adiciona o pedido à lista. Para distribuir, use o botão Distribuir ou Ctrl+Enter.' }),
+            est.msgBip ? h('p', { class: 'dist-nota', style: 'margin-top:6px', role: 'status', text: est.msgBip }) : h('p', { class: 'dist-nota', style: 'margin-top:6px', text: 'Enter adiciona o pedido à lista; Enter de novo, com o campo vazio, gera a prévia. Para distribuir, use também o botão Distribuir ou Ctrl+Enter.' }),
             h('details', { class: 'dist-ajuda', style: 'margin-top:6px' }, h('summary', { class: 'peq', style: 'cursor:pointer;font-weight:700', text: 'Como o corte funciona' }), h('p', { class: 'dist-nota', style: 'margin-top:4px', text: textoCorte() })),
             est.lista.length ? h('div', null,
               h('div', { class: 'dist-resumo' }, h('div', { class: 'mini' }, h('b', { text: n0(r.pedidos) }), h('span', { text: 'pedidos a distribuir' })), h('div', { class: 'mini' }, h('b', { text: n0(r.linhas) }), h('span', { text: 'linhas' })), h('div', { class: 'mini' }, h('b', { text: n0(r.pecas) }), h('span', { text: 'peças' }))),
@@ -395,6 +407,93 @@
   }
   async function atualizarEstado(avisar) { try { await Promise.all([carregarEstado(), carregarConfig()]); if (avisar) C.toast('Fila atualizada.'); } catch (e) { C.toast(e.message, 'erro'); } desenhar(); }
 
+  /* ----- aba Andamento do dia ----- */
+  const hh = (iso) => (iso ? C.horaBR(iso) : '');
+  function textoIdade(min) { return min == null ? '' : min < 1 ? 'agora há pouco' : min < 60 ? 'há ' + min + ' min' : 'há ' + Math.floor(min / 60) + ' h' + (min % 60 ? ' ' + (min % 60) + ' min' : ''); }
+  function chipSc9() {
+    const p = est.and, id = D.idadeSc9(p && p.baseEm, new Date());
+    if (!p || id.semBase) return h('span', { id: 'and-idade', class: 'dist-sc9 velho', role: 'status', text: 'SC9 ainda não carregado' });
+    const hoje = D.diaDe(new Date()) === D.diaDe(id.em);
+    return h('span', { id: 'and-idade', class: 'dist-sc9' + (id.desatualizado ? ' velho' : ''), role: 'status', title: 'Hora em que o SC9 foi carregado no sistema' },
+      ic('relogio'), h('b', { text: 'SC9 de ' + (hoje ? '' : C.dataBR(id.em).slice(0, 5) + ' ') + hh(id.em) }), h('span', { text: ' (' + textoIdade(id.idadeMin) + ')' }));
+  }
+  function atualizarChipSc9() { const el = root.document.getElementById('and-idade'); if (el && est.and) el.replaceWith(chipSc9()); }
+  const kpiAnd = (v, rot, classe, dica) => h('div', { class: 'mini ' + (classe || ''), title: dica || null }, h('b', { text: n0(v) }), h('span', { text: rot }));
+  const cel = (rot, conteudo, classe) => h('td', { 'data-r': rot, class: classe || null }, conteudo);
+  function tabelaAndamentoSep(p) {
+    const lin = p.separadores.map((s) => h('tr', null,
+      cel('Separador', h('b', { text: s.nome }), 'sep'), cel('Distribuídos', n0(s.distribuidos), 'n'), cel('Separados', n0(s.separados), 'n'), cel('Conferidos', n0(s.conferidos), 'n'), cel('Saíram', n0(s.saiu), 'n'),
+      cel('Prontos', h('b', { text: n0(s.prontos) }), 'n ok-t'), cel('Faltam', h('b', { text: n0(s.faltam) }), 'n' + (s.faltam ? ' falta-t' : '')),
+      cel('Atrasados', s.atrasados ? h('b', { class: 'erro-t', text: n0(s.atrasados) }) : '0', 'n'), cel('Peças a fazer', n0(s.pecasPendentes), 'n'), cel('Linhas a fazer', n0(s.linhasPendentes), 'n'),
+      cel('Progresso', h('div', { class: 'dist-prog', role: 'img', 'aria-label': s.pctProntos + '% prontos' }, h('i', { style: 'width:' + Math.min(100, s.pctProntos) + '%' }), h('span', { text: s.pctProntos + '%' })))));
+    const t = p.totais;
+    lin.push(h('tr', { class: 'total' }, cel('Separador', h('b', { text: 'Total' })), cel('Distribuídos', n0(t.distribuidos), 'n'), cel('Separados', n0(t.separados), 'n'), cel('Conferidos', n0(t.conferidos), 'n'), cel('Saíram', n0(t.saiu), 'n'),
+      cel('Prontos', h('b', { text: n0(t.prontos) }), 'n ok-t'), cel('Faltam', h('b', { text: n0(t.faltam) }), 'n'), cel('Atrasados', n0(t.atrasados), 'n'), cel('Peças a fazer', n0(t.pecasPendentes), 'n'), cel('Linhas a fazer', n0(t.linhasPendentes), 'n'), cel('Progresso', h('b', { text: p.pctProntos + '%' }))));
+    return h('div', { class: 'dist-rolagem' }, h('table', { class: 'dist-tabela dist-and', 'aria-label': 'Andamento por separador' },
+      h('thead', null, h('tr', null, ['Separador', 'Distribuídos', 'Separados', 'Conferidos', 'Saíram', 'Prontos', 'Faltam', 'Atrasados', 'Peças a fazer', 'Linhas a fazer', 'Progresso'].map((t, i) => h('th', { class: i > 0 && i < 10 ? 'n' : '', text: t })))),
+      h('tbody', null, lin)));
+  }
+  function situacaoCorte(f) {
+    if (!f.corte) return h('span', { class: 'dist-nota', text: 'sem corte' });
+    if (f.minutosParaCorte == null) return h('span', { class: 'dist-nota', text: 'corte ' + f.corte });
+    if (f.atrasado) return h('span', { class: 'erro-t', text: 'Atrasado: corte ' + f.corte + ' passou há ' + textoIdade(-f.minutosParaCorte).replace('há ', '') });
+    return h('span', { class: f.aVencer ? 'aviso-t' : 'dist-nota', text: 'Corte ' + f.corte + ' · faltam ' + textoIdade(f.minutosParaCorte).replace('há ', '') });
+  }
+  function listaFaltam(p) {
+    const filtro = est.andFiltro, todos = p.faltam, vis = filtro ? todos.filter((f) => f.separadorId === filtro) : todos;
+    const sel = h('select', { id: 'and-filtro', class: 'entrada', 'aria-label': 'Filtrar os pedidos que faltam por separador', onchange: (ev) => { est.andFiltro = ev.target.value; desenhar(); } },
+      h('option', Object.assign({ value: '' }, filtro ? {} : { selected: true }), 'Todos os separadores'), p.separadores.filter((s) => s.faltam).map((s) => h('option', Object.assign({ value: s.id }, filtro === s.id ? { selected: true } : {}), s.nome + ' (' + s.faltam + ')')));
+    const csv = () => C.baixarCsv(C.nomeArquivo('andamento-faltam'), ['Pedido', 'Cliente', 'Separador', 'Prioridade', 'Corte', 'Estágio', 'Situação do corte', 'Peças', 'Linhas'], vis.map((f) => [f.pedido, f.cliente, f.separador, f.grupoNome, f.corte, f.estagioTexto, f.atrasado ? 'Atrasado' : f.aVencer ? 'Perto do corte' : '', String(f.pecas).replace('.', ','), f.linhas]));
+    return h('section', { class: 'card', 'aria-label': 'Pedidos que faltam' },
+      h('div', { class: 'card-titulo' }, h('h2', { text: 'Pedidos que faltam' }), C.selo(plural(p.faltamTotal, 'pedido', 'pedidos'), p.faltamTotal ? 'laranja' : 'verde', true)),
+      p.faltamTotal ? h('div', null,
+        h('div', { class: 'dist-acoes', style: 'margin-bottom:10px' }, sel, h('button', { type: 'button', class: 'btn peq', onclick: csv }, ic('baixar'), 'Baixar CSV')),
+        h('div', { class: 'dist-rolagem lista' }, h('table', { class: 'dist-tabela', 'aria-label': 'Pedidos que faltam' },
+          h('thead', null, h('tr', null, ['Pedido', 'Cliente', 'Separador', 'Prioridade e corte', 'Estágio', 'Peças', 'Linhas'].map((t, i) => h('th', { class: i > 4 ? 'n' : '', text: t })))),
+          h('tbody', null, vis.map((f) => h('tr', { class: f.atrasado ? 'fora' : f.aVencer ? 'aviso-linha' : '' },
+            cel('Pedido', f.pedido, 'pedido'), cel('Cliente', f.cliente || '—'), cel('Separador', f.separador),
+            cel('Prioridade', h('div', null, h('span', { text: f.grupoNome }), h('span', { class: 'sub' }, situacaoCorte(f)))),
+            cel('Estágio', f.estagio === 'aguardando_sc9' ? C.selo('Aguardando SC9', 'laranja', true) : f.estagioTexto), cel('Peças', n0(f.pecas), 'n'), cel('Linhas', n0(f.linhas), 'n')))))),
+        p.faltamTotal > p.faltam.length ? h('p', { class: 'dist-nota', style: 'margin-top:8px', text: 'Mostrando os ' + p.faltam.length + ' mais urgentes de ' + p.faltamTotal + '.' }) : null)
+        : C.vazio('okCirculo', p.totais.distribuidos ? 'Nenhum pedido faltando' : 'Nada distribuído hoje', p.totais.distribuidos ? 'Todos os pedidos distribuídos hoje já estão prontos.' : 'Quando você confirmar uma distribuição, o andamento aparece aqui.'));
+  }
+  function abaAndamento() {
+    const p = est.and;
+    if (!p) return h('section', { class: 'card' }, est.andErro ? h('div', { class: 'erro', role: 'alert' }, ic('alerta'), est.andErro) : C.esqueleto(3));
+    const t = p.totais, id = D.idadeSc9(p.baseEm, new Date());
+    const cabeca = h('section', { class: 'card', 'aria-label': 'Andamento do dia' },
+      h('div', { class: 'card-titulo' }, h('h2', { text: 'Andamento do dia · ' + C.dataBR(p.dia + 'T12:00:00-03:00') }),
+        h('div', { class: 'dist-acoes' }, chipSc9(), h('button', { type: 'button', class: 'btn peq primario', disabled: est.andCarregando, onclick: () => carregarAndamento(true) }, ic('atualizar'), est.andCarregando ? 'Atualizando…' : 'Atualizar'))),
+      p.semBase ? faixa('erro', 'A base do SC9 ainda não foi carregada. Peça ao administrador para carregar o SC9; até lá, todos os pedidos aparecem como "aguardando SC9".') : null,
+      id.desatualizado ? faixa('aviso', 'O SC9 foi carregado ' + textoIdade(id.idadeMin).replace('há ', 'há ') + ' (mais de 2 horas em horário de trabalho). Os números abaixo só refletem o que já foi carregado: alimente o SC9 do dia para atualizar separado e conferido.') : null,
+      est.andErro ? h('div', { class: 'erro', role: 'alert', style: 'margin-top:8px' }, ic('alerta'), est.andErro) : null,
+      h('div', { class: 'dist-kpis dist-kpis-and', style: 'margin-top:12px' },
+        kpiAnd(t.distribuidos, 'distribuídos hoje'), kpiAnd(t.separados, 'separados (fim do pick no SC9)'), kpiAnd(t.conferidos, 'conferidos (SC9)'), kpiAnd(t.saiu, 'saíram para a expedição'),
+        kpiAnd(t.prontos, 'PRONTOS (' + p.pctProntos + '%)', 'pronto'), kpiAnd(t.faltam, 'FALTAM', t.faltam ? 'falta' : 'pronto'), kpiAnd(t.atrasados, 'atrasados no corte', t.atrasados ? 'atraso' : ''), kpiAnd(t.aguardandoSc9, 'aguardando SC9', t.aguardandoSc9 ? 'espera' : '')),
+      h('p', { class: 'dist-nota', style: 'margin-top:10px', text: 'Falta fazer: ' + n0(t.pecasPendentes) + ' peças e ' + n0(t.linhasPendentes) + ' linhas. ' + (est.andEm ? 'Consultado às ' + hh(new Date(est.andEm).toISOString()) + '; a tela confere sozinha a cada 90 segundos enquanto está aberta.' : '')}),
+      h('details', { class: 'dist-ajuda', style: 'margin-top:6px' }, h('summary', { class: 'peq', style: 'cursor:pointer;font-weight:700', text: 'Como ler estes números' }),
+        h('ul', { class: 'dist-nota', style: 'margin:6px 0 0;padding-left:18px;line-height:1.55' },
+          h('li', { text: 'Distribuídos: pedidos vinculados a um separador hoje, na aba Distribuir.' }),
+          h('li', { text: 'Separados e conferidos: o que o SC9 já mostra (fim do pick e fim da conferência de todas as linhas de Cambuci). Depende do SC9 carregado: o horário está no alto.' }),
+          h('li', { text: 'Saíram: pedidos com registro na Saída p/ Expedição. Só a saída comprova que o pedido foi para a expedição; separado e conferido não é despacho.' }),
+          h('li', { text: 'Prontos = separados e conferidos (ou já com saída registrada). Faltam = distribuídos que ainda não estão prontos.' }),
+          h('li', { text: 'Atrasados: faltam e já passou o corte do grupo (padrão: Retira 02, 03 e 04 às 16:00; Brasil e São Paulo às 18:00; o administrador pode mudar).' }),
+          h('li', { text: 'Aguardando SC9: pedido distribuído que ainda não aparece na base carregada. Conta em "faltam".' }),
+          h('li', { text: 'Fora da conta: pedido com bloqueio de crédito ou estoque e pedido de outro armazém não entram em nenhum número.' }))));
+    const fora = p.fora.bloqueados + p.fora.outroArmazem;
+    return h('div', { style: 'display:flex;flex-direction:column;gap:14px' }, cabeca,
+      p.separadores.length ? h('section', { class: 'card', 'aria-label': 'Andamento por separador' }, h('div', { class: 'card-titulo' }, h('h2', { text: 'Por separador' })), tabelaAndamentoSep(p)) : null,
+      listaFaltam(p),
+      fora ? h('p', { class: 'dist-nota', text: 'Fora da conta: ' + [p.fora.bloqueados ? plural(p.fora.bloqueados, 'pedido bloqueado', 'pedidos bloqueados') + ' (crédito ou estoque)' : '', p.fora.outroArmazem ? plural(p.fora.outroArmazem, 'pedido de outro armazém', 'pedidos de outro armazém') : ''].filter(Boolean).join(' e ') + '.' }) : null,
+      p.semSeparador.pedidos ? h('details', { class: 'card', 'aria-label': 'Pedidos sem separador designado' },
+        h('summary', { style: 'cursor:pointer;font-weight:700', text: 'Sem separador designado: ' + plural(p.semSeparador.pedidos, 'pedido', 'pedidos') + ' (' + n0(p.semSeparador.pecas) + ' peças, ' + n0(p.semSeparador.linhas) + ' linhas) ainda não distribuídos' }),
+        h('p', { class: 'dist-nota', style: 'margin:8px 0', text: 'Pedidos de Cambuci liberados nos últimos ' + p.semSeparador.janelaDias + ' dias, sem fim de pick no SC9, sem bloqueio e que ainda não entraram em nenhuma distribuição de hoje.' }),
+        h('div', { class: 'dist-rolagem lista' }, h('table', { class: 'dist-tabela', 'aria-label': 'Pedidos sem separador designado' },
+          h('thead', null, h('tr', null, ['Pedido', 'Cliente', 'Prioridade e corte', 'Peças', 'Linhas'].map((t, i) => h('th', { class: i > 2 ? 'n' : '', text: t })))),
+          h('tbody', null, p.semSeparador.lista.map((f) => h('tr', null, cel('Pedido', f.pedido, 'pedido'), cel('Cliente', f.cliente || '—'), cel('Prioridade', f.grupoNome + (f.corte ? ' · até ' + f.corte : '')), cel('Peças', n0(f.pecas), 'n'), cel('Linhas', n0(f.linhas), 'n')))))),
+        p.semSeparador.pedidos > p.semSeparador.lista.length ? h('p', { class: 'dist-nota', style: 'margin-top:8px', text: 'Mostrando os ' + p.semSeparador.lista.length + ' mais urgentes.' }) : null) : null);
+  }
+
   /* ----- aba Capacidade e histórico ----- */
   function abaCapacidade() {
     const c = est.cfg; if (!c) return h('section', { class: 'card' }, C.esqueleto(3));
@@ -439,7 +538,7 @@
     const cortes = Object.assign({}, c.config.cortes), ordem = c.config.ordemGrupos.slice(), padrao = D.CONFIG_PADRAO.cortes;
     return h('section', { class: 'card', 'aria-label': 'Cortes e prioridade' },
       h('div', { class: 'card-titulo' }, h('h2', { text: 'Corte e prioridade dos grupos' })),
-      h('p', { class: 'dist-nota', style: 'margin-bottom:10px', text: 'O corte é o horário em que a separação do grupo precisa estar concluída. Por decisão da liderança, apenas Retira (02, 03 e 04), Brasil e São Paulo têm corte, às 18:00. Os demais grupos ficam sem corte: entram depois, na ordem normal de prioridade, sem urgência por horário. A ordem abaixo decide quem é atendido primeiro quando o horário é o mesmo (Retira 04, Retira 02 e Retira 03, depois Brasil e São Paulo). Cada separador recebe uma fatia parecida de cada grupo.' }),
+      h('p', { class: 'dist-nota', style: 'margin-bottom:10px', text: 'O corte é o horário até o qual o pedido do grupo precisa estar pronto (separado e conferido). Padrão definido pela liderança: Retira 02, 03 e 04 às 16:00; Brasil e São Paulo às 18:00. Os demais grupos ficam sem corte: entram depois, na ordem normal de prioridade, sem urgência por horário. A ordem abaixo decide quem é atendido primeiro quando o horário é o mesmo (Retira 04, Retira 02 e Retira 03, depois Brasil e São Paulo). Cada separador recebe uma fatia parecida de cada grupo.' }),
       h('div', { class: 'dist-form dist-cortes' }, ordem.map((g, i) => {
         const entrada = h('input', { class: 'entrada', type: 'time', 'aria-label': 'Corte de ' + nomeGrupo(g), value: cortes[g] || '', onchange: (ev) => { cortes[g] = ev.target.value; semCorte.checked = !ev.target.value; } });
         const semCorte = h('input', Object.assign({ type: 'checkbox', 'aria-label': 'Sem corte de horário para ' + nomeGrupo(g), onchange: (ev) => {
@@ -483,6 +582,10 @@
     return h('section', { class: 'card dist-resultado', 'aria-label': 'Resultado da busca do pedido ' + a.pedido },
       h('div', { class: 'card-titulo' }, h('h2', { text: 'Pedido ' + a.pedido }), h('button', { type: 'button', class: 'btn peq', onclick: () => { est.achado = null; desenhar(); } }, ic('fechar'), 'Fechar')),
       v ? faixa('ok', 'Está com ' + v.separador + '. Vinculado em ' + C.dataBR(a.dia + 'T12:00:00-03:00') + ' às ' + hora(v.em) + ' por ' + v.por + ' (lote ' + v.lote + ').', 'pessoa') : faixa('aviso', 'Este pedido não está vinculado a nenhum separador' + (a.separadorSc9 ? ', mas o SC9 mostra a separação por ' + a.separadorSc9 : '') + '.'),
+      a.estagio ? h('div', { class: 'dist-grupos', style: 'margin-top:8px', role: 'group', 'aria-label': 'Estágio do pedido' },
+        C.selo('Estágio: ' + a.estagio.texto, a.estagio.pronto ? 'verde' : a.estagio.bloqueado || a.estagio.estagio === 'aguardando_sc9' ? 'laranja' : 'azul'),
+        C.selo(a.estagio.separado ? 'Separado' : 'Não separado', a.estagio.separado ? 'verde' : ''), C.selo(a.estagio.conferido ? 'Conferido' : 'Não conferido', a.estagio.conferido ? 'verde' : ''),
+        C.selo(a.estagio.saiu ? 'Saiu para a expedição' + (a.estagio.saidaEm ? ' às ' + hora(a.estagio.saidaEm) : '') : 'Ainda não saiu', a.estagio.saiu ? 'verde' : '')) : null,
       a.vinculo && a.separadorSc9 && D.semAcento(a.separadorSc9) !== D.semAcento(v.separador) ? h('p', { class: 'dist-nota', style: 'margin-top:8px', text: 'No SC9 a separação consta com ' + a.separadorSc9 + '.' }) : null,
       a.reatribuicoes && a.reatribuicoes.length ? h('div', { style: 'margin-top:10px' }, h('h3', { text: 'Histórico do vínculo' }), h('ul', { class: 'dist-avisos', style: 'margin:6px 0 0;padding-left:18px' }, a.reatribuicoes.map((x) => h('li', { text: C.dataBR(a.dia + 'T12:00:00-03:00') + ' ' + hora(x.em) + ' · ' + (x.tipo === 'reatribuicao' ? 'reatribuído de ' + (x.de ? x.de.nome : '—') + ' para ' + x.para.nome : 'vinculado a ' + x.para.nome) + ' · por ' + x.por + (x.motivo ? ' · ' + x.motivo : '') })))) : null,
       hs.achado ? h('div', { style: 'margin-top:12px' }, h('h3', { text: 'Histórico do pedido' }), h('p', { class: 'peq', style: 'margin:4px 0', text: hs.resumo || '' }),
@@ -516,9 +619,9 @@
     else if (!logado) corpo = telaLogin();
     else if (est.carregando) corpo = h('main', { class: 'pagina' }, C.esqueleto(3));
     else {
-      const pagina = est.aba === 'fila' ? abaFila() : est.aba === 'capacidade' ? abaCapacidade() : est.aba === 'historico' ? abaHistorico() : abaDistribuir();
+      const pagina = est.aba === 'andamento' ? abaAndamento() : est.aba === 'fila' ? abaFila() : est.aba === 'capacidade' ? abaCapacidade() : est.aba === 'historico' ? abaHistorico() : abaDistribuir();
       corpo = h('main', { class: 'pagina anima' },
-        h('div', { class: 'dist-abas nao-imprimir' }, h('div', { class: 'cx-abas', role: 'tablist', 'aria-label': 'Telas da Distribuição' }, ABAS.map(([id, rot]) => h('button', { type: 'button', role: 'tab', 'aria-pressed': String(est.aba === id), onclick: () => { est.aba = id; irTopo = true; desenhar(); if (id === 'fila' || id === 'historico') atualizarEstado(false); } }, rot))),
+        h('div', { class: 'dist-abas nao-imprimir' }, h('div', { class: 'cx-abas', role: 'tablist', 'aria-label': 'Telas da Distribuição' }, ABAS.map(([id, rot]) => h('button', { type: 'button', role: 'tab', 'aria-pressed': String(est.aba === id), onclick: () => { est.aba = id; irTopo = true; desenhar(); if (id === 'fila' || id === 'historico') atualizarEstado(false); if (id === 'andamento') carregarAndamento(false); } }, rot))),
           h('form', { class: 'dist-busca', role: 'search', onsubmit: (ev) => { ev.preventDefault(); buscarPedido(); } },
             h('input', { id: 'busca-ped', class: 'entrada', type: 'search', inputmode: 'numeric', 'aria-label': 'Com quem está o pedido?', placeholder: 'Com quem está o pedido? Digite o número', value: est.busca, oninput: (ev) => { est.busca = ev.target.value; } }),
             h('button', { type: 'submit', class: 'btn peq', disabled: est.buscando }, ic('busca'), est.buscando ? 'Buscando…' : 'Buscar'))),
@@ -533,5 +636,9 @@
 
   root.document.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey) && est.aba === 'distribuir' && est.sessao && est.sessao.pode && !est.enviando) { ev.preventDefault(); gerarPrevia(); } });
   root.setInterval(() => { if (root.document.visibilityState === 'visible' && est.sessao && est.sessao.pode && (est.aba === 'fila' || est.aba === 'historico')) atualizarEstado(false); }, REFRESCO_MS);
+  // Andamento: confere a cada 90 s só com a aba visível (e a tela da Distribuição na aba "Andamento do dia"); quase sempre volta 304. Ao voltar para a aba, confere uma vez se passou mais de 30 s.
+  root.setInterval(() => { if (root.document.visibilityState === 'visible' && est.sessao && est.sessao.pode && est.aba === 'andamento') carregarAndamento(false); }, REFRESCO_ANDAMENTO_MS);
+  root.setInterval(() => { if (root.document.visibilityState === 'visible' && est.aba === 'andamento') atualizarChipSc9(); }, 60000);
+  root.document.addEventListener('visibilitychange', () => { if (root.document.visibilityState === 'visible' && est.sessao && est.sessao.pode && est.aba === 'andamento' && Date.now() - est.andEm > 30000) carregarAndamento(false); });
   (async () => { await carregarSessao(); await carregarTudo(); desenhar(); })();
 })(window);

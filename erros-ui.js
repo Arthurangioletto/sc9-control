@@ -1,4 +1,6 @@
-/* Conferência de erros (conferente) e painel "Qualidade da separação" (líder). Página /conferencia-erros.html, JavaScript puro.
+/* Conferência de erros. Página /conferencia-erros.html, JavaScript puro.
+ * Quem LANÇA (perfil de conferência) só tem a aba "Conferir pedido": bipar, itens e lotes, tique de erro, concluir. Painel "Qualidade da separação", desempenho, metas e acessos são SÓ do administrador
+ * (o servidor também recusa essas rotas a qualquer outro perfil).
  * Tudo que vem do servidor entra como textContent (nunca innerHTML). Sem polling: só consulta quando a pessoa pede (ETag/304 no navegador). */
 (function (root) {
   'use strict';
@@ -22,7 +24,7 @@
   const SEMAFORO = { verde: ['Dentro da meta', 'verde'], amarelo: ['Atenção', 'amarelo'], vermelho: ['Acima da meta', 'vermelho'], insuficiente: ['Amostra insuficiente', 'cinza'] };
   const TEND = { melhorando: ['Melhorando', 'verde'], piorando: ['Piorando', 'vermelho'], estavel: ['Estável', 'cinza'], sem_base: ['Sem base', 'cinza'] };
   const nomeTipo = (t) => K.TIPO_NOME[t] || t;
-  // Nome de separador só para liderança (acesso "Ocorrências") e administrador: quem apenas confere não o vê (o servidor também não o envia).
+  // Nome de separador só para o administrador: quem apenas confere não o vê (o servidor também não o envia).
   const veSeparador = () => Boolean(est.eu && est.eu.papeis && est.eu.papeis.verSeparador);
 
   /* ---------- rede ---------- */
@@ -257,7 +259,7 @@
         h('div', { class: 'er-campo' }, h('label', { class: 'rotulo', for: 'er-pedido', text: 'Pedido (leitor de código de barras ou digitação)' }), inputPedido),
         h('button', { class: 'btn primario', type: 'submit', disabled: est.buscando || null }, ic('busca'), est.buscando ? 'Buscando…' : 'Buscar pedido'),
         v || est.concluido ? h('button', { class: 'btn', type: 'button', onclick: limparPedido, text: 'Limpar' }) : null),
-      h('div', { class: 'er-hoje' }, 'Já conferidos hoje por você: ', h('b', { text: String(hoje ? hoje.conferidos : 0) }), hoje && hoje.conferidos ? h('span', { text: ' · com erro: ' + hoje.comErro + ' · erros registrados: ' + hoje.erros }) : null)));
+      h('div', { class: 'er-hoje' }, 'Já conferidos hoje por você: ', h('b', { text: String(hoje ? hoje.conferidos : 0) }))));
     if (est.erro) partes.push(h('div', { class: 'erro', role: 'alert' }, ic('alerta'), est.erro));
     if (est.concluido) {
       const c = est.concluido;
@@ -476,6 +478,7 @@
     const abas = [];
     if (p && p.registrar) abas.push(['conferir', 'Conferir pedido']);
     if (p && p.painel) abas.push(['painel', 'Qualidade da separação']);
+    if (p && p.painel && root.SC9DesempenhoUI) abas.push(['desempenho', 'Desempenho por separador']);
     if (p && (p.painel || p.config)) abas.push(['metas', 'Metas e acessos']);
     const topo = h('header', { class: 'topo' }, h('div', { class: 'topo-in' }, C.marca('Conferência de erros'),
       h('div', { class: 'topo-lado' }, s && s.authed ? [h('a', { class: 'btn peq', href: '/' }, ic('painel'), h('span', { text: 'SC9 Control' })), h('span', { class: 'mudo peq', text: s.nome || 'Conta' }), h('button', { class: 'btn peq', type: 'button', onclick: sair }, ic('sair'), 'Sair')] : null)));
@@ -485,7 +488,7 @@
     else if (!p) corpo = telaLogin('Seu usuário não tem acesso a esta área. Peça ao administrador para liberar a conferência de erros, ou entre com outro usuário.');
     else {
       if (!abas.some(([k]) => k === est.aba)) est.aba = abas[0] ? abas[0][0] : 'metas';
-      const conteudo = est.aba === 'conferir' ? telaConferir() : est.aba === 'painel' ? telaPainel() : telaMetas();
+      const conteudo = est.aba === 'conferir' ? telaConferir() : est.aba === 'painel' ? telaPainel() : est.aba === 'desempenho' ? root.SC9DesempenhoUI.tela({ api, desenhar }) : telaMetas();
       corpo = h('main', { class: 'pagina' }, abas.length > 1 ? h('nav', { class: 'er-abas', 'aria-label': 'Áreas' }, abas.map(([k, t]) => h('button', { type: 'button', 'aria-current': est.aba === k ? 'page' : null, onclick: () => { est.aba = k; if (k === 'painel' && !est.painel.dados) carregarPainel(); if (k === 'metas') { est.config = null; est.cfgOk = ''; } desenhar(); }, text: t }))) : null,
         h('h1', { class: 'sr', text: abas.find(([k]) => k === est.aba)[1] }), conteudo);
     }

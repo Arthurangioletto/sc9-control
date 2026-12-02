@@ -35,9 +35,9 @@
     // Valor de partida (só quando ainda não há histórico para calcular): 800 peças, 350 linhas (meta) e 400 linhas (teto). Com histórico, o padrão é a média do top 3 (ver produtividade()).
     capacidade: { pecas: 800, pecasTeto: 880, linhasMeta: 350, linhasTeto: 400, origem: 'inicial' },
     porSeparador: {},                                              // { "Nome": { pecas, linhasMeta, linhasTeto } }
-    // Corte = horário até o qual a separação do grupo precisa estar concluída. Decisão do Arthur: SÓ Retira (02, 03 e 04), Brasil e São Paulo têm corte, às 18:00;
+    // Corte = horário até o qual o pedido do grupo precisa estar pronto (separado e conferido). Regra da liderança: Retira 02, 03 e 04 saem às 16:00; Brasil e São Paulo, às 18:00;
     // os demais grupos ('' = sem corte) não têm urgência por horário e entram na ordem normal de prioridade. O administrador edita hora ou "sem corte" por grupo.
-    cortes: { retira04: '18:00', retira02: '18:00', retira03: '18:00', brasil: '18:00', sao_paulo: '18:00', outros: '' },
+    cortes: { retira04: '16:00', retira02: '16:00', retira03: '16:00', brasil: '18:00', sao_paulo: '18:00', outros: '' },
     ordemGrupos: GRUPO_IDS.slice(),
     pesoPecas: 0.5,      // peso das peças (o restante é das linhas) na carga relativa
     pesoGrupo: 0.6,      // quanto o equilíbrio por grupo pesa na escolha do separador
@@ -45,10 +45,12 @@
     extras: [],          // separadores cadastrados à mão (quem ainda não tem produção na base)
     ocultos: []          // separadores que o líder tirou da lista
   };
-  // Cortes padrão da primeira versão (16:00 para todos os grupos com corte). Config gravada com EXATAMENTE esses valores e sem 'cortesVersao' nunca foi editada de propósito:
-  // passa ao padrão novo. Qualquer outro valor gravado é escolha do administrador e é mantido.
-  const CORTES_VERSAO = 2;
-  const CORTES_ANTIGOS = { retira04: '16:00', retira02: '16:00', retira03: '16:00', brasil: '16:00', sao_paulo: '16:00', outros: '' };
+  // Padrões das versões anteriores: versão 1 = 16:00 para todos os grupos com corte; versão 2 (#179) = 18:00 para todos. Config gravada com EXATAMENTE um destes conjuntos, de uma versão
+  // anterior à atual e sem nenhuma alteração de corte no histórico, nunca foi editada de propósito: passa ao padrão atual. Qualquer outro valor gravado, ou qualquer alteração de corte
+  // registrada no histórico de alterações, é escolha do administrador e é mantido (nunca se sobrescreve o que ele definiu).
+  const CORTES_VERSAO = 3;
+  const CORTES_V1 = { retira04: '16:00', retira02: '16:00', retira03: '16:00', brasil: '16:00', sao_paulo: '16:00', outros: '' };
+  const CORTES_V2 = { retira04: '18:00', retira02: '18:00', retira03: '18:00', brasil: '18:00', sao_paulo: '18:00', outros: '' };
   const num = (v, min, max, padrao) => { const n = Number(v); return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : padrao; };
   const nomeLimpo = (v) => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
   const horaOk = (v) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(String(v || '')) ? String(v) : null);
@@ -68,7 +70,10 @@
     for (const [k, v] of Object.entries(b.porSeparador && typeof b.porSeparador === 'object' ? b.porSeparador : {}).slice(0, 200)) { const n = nomeLimpo(k); if (n) porSeparador[n] = capacidadeValida(v, capacidade); }
     const cortes = {};
     const gravados = b.cortes && typeof b.cortes === 'object' ? b.cortes : {};
-    const eraPadraoAntigo = (Number(b.cortesVersao) || 0) < CORTES_VERSAO && GRUPO_IDS.every((g) => (Object.prototype.hasOwnProperty.call(gravados, g) ? gravados[g] : CORTES_ANTIGOS[g]) === CORTES_ANTIGOS[g]);
+    const ver = Number(b.cortesVersao) || 0;
+    const iguais = (L) => GRUPO_IDS.every((g) => (Object.prototype.hasOwnProperty.call(gravados, g) ? gravados[g] : L[g]) === L[g]);
+    const editouCortes = Array.isArray(b.alteracoes) && b.alteracoes.some((a) => a && /corte/i.test(String(a.texto || '')));
+    const eraPadraoAntigo = ver < CORTES_VERSAO && !editouCortes && ((ver < 2 && iguais(CORTES_V1)) || iguais(CORTES_V2));
     for (const g of GRUPO_IDS) { const c = !eraPadraoAntigo && Object.prototype.hasOwnProperty.call(gravados, g) ? gravados[g] : CONFIG_PADRAO.cortes[g]; cortes[g] = c === '' || c == null ? '' : (horaOk(c) || CONFIG_PADRAO.cortes[g]); }
     let ordem = Array.isArray(b.ordemGrupos) ? b.ordemGrupos.filter((g, i, a) => GRUPO_IDS.includes(g) && a.indexOf(g) === i) : [];
     for (const g of GRUPO_IDS) if (!ordem.includes(g)) ordem.push(g);
@@ -461,6 +466,89 @@
     return r;
   }
 
+  /* ---------- Andamento do dia (distribuído × separado × conferido × saiu) ---------- */
+  // Horário em que a base do SC9 deveria estar sendo renovada (segunda a sexta, hora de Brasília) e idade a partir da qual a base é considerada velha.
+  const HORARIO_TRABALHO = { inicio: 6 * 60, fim: 19 * 60 };
+  const SC9_VELHO_MIN = 120;
+  const JANELA_SEM_SEPARADOR_DIAS = 5;   // pedidos ainda sem separação e sem vínculo só entram na conta se foram liberados nos últimos 5 dias corridos
+  const MAX_FALTAM_LISTA = 400, MAX_SEM_SEPARADOR_LISTA = 100;
+  const ESTAGIO_TEXTO = {
+    aguardando_sc9: 'Aguardando SC9', a_separar: 'A separar', em_separacao: 'Em separação', separado: 'Separado, aguardando conferência',
+    pronto: 'Pronto (separado e conferido)', saiu: 'Saiu para a expedição', despachado: 'Despachado'
+  };
+  /* Idade da base do SC9 carregada. Só é "desatualizada" se tiver mais de 2 h E estivermos em horário de trabalho (fora dele a base parada é normal). */
+  function idadeSc9(baseEm, agora) {
+    const t = baseEm ? new Date(baseEm) : null, a = agora instanceof Date ? agora : new Date(agora || Date.now());
+    if (!t || Number.isNaN(t.getTime())) return { em: '', idadeMin: null, emHorarioDeTrabalho: false, desatualizado: false, semBase: true };
+    const idadeMin = Math.max(0, Math.floor((a.getTime() - t.getTime()) / 60000)), rel = relogio(a);
+    const emHorario = Boolean(rel && rel.util && rel.min >= HORARIO_TRABALHO.inicio && rel.min < HORARIO_TRABALHO.fim);
+    return { em: t.toISOString(), idadeMin, emHorarioDeTrabalho: emHorario, desatualizado: idadeMin > SC9_VELHO_MIN && emHorario, semBase: false };
+  }
+  /* Situação de UM pedido já descrito (descrever). Definições (as mesmas na tela e nos testes):
+   *   separado = o SC9 tem o fim do pick em todas as linhas de Cambuci;  conferido = o SC9 tem o fim da conferência em todas as linhas;
+   *   saiu = há registro na Saída p/ Expedição (ou o pedido já foi despachado): SÓ a saída prova que o pedido foi para a expedição;
+   *   pronto = separado E conferido (ou saiu: uma saída registrada nunca deixa o pedido como "faltando"). */
+  function situacaoDoPedido(d) {
+    if (!d || !d.achado) return { estagio: 'aguardando_sc9', separado: false, conferido: false, saiu: false, pronto: false };
+    const separado = Boolean(d.pickEnd), conferido = Boolean(d.confEnd), saiu = Boolean(d.saidaEm) || Boolean(d.despachado), pronto = (separado && conferido) || saiu;
+    const estagio = d.despachado ? 'despachado' : saiu ? 'saiu' : pronto ? 'pronto' : separado ? 'separado' : d.pickStart ? 'em_separacao' : 'a_separar';
+    return { estagio, separado, conferido, saiu, pronto };
+  }
+  const saidaDe = (saidas, ped) => (!saidas ? '' : saidas instanceof Map ? saidas.get(ped) || '' : saidas[ped] || '');
+  /* Andamento do dia. vinculos = { pedido: { sep:{id,nome}, pecas, linhas, grupo, cliente, em } } (arquivo do dia);  opcoes: { agora, cfg (cortes e ordem), saidas (pedido -> ISO), nomeTransportadora }.
+   * Fora de toda conta: pedido com bloqueio de crédito/estoque e pedido que não é de Cambuci (aparecem só como contagem de "fora da conta"). Pedido distribuído que ainda não está na base = "aguardando SC9". */
+  function andamento(vinculos, snapshot, opcoes) {
+    const o = opcoes || {}, agora = o.agora instanceof Date ? o.agora : new Date(o.agora || Date.now()), cfg = o.cfg || CONFIG_PADRAO, rel = relogio(agora) || { dia: '', min: 0, util: false };
+    const idx = indexar(snapshot), ctx = { nomeTransportadora: o.nomeTransportadora };
+    const vazio = () => ({ distribuidos: 0, separados: 0, conferidos: 0, saiu: 0, prontos: 0, faltam: 0, aguardandoSc9: 0, atrasados: 0, aVencer: 0, pecas: 0, linhas: 0, pecasPendentes: 0, linhasPendentes: 0 });
+    const total = vazio(), porSep = new Map(), faltam = [];
+    const fora = { bloqueados: 0, outroArmazem: 0 };
+    const ordemGrupo = (g) => { const i = (cfg.ordemGrupos || GRUPO_IDS).indexOf(g); return i < 0 ? 99 : i; };
+    for (const [ped, v] of Object.entries(vinculos || {})) {
+      if (!v || !v.sep) continue;
+      const d = descrever(idx, ped, Object.assign({ saidaEm: saidaDe(o.saidas, ped) }, ctx));
+      if (d.bloqueio) { fora.bloqueados++; continue; }
+      if (d.achado && !d.cambuci) { fora.outroArmazem++; continue; }
+      const sit = situacaoDoPedido(d), grupo = d.achado ? d.grupo : (v.grupo || 'outros');
+      const pecas = d.achado ? d.pecas : Number(v.pecas) || 0, linhas = d.achado ? d.linhas : Math.floor(Number(v.linhas) || 0);
+      const corte = corteDoGrupo(cfg, grupo), minutosParaCorte = corte != null && rel.util ? corte - rel.min : null;
+      const atrasado = !sit.pronto && minutosParaCorte != null && minutosParaCorte < 0;
+      const aVencer = !sit.pronto && minutosParaCorte != null && minutosParaCorte >= 0 && minutosParaCorte <= 120;
+      let s = porSep.get(v.sep.id); if (!s) { s = Object.assign({ id: v.sep.id, nome: v.sep.nome }, vazio()); porSep.set(v.sep.id, s); }
+      for (const x of [s, total]) {
+        x.distribuidos++; x.pecas += pecas; x.linhas += linhas;
+        if (sit.estagio === 'aguardando_sc9') x.aguardandoSc9++;
+        if (sit.separado) x.separados++; if (sit.conferido) x.conferidos++; if (sit.saiu) x.saiu++;
+        if (sit.pronto) x.prontos++;
+        else { x.faltam++; x.pecasPendentes += pecas; x.linhasPendentes += linhas; if (atrasado) x.atrasados++; if (aVencer) x.aVencer++; }
+      }
+      if (!sit.pronto) faltam.push({ pedido: ped, cliente: textoCurto(d.achado ? d.cliente : v.cliente, 60), separador: v.sep.nome, separadorId: v.sep.id, grupo, grupoNome: NOME_GRUPO[grupo] || grupo, corte: (cfg.cortes && cfg.cortes[grupo]) || '', minutosParaCorte, atrasado, aVencer, estagio: sit.estagio, estagioTexto: ESTAGIO_TEXTO[sit.estagio], pecas: Math.round(pecas * 100) / 100, linhas, _o: ordemGrupo(grupo) });
+    }
+    const r2 = (x) => { x.pecas = Math.round(x.pecas * 10) / 10; x.pecasPendentes = Math.round(x.pecasPendentes * 10) / 10; return x; };
+    const separadores = [...porSep.values()].map(r2).map((x) => Object.assign(x, { pctProntos: pct(x.prontos, x.distribuidos) })).sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
+    faltam.sort((a, b) => (b.atrasado ? 1 : 0) - (a.atrasado ? 1 : 0) || (a.corte ? 0 : 1) - (b.corte ? 0 : 1) || String(a.corte).localeCompare(String(b.corte)) || a._o - b._o || String(a.pedido).localeCompare(String(b.pedido)));
+    for (const f of faltam) delete f._o;
+    // Pedidos de Cambuci liberados há pouco, sem separação e SEM separador designado (não distribuídos): o que ainda não entrou na distribuição.
+    const limiteLib = somaDias(rel.dia || diaDe(agora), -JANELA_SEM_SEPARADOR_DIAS), semSep = [], semSepTot = { pedidos: 0, pecas: 0, linhas: 0 };
+    const jaVinculados = new Set(Object.keys(vinculos || {}));
+    for (const [ped, ls] of idx.porPedido) {
+      if (jaVinculados.has(ped) || idx.bloqueios.has(ped)) continue;
+      const cam = ls.filter((x) => textoCurto(x.armazem, 20) === ARMAZEM);
+      if (!cam.length || cam.some((x) => x.pickEnd) || ls.every((x) => x.status === 'Enviado') || idx.entrega.has(ped)) continue;
+      const d = descrever(idx, ped, ctx);
+      if (!d.cambuci || d.bloqueio || (d.liberadoEm && diaDe(d.liberadoEm) < limiteLib)) continue;
+      semSepTot.pedidos++; semSepTot.pecas += d.pecas; semSepTot.linhas += d.linhas;
+      semSep.push({ pedido: ped, cliente: d.cliente, grupo: d.grupo, grupoNome: NOME_GRUPO[d.grupo] || d.grupo, corte: (cfg.cortes && cfg.cortes[d.grupo]) || '', pecas: d.pecas, linhas: d.linhas, liberadoEm: d.liberadoEm || '', _c: corteDoGrupo(cfg, d.grupo), _o: ordemGrupo(d.grupo) });
+    }
+    semSep.sort((a, b) => (a._c == null ? 99999 : a._c) - (b._c == null ? 99999 : b._c) || a._o - b._o || String(a.liberadoEm).localeCompare(String(b.liberadoEm)) || String(a.pedido).localeCompare(String(b.pedido)));
+    for (const f of semSep) { delete f._c; delete f._o; }
+    return {
+      dia: rel.dia, totais: r2(total), pctProntos: pct(total.prontos, total.distribuidos), separadores, faltam: faltam.slice(0, MAX_FALTAM_LISTA), faltamTotal: faltam.length, fora,
+      semSeparador: { pedidos: semSepTot.pedidos, pecas: Math.round(semSepTot.pecas * 10) / 10, linhas: semSepTot.linhas, lista: semSep.slice(0, MAX_SEM_SEPARADOR_LISTA), janelaDias: JANELA_SEM_SEPARADOR_DIAS },
+      sc9: idadeSc9(idx.savedAt, agora), util: rel.util
+    };
+  }
+
   /* Pedidos que ainda não têm separador e estão perto do corte (minutos até o corte do grupo). */
   function proximosDoCorte(pedidos, cfg, agora, limiteMin) {
     const rel = relogio(agora || new Date());
@@ -473,7 +561,7 @@
     ARMAZEM, MAX_BIPADOS, GRUPOS, GRUPO_IDS, NOME_GRUPO, CONFIG_PADRAO, ETAPA_TEXTO, MOTIVO_TEXTO,
     semAcento, grupoDe, normalizarConfig, capacidadeValida, capacidadeDe, relogio, diaDe, minutosDoCorte, hhmm, corteDoGrupo, pesoPadrao,
     normalizarPedido, extrairPedidos, indexar, descrever, avaliar, repartir, montarPlano, distribuir, mover, equilibrio,
-    cargaPorSeparador, idDoSeparador, produtividade, planejadoXFeito, proximosDoCorte, mediana, percentil, media, diaUtilAntes
+    cargaPorSeparador, idDoSeparador, produtividade, planejadoXFeito, proximosDoCorte, andamento, situacaoDoPedido, idadeSc9, ESTAGIO_TEXTO, HORARIO_TRABALHO, SC9_VELHO_MIN, mediana, percentil, media, diaUtilAntes
   };
   if (typeof module === 'object' && module.exports) module.exports = api;
   root.SC9Distribuicao = api;

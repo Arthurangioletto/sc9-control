@@ -1,7 +1,9 @@
 /* Rotas da Distribuição de pedidos por separador (/api/distribuicao/*). Módulo carregado só na primeira vez que alguém usa.
  * Quem acessa: administrador e quem tem o perfil "distribuicao" (concedido pelo administrador em /api/distribuicao/acesso). Vendedora nunca: a conta dela nem tem sessão de equipe.
  * Leituras com ETag/304 e corpo estável; gravações sempre dentro de comFila (um arquivo por dia: distribuicao-AAAA-MM-DD.json) e conferidas de novo no servidor.
- * Nada aqui escreve no SC9 nem no Protheus: só lê a base carregada (cache em memória) e guarda o vínculo pedido -> separador. */
+ * Nada aqui escreve no SC9 nem no Protheus: só lê a base carregada (cache em memória) e guarda o vínculo pedido -> separador.
+ * Andamento do dia (/api/distribuicao/andamento): lê o vínculo do dia, a MESMA base do SC9 (snapshot em memória) e a Saída p/ Expedição; ETag por (dia, versão do vínculo, base, saída, faixa de 5 min), então a tela
+ * pergunta de novo a cada 90 s com a aba visível e recebe 304 enquanto nada mudou. */
 'use strict';
 const crypto = require('node:crypto');
 const C = require('./distribuicao-core.js');
@@ -10,7 +12,7 @@ const Rastreio = require('./rastreio.js');
 
 const OBJ_CFG = 'distribuicao-config.json';
 const PERFIL = 'distribuicao';
-const ROTAS = new Set(['/api/distribuicao/estado', '/api/distribuicao/config', '/api/distribuicao/validar', '/api/distribuicao/previa', '/api/distribuicao/confirmar', '/api/distribuicao/reatribuir', '/api/distribuicao/pedido', '/api/distribuicao/acesso']);
+const ROTAS = new Set(['/api/distribuicao/estado', '/api/distribuicao/config', '/api/distribuicao/validar', '/api/distribuicao/previa', '/api/distribuicao/confirmar', '/api/distribuicao/reatribuir', '/api/distribuicao/pedido', '/api/distribuicao/andamento', '/api/distribuicao/acesso']);
 const DIAS_BUSCA = 5;          // "com quem está o pedido": procura hoje e nos 5 dias anteriores
 const MAX_ALTERACOES = 50;
 const DIA_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -311,14 +313,27 @@ module.exports = function criar(d) {
         d.sendJson(res, 200, { ok: true, lote: out.r.lote, mantidos: out.r.mantidos, estado: Object.assign(S.visao(out.estado), { baseEm: baseEmDe(snap), feito: snap ? C.planejadoXFeito(out.estado.vinculos, snap, dia) : {} }) }); return true;
       }
 
+      /* ----- andamento do dia: distribuídos × separados × conferidos × saíram (admin e perfil distribuição) ----- */
+      if (pathname === '/api/distribuicao/andamento' && method === 'GET') {
+        const snap = await d.loadSnapshot().catch(() => null), dia = hoje(), estado = await estadoDoDia(dia), cfg = await config();
+        const sig = typeof d.saidaAssinatura === 'function' ? await Promise.resolve(d.saidaAssinatura()).catch(() => '') : '';
+        return comEtag(req, res, ['and', dia, estado.versao, baseEmDe(snap), cfg.versao, sig, Math.floor(Date.now() / 300000)].join('|'), async () => {
+          const saidas = typeof d.saidasDosPedidos === 'function' ? await Promise.resolve(d.saidasDosPedidos(Object.keys(estado.vinculos))).catch(() => new Map()) : new Map();
+          const r = C.andamento(estado.vinculos, snap, { agora: new Date(), cfg, saidas, nomeTransportadora: d.nomeTransportadora });
+          return Object.assign(r, { baseEm: baseEmDe(snap), semBase: !snap, versao: estado.versao, cortes: cfg.cortes });
+        });
+      }
+
       /* ----- com quem está o pedido ----- */
       if (pathname === '/api/distribuicao/pedido' && method === 'GET') {
         const ped = C.normalizarPedido(url.searchParams.get('pedido'));
         if (!ped) { d.sendJson(res, 400, { error: 'Informe o número do pedido.' }); return true; }
         const snap = await d.loadSnapshot().catch(() => null), e = await vinculoDoPedido(ped);
-        const idx = C.indexar(snap), desc = snap ? C.descrever(idx, ped, { nomeTransportadora: d.nomeTransportadora }) : null;
+        let saidaIso = ''; try { saidaIso = typeof d.saidaDoPedido === 'function' ? (await d.saidaDoPedido(ped)) || '' : ''; } catch (err) { saidaIso = ''; }
+        const idx = C.indexar(snap), desc = snap ? C.descrever(idx, ped, { nomeTransportadora: d.nomeTransportadora, saidaEm: saidaIso }) : null;
+        const sit = desc ? C.situacaoDoPedido(desc) : null;
         const hist = snap ? await historicoDoPedido(snap, ped) : { achado: false };
-        d.sendJson(res, 200, { pedido: ped, dia: e.dia, vinculo: e.vinculo ? { separador: e.vinculo.sep.nome, id: e.vinculo.sep.id, em: e.vinculo.em, por: e.vinculo.porNome || e.vinculo.por, lote: e.vinculo.lote, pecas: e.vinculo.pecas, linhas: e.vinculo.linhas, grupo: e.vinculo.grupo } : null, reatribuicoes: e.historico, separadorSc9: desc ? desc.separadorSc9 || '' : '', historico: hist, baseEm: baseEmDe(snap) }); return true;
+        d.sendJson(res, 200, { pedido: ped, dia: e.dia, vinculo: e.vinculo ? { separador: e.vinculo.sep.nome, id: e.vinculo.sep.id, em: e.vinculo.em, por: e.vinculo.porNome || e.vinculo.por, lote: e.vinculo.lote, pecas: e.vinculo.pecas, linhas: e.vinculo.linhas, grupo: e.vinculo.grupo } : null, reatribuicoes: e.historico, separadorSc9: desc ? desc.separadorSc9 || '' : '', estagio: desc ? Object.assign({ texto: desc.bloqueio ? 'Bloqueado no Protheus (' + desc.bloqueio.motivo + ')' : C.ESTAGIO_TEXTO[sit.estagio], bloqueado: Boolean(desc.bloqueio), saidaEm: desc.saidaEm || '' }, sit) : { estagio: 'aguardando_sc9', texto: C.ESTAGIO_TEXTO.aguardando_sc9, separado: false, conferido: false, saiu: false, pronto: false, bloqueado: false, saidaEm: '' }, historico: hist, baseEm: baseEmDe(snap) }); return true;
       }
       return false;
     } catch (e) {

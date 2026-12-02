@@ -103,7 +103,7 @@ test('config e separadores: padrão da capacidade vem do histórico (média do t
     const c3 = await call(R + 'config', null, { cookie: admin }); const eva = c3.data.separadores.find((s) => s.nome === 'Eva Rocha'); assert.equal(eva.temOverride, true); assert.equal(eva.capacidade.pecas, 150);
     const rec = await call(R + 'config', { recalcular: true, janelaDias: 20 }, { cookie: admin });
     assert.equal(rec.status, 200); assert.equal(rec.data.config.capacidade.origem, 'historico'); assert.equal(rec.data.config.capacidade.pecas, pd.pecas); assert.equal(rec.data.config.janelaDias, 20);
-    assert.equal((await call(R + 'config', { cortes: { retira04: '99:00' } }, { cookie: admin })).data.config.cortes.retira04, '18:00', 'hora inválida volta ao padrão (18:00)');
+    assert.equal((await call(R + 'config', { cortes: { retira04: '99:00' } }, { cookie: admin })).data.config.cortes.retira04, '16:00', 'hora inválida volta ao padrão do grupo (Retira: 16:00)');
     assert.ok(c3.data.config.alteracoes.length >= 1);
   } finally { await fechar(); }
 });
@@ -114,7 +114,7 @@ test('validar: bloqueado, já separado, despachado, outro armazém, não encontr
     const v = await call(R + 'validar', { texto: '0000810001 810003 820001\n820002;820003 999999 810001 xyz 830001' }, { cookie: admin });
     assert.equal(v.status, 200, JSON.stringify(v.data));
     const por = Object.fromEntries(v.data.itens.map((i) => [i.pedido, i]));
-    assert.equal(por['810001'].distribuivel, true); assert.equal(por['810001'].grupo, 'retira02'); assert.equal(por['810001'].corte, '18:00'); assert.equal(por['810001'].linhas, 2);
+    assert.equal(por['810001'].distribuivel, true); assert.equal(por['810001'].grupo, 'retira02'); assert.equal(por['810001'].corte, '16:00'); assert.equal(por['810001'].linhas, 2);
     assert.equal(por['810003'].status, 'bloqueado'); assert.equal(por['810003'].distribuivel, false);
     assert.equal(por['830001'].status, 'bloqueado');
     assert.equal(por['820001'].status, 'ja_separado'); assert.equal(por['820002'].status, 'despachado'); assert.equal(por['820003'].status, 'outro_armazem'); assert.equal(por['999999'].status, 'nao_encontrado');
@@ -260,5 +260,50 @@ test('retrocompatível: o arquivo do dia sem os campos novos é lido e continua 
     const r = await call(R + 'confirmar', { atribuicoes: [{ pedido: '810051', separador: sepIds[1] }] }, { cookie: admin }); assert.equal(r.status, 200);
     const arq = JSON.parse(fs.readFileSync(path.join(dir, 'data', 'distribuicao-' + hojeSP + '.json'), 'utf8'));
     assert.ok(arq.vinculos['810050'] && arq.vinculos['810051'], 'o vínculo antigo continua lá'); assert.equal(arq.v, 1);
+  } finally { await fechar(); }
+});
+
+// ---------------- Andamento do dia ----------------
+test('andamento do dia: acesso (admin e distribuição), ETag/304 que muda com a saída, saída conta como "saiu", estágio na consulta "com quem está"', async () => {
+  const { call, admin, equipe, fechar } = await subir();
+  try {
+    const A = R + 'andamento';
+    assert.equal((await call(A)).status, 401, 'sem sessão');
+    const sem = await equipe('sem.a', ['controle0201']), conf = await equipe('conf.a', ['conferencia_erros']), geral = await equipe('geral.a', ['geral']), lider = await equipe('lider.f', ['controle0201']);
+    for (const c of [sem, conf, geral, lider]) assert.equal((await call(A, null, { cookie: c })).status, 403, 'sem o perfil de distribuição');
+    await call(R + 'acesso', { logins: ['lider.f'] }, { cookie: admin });
+    const vazio = await call(A, null, { cookie: lider }); assert.equal(vazio.status, 200); assert.equal(vazio.data.totais.distribuidos, 0); assert.equal(vazio.data.faltamTotal, 0);
+
+    const sepIds = ids(await call(R + 'config', null, { cookie: lider }));
+    const sep = sepIds[0];
+    const marcas = { 820001: { forcar: true } }; // já separado no SC9: entra por decisão do líder
+    const at = ['810001', '810002', '810004', '820001', '810003', '820003'].map((pedido) => ({ pedido, separador: sep }));
+    const c = await call(R + 'confirmar', { atribuicoes: at.filter((x) => !['810003', '820003'].includes(x.pedido)), marcas, aceitarEstouro: true }, { cookie: lider });
+    assert.equal(c.status, 200, JSON.stringify(c.data));
+
+    const a1 = await call(A, null, { cookie: lider }); assert.equal(a1.status, 200);
+    assert.equal(a1.data.totais.distribuidos, 4); assert.equal(a1.data.totais.separados, 1, '820001 tem o fim do pick no SC9'); assert.equal(a1.data.totais.conferidos, 0); assert.equal(a1.data.totais.saiu, 0);
+    assert.equal(a1.data.totais.prontos, 0, 'separado sem conferência ainda não é pronto'); assert.equal(a1.data.totais.faltam, 4);
+    assert.equal(a1.data.faltam.find((f) => f.pedido === '820001').estagio, 'separado');
+    assert.ok(a1.data.sc9 && a1.data.sc9.em, 'mostra de que hora é o SC9'); assert.equal(a1.data.semBase, false);
+    assert.ok(a1.data.semSeparador.pedidos > 100, 'pedidos do SC9 ainda não distribuídos');
+    // ETag/304: nada mudou
+    const et = a1.headers.get('etag'); assert.ok(et);
+    const r304 = await call(A, null, { cookie: lider, headers: { 'If-None-Match': et } }); assert.equal(r304.status, 304); assert.equal(r304.texto, '', '304 sem corpo: custo mínimo de rede');
+    // Saída p/ Expedição registrada -> a próxima consulta muda (ETag novo) e o pedido passa a "saiu" e a "pronto"
+    assert.equal((await call('/api/saida/bipar', { pedido: '810001' }, { cookie: admin })).status, 200);
+    const a2 = await call(A, null, { cookie: lider, headers: { 'If-None-Match': et } });
+    assert.equal(a2.status, 200, 'a saída muda a assinatura: não devolve 304'); assert.notEqual(a2.headers.get('etag'), et);
+    assert.equal(a2.data.totais.saiu, 1); assert.equal(a2.data.totais.prontos, 1); assert.equal(a2.data.totais.faltam, 3);
+    assert.ok(!a2.data.faltam.some((f) => f.pedido === '810001'));
+    // consulta "com quem está": mostra o estágio
+    const q1 = await call(R + 'pedido?pedido=810001', null, { cookie: lider });
+    assert.equal(q1.data.estagio.saiu, true); assert.equal(q1.data.estagio.pronto, true); assert.match(q1.data.estagio.texto, /Saiu/);
+    const q2 = await call(R + 'pedido?pedido=820001', null, { cookie: lider });
+    assert.equal(q2.data.estagio.separado, true); assert.equal(q2.data.estagio.conferido, false); assert.equal(q2.data.estagio.saiu, false); assert.equal(q2.data.estagio.pronto, false);
+    const q3 = await call(R + 'pedido?pedido=830001', null, { cookie: lider }); assert.equal(q3.data.estagio.bloqueado, true); assert.match(q3.data.estagio.texto, /Bloqueado/);
+    const q4 = await call(R + 'pedido?pedido=999999', null, { cookie: lider }); assert.equal(q4.data.estagio.estagio, 'aguardando_sc9');
+    // administrador também vê
+    assert.equal((await call(A, null, { cookie: admin })).status, 200);
   } finally { await fechar(); }
 });

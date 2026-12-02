@@ -645,6 +645,7 @@ SERVABLE.add("distribuicao-ui.js");
 SERVABLE.add("distribuicao-core.js");
 SERVABLE.add("distribuicao.css");
 SERVABLE.add("acessos-qualidade-ui.js");
+SERVABLE.add("desempenho-ui.js");
 
 function serveStatic(req, res, urlPath) {
   // qualquer coisa fora da lista (inclusive rotas de navegação tipo /alguma-coisa)
@@ -1886,10 +1887,21 @@ const distribuicao = () => distribuicaoMod || (distribuicaoMod = require("./dist
     for (const dia of dias) for (const e of (await saidaCarregar(dia)).entries) if (normalizarPedido(e && e.pedido) === ped && e.registradoEm && (!achada || e.registradoEm < achada)) achada = e.registradoEm;
     return achada;
   },
+  // Andamento do dia: primeira saída para a expedição de VÁRIOS pedidos de uma vez (últimos 10 dias com saída; leitura de memória, sem ir ao armazenamento) e uma assinatura barata da saída de hoje para o ETag.
+  saidasDosPedidos: async (pedidos) => {
+    const querem = new Set(pedidos), achadas = new Map();
+    if (!querem.size) return achadas;
+    for (const dia of (await saidaDiasCarregar()).slice().sort().reverse().slice(0, 10)) for (const e of (await saidaCarregar(dia)).entries) { const p = normalizarPedido(e && e.pedido); if (p && querem.has(p) && e.registradoEm && (!achadas.has(p) || e.registradoEm < achadas.get(p))) achadas.set(p, e.registradoEm); }
+    return achadas;
+  },
+  saidaAssinatura: async () => { const dd = await saidaCarregar(diaSP()); return String(dd.versao || 0) + ":" + dd.entries.length; },
 }));
 // Painel único "Acessos de Distribuição e Conferência" (rota /api/acessos-qualidade, só administrador) + auditoria de concessões e retiradas: módulo próprio (acessos-qualidade.js).
 let acessosQualidadeMod = null;
 const acessosQualidade = () => acessosQualidadeMod || (acessosQualidadeMod = require("./acessos-qualidade.js")({ exigir, sendJson, erroPublico, objLoad, objSave, objLoadParaGravar, comFila, readJsonBody, limite: limiteVendedoras, carregarUsuarios, alterarUsuarios }));
+// "Desempenho por separador" (rota /api/desempenho/*, SÓ administrador): cálculo da produção por pessoa e por dia a partir do SC9 + índice de desempenho com a taxa de erro da medição (desempenho-servidor.js).
+let desempenhoMod = null;
+const desempenho = () => desempenhoMod || (desempenhoMod = require("./desempenho-servidor.js")({ exigir, sendJson, erroPublico, loadSnapshot, limite: limiteVendedoras, qualidade: (de, ate) => erros().qualidade(de, ate) }));
 const gestao = () => gestaoMod || (gestaoMod = require("./gestao-servidor.js")({ getSession, sendJson, erroPublico, loadSnapshot, objLoad, objSave, objLoadParaGravar, comFila, readJsonBody, limite: limiteVendedoras, carregarUsuarios, concederPerfilSetor }));
 
 async function handleApi(req, res, pathname) {
@@ -3216,6 +3228,7 @@ async function handleApi(req, res, pathname) {
   };
   if (pathname.startsWith("/api/distribuicao/") && await distribuicao().tratar(req, res, pathname, method)) return;
   if (pathname === "/api/acessos-qualidade" && await acessosQualidade().tratar(req, res, pathname, method)) return;
+  if (pathname.startsWith("/api/desempenho/") && await desempenho().tratar(req, res, pathname, method)) return;
   if (pathname.startsWith("/api/gestao/") && await gestao().tratar(req, res, pathname, method, { prioridadesLinhas: async () => { await fecharPrioridadesDespachadas(); return prioridadesLinhas(); }, situacoes: situacoesDePrioridades })) return;
 
   if (pathname === "/api/prioridades" && (method === "GET" || method === "POST")) {
