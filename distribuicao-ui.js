@@ -5,6 +5,9 @@
   'use strict';
   const C = root.Central, D = root.SC9Distribuicao, h = C.h, ic = C.icone;
   const $raiz = root.document.getElementById('raiz');
+  // Dentro do SC9 (aba Distribuição, moldura da mesma origem: ?embed=1): sem a faixa da marca; a sessão, o nome e o Sair são os do SC9. ?aba= abre direto uma das telas.
+  const PARAMS = new root.URLSearchParams(root.location.search);
+  if (PARAMS.get('embed') === '1') root.document.body.classList.add('embed');
   const CAB = { 'Content-Type': 'application/json', 'X-SC9-App': '1' };
   const ABAS = [['distribuir', 'Distribuir'], ['andamento', 'Andamento do dia'], ['fila', 'Fila de cada separador'], ['capacidade', 'Capacidade e histórico'], ['historico', 'Histórico do dia']];
   const REFRESCO_MS = 120000; // a fila do dia só é perguntada de novo a cada 2 min, com a aba visível, e com ETag (304 quando nada mudou)
@@ -640,5 +643,8 @@
   root.setInterval(() => { if (root.document.visibilityState === 'visible' && est.sessao && est.sessao.pode && est.aba === 'andamento') carregarAndamento(false); }, REFRESCO_ANDAMENTO_MS);
   root.setInterval(() => { if (root.document.visibilityState === 'visible' && est.aba === 'andamento') atualizarChipSc9(); }, 60000);
   root.document.addEventListener('visibilitychange', () => { if (root.document.visibilityState === 'visible' && est.sessao && est.sessao.pode && est.aba === 'andamento' && Date.now() - est.andEm > 30000) carregarAndamento(false); });
-  (async () => { await carregarSessao(); await carregarTudo(); desenhar(); })();
+  function irPara(id) { if (!ABAS.some(([k]) => k === id)) return false; est.aba = id; irTopo = true; desenhar(); if (id === 'fila' || id === 'historico') atualizarEstado(false); if (id === 'andamento') carregarAndamento(false); return true; }
+  if (ABAS.some(([k]) => k === PARAMS.get('aba'))) est.aba = PARAMS.get('aba');
+  root.DistribuicaoUI = { irPara, focar: () => { const b = root.document.getElementById('bip'); if (b && est.aba === 'distribuir') b.focus({ preventScroll: true }); } }; // usado pela moldura do SC9
+  (async () => { await carregarSessao(); await carregarTudo(); if (est.aba === 'andamento') carregarAndamento(false); desenhar(); })();
 })(window);

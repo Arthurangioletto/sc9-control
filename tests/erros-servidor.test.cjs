@@ -62,9 +62,16 @@ test('permissões: sem sessão 401 (inclui vendedora); conferente só lança; le
       for (const r of ['/api/erros/config', '/api/erros/acessos']) assert.equal((await call(r, { metaPedidos: 1, usuario: 'conf.carla', conferente: false }, { cookie })).status, 403, 'POST ' + r + ' ' + nome);
     }
     for (const r of soAdmin) assert.equal((await call(r, null, { cookie: admin })).status, 200, r + ' administrador');
-    // LANÇAR: só o conferente (e o administrador); ninguém mais, nem quem tem Ocorrências, geral, distribuição ou Saída
+    // LANÇAR: o conferente, quem tem a aba Saída p/ Expedição (a Conferência de erros aparece ao lado dela, sem concessão separada) e o administrador; ninguém mais, nem quem tem Ocorrências, geral ou distribuição
     assert.equal((await call('/api/erros/pedido?pedido=345001', null, { cookie: conf })).status, 200);
-    for (const [nome, cookie] of [['ocorrências', lider], ['geral', geral], ['distribuição', dist], ['saída', saidaP]]) {
+    assert.equal((await call('/api/erros/pedido?pedido=345001', null, { cookie: saidaP })).status, 200, 'quem tem a Saída p/ Expedição lança');
+    const euSaida = await call('/api/erros/eu', null, { cookie: saidaP }); assert.equal(euSaida.status, 200);
+    assert.deepEqual(euSaida.data.papeis, { registrar: true, descer: true, painel: false, config: false, verSeparador: false, historico: false }, 'só lança: nada de painel, metas, separador nem histórico');
+    assert.equal(euSaida.data.config, null, 'sem metas'); assert.deepEqual(euSaida.data.hoje, { conferidos: 0 });
+    assert.ok(![403, 401].includes((await call('/api/erros/registrar', { pedido: '345001', resultado: 'sem_erros', marcacoes: [] }, { cookie: saidaP })).status), 'registrar liberado para Saída p/ Expedição');
+    const vSaida = (await call('/api/erros/pedido?pedido=345001', null, { cookie: saidaP })).data;
+    assert.deepEqual(vSaida.pedido.separadores, [], 'quem tem só a Saída não recebe o nome do separador'); assert.equal(vSaida.separadorOculto, true);
+    for (const [nome, cookie] of [['ocorrências', lider], ['geral', geral], ['distribuição', dist]]) {
       assert.equal((await call('/api/erros/pedido?pedido=345001', null, { cookie })).status, 403, 'pedido ' + nome);
       assert.equal((await call('/api/erros/eu', null, { cookie })).status, 403, 'eu ' + nome);
       assert.equal((await call('/api/erros/registrar', { pedido: '345001', resultado: 'sem_erros', marcacoes: [] }, { cookie })).status, 403, 'registrar ' + nome);

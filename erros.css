@@ -149,3 +149,8 @@ details.er-det > summary { cursor: pointer; font-weight: 800; font-size: 15px; m
 .er-bipar.compacto .btn { min-height: 52px; }
 .er-cab { padding: 16px 20px; gap: 10px; }
 .form .er-filtros { align-items: start; }
+
+/* Dentro do SC9 (aba Conferência de erros, ?embed=1): a faixa da marca, o nome e o Sair são os do SC9. */
+body.embed .topo { display: none; }
+body.embed, html:has(body.embed) { background: transparent; }
+body.er.embed .pagina { padding-top: 12px; }

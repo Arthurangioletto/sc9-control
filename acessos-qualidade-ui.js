@@ -33,7 +33,7 @@
     itens.push(h('p', { class: 'mudo peq', style: 'margin:0 0 10px', text: 'O administrador sempre tem acesso. Vendedoras nunca têm acesso a estas áreas. Marque ou desmarque: cada mudança vale na hora e fica registrada na auditoria abaixo.' }));
     itens.push(h('ul', { style: 'margin:0 0 12px;padding-left:18px;font-size:13px;line-height:1.5' },
       h('li', null, h('b', { text: 'Distribuição' }), ': liderança da expedição e da separação (além do administrador). Vê a distribuição e o andamento do dia; não vê a medição de erros nem o desempenho.'),
-      h('li', null, h('b', { text: 'Conferência de erros' }), ': conferentes, que só lançam a conferência (bipar o pedido, marcar o erro e concluir). Não veem resultados, taxas, ranking nem o nome do separador.'),
+      h('li', null, h('b', { text: 'Conferência de erros' }), ': a aba aparece ao lado da Saída p/ Expedição. Quem tem o acesso à Saída p/ Expedição (marcado em Acessos) já vê essa aba automaticamente, sem marcar nada aqui; a caixa abaixo só serve para quem precisa da Conferência sem ter a Saída. Quem usa a aba só lança a conferência (bipar o pedido, marcar o erro e concluir). Não vê resultados, taxas, ranking nem o nome do separador.'),
       h('li', null, h('b', { text: 'Análise (Qualidade da separação, Desempenho por separador, metas e exportações)' }), ': somente o administrador. Nenhum outro acesso, inclusive "Ocorrências", enxerga essas telas.')));
     if (memo.erro) itens.push(h('div', { class: 'erro', role: 'alert', style: 'margin-bottom:10px', text: memo.erro }));
     if (!d) { itens.push(h('p', { class: 'mudo', text: memo.carregando ? 'Carregando…' : 'Lista não carregada.' })); if (!memo.carregando && memo.erro) itens.push(h('button', { type: 'button', class: 'btn peq', onclick: carregar }, 'Tentar de novo')); return itens; }
@@ -45,7 +45,7 @@
     itens.push(h('div', { role: 'table', 'aria-label': 'Acessos internos', style: 'display:flex;flex-direction:column;gap:6px' }, cab,
       d.usuarios.map((u) => h('div', { role: 'row', class: 'acq-linha', style: 'padding:8px 0;border-top:1px solid #e3e8f2' },
         h('span', null, h('b', { text: u.nome }), h('span', { class: 'mudo peq', text: ' · ' + u.usuario })),
-        caixa(u, 'distribuicao'), caixa(u, 'conferencia_erros')))));
+        caixa(u, 'distribuicao'), u.conferenciaViaSaida && !u.conferencia_erros ? h('span', { class: 'mudo peq', text: 'Automático: tem a Saída p/ Expedição' }) : caixa(u, 'conferencia_erros')))));
     if (d.auditoria && d.auditoria.length) {
       itens.push(h('details', { style: 'margin-top:12px' }, h('summary', { class: 'peq', style: 'cursor:pointer;font-weight:700', text: 'Auditoria: últimas concessões e retiradas' }),
         h('ul', { style: 'margin:6px 0 0;padding-left:18px;font-size:13px;line-height:1.6' }, d.auditoria.map((a) => h('li', { text: C.dataHora(a.em) + ' · ' + a.por + ' ' + a.acao + ' o acesso de ' + rotuloPerfil(a.perfil) + ' de ' + a.usuario }))))); // tudo como texto
