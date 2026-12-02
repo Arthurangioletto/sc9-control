@@ -125,11 +125,12 @@ test('cobertura: conferidos na aba ÷ separados no SC9 no período (e por separa
   const it = (ped, sep, fim) => ({ pedido: ped, armazem: 'Cambuci', produto: 'P', qt: 1, lote: 'L', separador: sep, pickEnd: fim });
   const snap = { savedAt: '2026-12-02T12:00:00.000Z', items: [it('100001', 'Ana Souza', '2026-12-01T15:00:00.000Z'), it('100002', 'Ana Souza', '2026-12-01T16:00:00.000Z'), it('100003', 'Bia Lima', '2026-12-01T16:00:00.000Z'), it('100004', 'Bia Lima', null)] };
   const base = C.baseSeparados(snap);
-  const c = C.contarSeparados(base, { de: '2026-12-01', ate: '2026-12-01', armazem: '', sk: null });
-  assert.equal(c.total, 3, 'o pedido sem fim de pick não foi separado'); assert.equal(c.porSep.get('ana souza'), 2);
+  const c = C.contarSeparados(base, { de: '2026-12-01', ate: '2026-12-01', armazem: '', sk: null, conferidos: new Set(['100001', '999999']) });
+  assert.equal(c.total, 3, 'o pedido sem fim de pick não foi separado'); assert.equal(c.porSep.get('ana souza').separados, 2); assert.equal(c.conferidos, 1, 'pedido conferido que não está entre os separados do SC9 não conta no numerador');
   assert.deepEqual(C.cobertura(1, 3), { conferidos: 1, separados: 3, taxa: 0.333333, baixa: true, semBase: false });
+  assert.equal(C.cobertura(5, 3).taxa, 1, 'nunca passa de 100%');
   assert.equal(C.cobertura(1, null).semBase, true);
-  const r = reg('2026-12-01', [L(1, 1, ANA)], 'carla');
+  const r = reg('2026-12-01', [L(1, 1, ANA)], 'carla', { pedido: '100001' });
   const p = C.montarPainel({ registros: [r], cfg: CFG, filtros: { de: '2026-12-01', ate: '2026-12-01' }, base });
   assert.equal(p.geral.cobertura.separados, 3); assert.equal(p.geral.cobertura.conferidos, 1); assert.equal(p.geral.cobertura.baixa, true);
 });

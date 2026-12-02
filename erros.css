@@ -19,11 +19,12 @@
 /* cabeçalho do pedido */
 .er-cab { display: grid; gap: 14px; }
 .er-cab-topo { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; justify-content: space-between; }
-.er-cab-topo h2 { font-size: 28px; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
-.er-fatos { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px 18px; }
+.er-cab-topo h2 { font-size: 26px; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+.er-fatos { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px 16px; }
+.er-fatos div.largo { grid-column: span 2; }
 .er-fatos div { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .er-fatos span { font-size: 12px; color: var(--mudo); font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
-.er-fatos b { font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
+.er-fatos b { font-size: 14px; font-weight: 700; overflow-wrap: anywhere; }
 .er-avisos { display: grid; gap: 8px; }
 .er-avisos .info { background: var(--azul-claro); border: 1px solid var(--azul-borda); color: var(--azul-escuro); display: flex; gap: 10px; padding: 12px 14px; border-radius: var(--raio-md); font-size: 14px; font-weight: 600; }
 
@@ -95,7 +96,7 @@ details.er-det > summary { cursor: pointer; font-weight: 800; font-size: 15px; m
 .selo.amarelo { background: #fff4cc; color: #7a5600; }
 .er-tabela { width: 100%; border-collapse: collapse; font-size: 14px; }
 .er-tabela th { text-align: left; font-size: 12.5px; color: var(--mudo); font-weight: 700; padding: 10px 10px; border-bottom: 2px solid var(--linha); white-space: nowrap; }
-.er-tabela td { padding: 11px 10px; border-bottom: 1px solid var(--linha); vertical-align: middle; }
+.er-tabela td { padding: 10px 8px; border-bottom: 1px solid var(--linha); vertical-align: middle; }
 .er-tabela td.num, .er-tabela th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .er-tabela tr.fraca td { color: var(--mudo); }
 .er-tabela .ic { color: var(--mudo); font-size: 12px; display: block; font-weight: 500; }
@@ -125,12 +126,14 @@ details.er-det > summary { cursor: pointer; font-weight: 800; font-size: 15px; m
   .er-itens tr.er-linha td { display: block; border: 0; padding: 2px 0; background: transparent !important; box-shadow: none !important; }
   .er-itens tr.er-linha td:first-child { grid-row: 1 / span 3; align-self: center; }
   .er-itens td[data-rotulo]::before { content: attr(data-rotulo); display: block; font-size: 11px; color: var(--mudo); font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
-  .er-itens td.er-desc { grid-column: 2 / span 2; }
+  .er-itens td.er-desc, .er-itens td.er-sep { grid-column: 2 / span 2; }
   .er-itens td.num { text-align: left; }
   .er-itens tr.er-detalhe { display: block; margin: -6px 0 8px; }
   .er-itens tr.er-detalhe td { display: block; padding: 0 4px; border: 0; background: transparent; }
   .er-acoes { padding: 10px; }
-  .er-acoes .grupo, .er-acoes .grupo .btn { width: 100%; }
+  .er-acoes .grupo { width: 100%; flex-wrap: nowrap; }
+  .er-acoes .grupo .btn { flex: 1 1 0; min-height: 48px; font-size: 14px; padding: 8px 6px; }
+  .er-quadro .botoes { display: grid; grid-template-columns: 1fr 1fr; }
   .er-quadro .linha2 { grid-template-columns: 1fr; }
   .er-pesos { grid-template-columns: 1fr; }
   .er-tabela-cartoes thead { display: none; }
@@ -139,3 +142,9 @@ details.er-det > summary { cursor: pointer; font-weight: 800; font-size: 15px; m
   .er-tabela-cartoes td { border: 0; padding: 4px 0; text-align: left !important; display: flex; justify-content: space-between; gap: 12px; }
   .er-tabela-cartoes td[data-rotulo]::before { content: attr(data-rotulo); color: var(--mudo); font-weight: 700; font-size: 12px; flex: 0 0 42%; }
 }
+
+/* com um pedido aberto, a bipagem fica compacta para a tabela de itens aparecer logo */
+.er-bipar.compacto { padding: 14px 18px; gap: 8px; }
+.er-bipar.compacto input.er-pedido { min-height: 52px; font-size: 22px; }
+.er-bipar.compacto .btn { min-height: 52px; }
+.er-cab { padding: 16px 20px; gap: 10px; }

@@ -157,7 +157,7 @@ test('painel: ranking com amostra mínima, cobertura, ETag/304, filtros, lista d
     const ana = d.separadores.find((s) => s.nome === 'Ana Souza'); assert.equal(ana.pedidos, 35); assert.equal(ana.pedidosComErro, 1); assert.equal(ana.posicao, 1); assert.equal(ana.semaforo, 'vermelho', '1 em 35 = 2,9% > 2x a meta');
     assert.equal(d.separadores.find((s) => s.chave === 'sergio carlos').posicao, null, 'amostra insuficiente: fora do ranking');
     assert.ok(d.separadores.some((s) => s.nome === 'Sem separador')); assert.equal(d.conferentes.length, 2);
-    assert.equal(d.geral.cobertura.separados, 6, 'pedidos com todas as linhas com fim de pick no SC9 (hoje)'); assert.equal(d.geral.cobertura.conferidos, 37);
+    assert.equal(d.geral.cobertura.separados, 6, 'pedidos com todas as linhas com fim de pick no SC9 (hoje)'); assert.equal(d.geral.cobertura.conferidos, 2, 'dos 6 separados, 2 já têm conferência (os pedidos antigos não estão na base)');
     assert.ok(d.tipos.itens.some((t) => t.chave === 'qtd_menos')); assert.equal(d.config.metaPedidos, 1);
     // ETag: mesma consulta sem mudança = 304; um novo registro muda o corpo
     const url = '/api/erros/painel?de=' + dia + '&ate=' + hojeSP();

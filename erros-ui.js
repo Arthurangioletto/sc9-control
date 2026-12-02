@@ -20,7 +20,7 @@
   const faixa = (ic_) => (ic_ ? '[' + pct(ic_.lo) + '–' + pct(ic_.hi) + ']' : '');
   const dataBr = (d) => (d && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d.slice(8, 10) + '/' + d.slice(5, 7) + '/' + d.slice(0, 4) : '');
   const SEMAFORO = { verde: ['Dentro da meta', 'verde'], amarelo: ['Atenção', 'amarelo'], vermelho: ['Acima da meta', 'vermelho'], insuficiente: ['Amostra insuficiente', 'cinza'] };
-  const TEND = { melhorando: ['Melhorando', 'verde'], piorando: ['Piorando', 'vermelho'], estavel: ['Estável', 'cinza'], sem_base: ['Sem base de comparação', 'cinza'] };
+  const TEND = { melhorando: ['Melhorando', 'verde'], piorando: ['Piorando', 'vermelho'], estavel: ['Estável', 'cinza'], sem_base: ['Sem base', 'cinza'] };
   const nomeTipo = (t) => K.TIPO_NOME[t] || t;
 
   /* ---------- rede ---------- */
@@ -51,15 +51,17 @@
   function abaInicial() { const p = est.eu && est.eu.papeis; est.aba = p && p.registrar ? 'conferir' : p && p.painel ? 'painel' : 'metas'; if (est.aba === 'painel') carregarPainel(); }
 
   /* ---------- conferir: buscar o pedido ---------- */
+  let seqBusca = 0; // só vale a resposta da última busca (leitor de código bipando em sequência)
   async function buscar(texto) {
-    const ped = K.normalizarPedido(texto);
+    const ped = K.normalizarPedido(texto), minha = ++seqBusca;
     est.concluido = null; est.erro = '';
     if (!ped) { est.erro = 'Código inválido: leia só o número do pedido (4 a 10 dígitos).'; est.vista = null; desenhar(); return; }
     est.buscando = true; est.pedido = ped; desenhar();
     try {
-      est.vista = await api('/api/erros/pedido?pedido=' + ped);
-      est.marcas = new Map(); est.modoAjuste = false; est.justificativa = ''; est.aceitaSemPick = false;
-    } catch (e) { est.erro = e.message; est.vista = null; }
+      const r = await api('/api/erros/pedido?pedido=' + ped);
+      if (minha !== seqBusca) return;
+      est.vista = r; est.marcas = new Map(); est.modoAjuste = false; est.justificativa = ''; est.aceitaSemPick = false;
+    } catch (e) { if (minha !== seqBusca) return; est.erro = e.message; est.vista = null; }
     est.buscando = false; desenhar();
   }
   function limparPedido() { est.vista = null; est.concluido = null; est.erro = ''; est.marcas = new Map(); est.modoAjuste = false; est.pedido = ''; if (inputPedido) inputPedido.value = ''; desenhar(); }
@@ -165,12 +167,12 @@
         h('td', { 'data-rotulo': 'Descrição', class: 'er-desc', text: l.descricao || '—' }),
         h('td', { 'data-rotulo': 'Quantidade', class: 'num', text: int(l.qt) }),
         h('td', { 'data-rotulo': 'Lote' }, l.lote ? h('span', { class: 'er-lote', text: l.lote }) : h('span', { class: 'mudo', text: 'sem lote' })),
-        h('td', { 'data-rotulo': 'Separador', text: l.separador || 'Sem separador' })));
+        h('td', { 'data-rotulo': 'Separador', class: 'er-sep', text: l.separador || 'Sem separador' })));
       if (marcada) rows.push(h('tr', { class: 'er-detalhe' }, h('td', { colspan: '7' }, h('ul', null, erros.map((e) => h('li', { text: nomeTipo(e.tipo) + ' · ' + int(e.qt) + ' pç' + (e.obs ? ' · ' + e.obs : '') }))))));
     }
     return h('div', { class: 'tabela-rolagem' }, h('table', { class: 'er-itens', 'aria-label': 'Itens do pedido ' + v.pedido.pedido }, h('thead', null, h('tr', null, ['Erro', 'Linha', 'Produto', 'Descrição', 'Qtd', 'Lote', 'Separador'].map((t, i) => h('th', { scope: 'col', class: i === 1 || i === 4 ? 'num' : null, text: t })))), h('tbody', null, rows)));
   }
-  const fato = (rot, val) => h('div', null, h('span', { text: rot }), h('b', { text: val || '—' }));
+  const fato = (rot, val) => h('div', { class: (val || '').length > 34 ? 'largo' : null }, h('span', { text: rot }), h('b', { text: val || '—' }));
   const horaBr = (iso) => (iso ? C.dataHora(iso) : '');
 
   function cartaoPedido(v) {
@@ -181,11 +183,11 @@
         v.desceu ? C.selo('Desceu para a expedição', 'verde') : C.selo('Ainda não desceu', 'cinza'))),
       h('div', { class: 'er-fatos' },
         fato('Cliente', p.cliente), fato('Armazém', p.armazens.join(', ')), fato('Linhas', String(p.totalLinhas)), fato('Peças', int(p.totalPecas)),
-        fato('Separador(es)', p.separadores.map((s) => s.nome + (p.separadores.length > 1 ? ' (' + s.linhas + ' linha' + (s.linhas === 1 ? '' : 's') + ')' : '')).join(' · ')),
         fato('Conferente no SC9', p.conferentesSC9.join(', ')), fato('Fim do pick', horaBr(p.fimPick) || 'não registrado'),
+        fato('Separador(es)', p.separadores.map((s) => s.nome + (p.separadores.length > 1 ? ' (' + s.linhas + ' linha' + (s.linhas === 1 ? '' : 's') + ')' : '')).join(' · ')),
         v.designado ? fato('Separador designado (Distribuição)', v.designado.nome) : null,
         fato('Saída p/ Expedição', v.desceu ? horaBr(v.desceu.em) + (v.desceu.por ? ' · ' + v.desceu.por : '') : 'ainda não registrada')),
-      v.permissoes.descer ? h('div', null, h('button', { class: 'btn', type: 'button', onclick: registrarDescida }, ic('caixaEntrada'), 'Registrar descida para a expedição')) : null);
+      v.permissoes.descer ? h('div', null, h('button', { class: 'btn peq', type: 'button', onclick: registrarDescida }, ic('caixaEntrada'), 'Registrar descida para a expedição')) : null);
   }
   function avisos(v) {
     if (!v.avisos.length) return null;
@@ -248,7 +250,7 @@
     }
     const hoje = est.eu && est.eu.hoje;
     const v = est.vista, partes = [];
-    partes.push(h('section', { class: 'card er-bipar', 'aria-label': 'Bipar pedido' },
+    partes.push(h('section', { class: 'card er-bipar' + (v && v.pedido.achado ? ' compacto' : ''), 'aria-label': 'Bipar pedido' },
       h('form', { onsubmit: (ev) => { ev.preventDefault(); buscar(inputPedido.value); } },
         h('div', { class: 'er-campo' }, h('label', { class: 'rotulo', for: 'er-pedido', text: 'Pedido (leitor de código de barras ou digitação)' }), inputPedido),
         h('button', { class: 'btn primario', type: 'submit', disabled: est.buscando || null }, ic('busca'), est.buscando ? 'Buscando…' : 'Buscar pedido'),
@@ -345,13 +347,13 @@
         td('Taxa de linhas', h('span', null, pct(s.taxaLinhas, 2), h('span', { class: 'ic', text: s.linhasComErro + ' de ' + s.linhas })), 'num'),
         td('Peças por 1.000', dec(s.pecasPorMil), 'num'),
         td('Índice', h('span', null, s.indiceQualidade == null ? '—' : dec(s.indiceQualidade, 1), h('span', { class: 'ic', text: s.icIndice ? '[' + dec(s.icIndice.lo, 1) + '–' + dec(s.icIndice.hi, 1) + ']' : '' })), 'num'),
-        td('Situação', h('span', null, C.selo(sm[0], sm[1]), s.motivoSemRank ? h('span', { class: 'ic', text: s.motivoSemRank }) : null)),
+        td('Situação', h('span', { title: s.motivoSemRank || '' }, C.selo(sm[0], sm[1]))),
         td('Tendência', C.selo(t[0], t[1], true)),
         td('Cobertura', s.cobertura && s.cobertura.taxa != null ? pct(s.cobertura.taxa, 0) : '—', 'num'));
     });
     return h('section', { class: 'card', 'aria-label': 'Ranking de separadores' },
       h('div', { class: 'card-titulo' }, h('h3', { text: 'Ranking de separadores' }), h('span', { class: 'mudo peq', text: 'Ordenado pelo índice de qualidade; só entra quem tem ' + d.config.amostraMinima + ' pedidos conferidos ou mais.' })),
-      d.separadores.length ? h('div', { class: 'tabela-rolagem' }, h('table', { class: 'er-tabela er-tabela-cartoes' }, h('thead', null, h('tr', null, ['Posição', 'Separador', 'Pedidos conferidos', 'Pedidos com erro', 'Taxa de pedidos [IC 95%]', 'Taxa de linhas', 'Peças por 1.000', 'Índice [IC 95%]', 'Situação', 'Tendência', 'Cobertura'].map((x, i) => h('th', { class: [0, 2, 3, 4, 5, 6, 7, 10].includes(i) ? 'num' : null, text: x })))), h('tbody', null, linhas)))
+      d.separadores.length ? h('div', { class: 'tabela-rolagem' }, h('table', { class: 'er-tabela er-tabela-cartoes' }, h('thead', null, h('tr', null, ['Posição', 'Separador', 'Pedidos', 'Com erro', 'Taxa de pedidos [IC 95%]', 'Taxa de linhas', 'Peças / 1.000', 'Índice [IC 95%]', 'Situação', 'Tendência', 'Cobertura'].map((x, i) => h('th', { class: [0, 2, 3, 4, 5, 6, 7, 10].includes(i) ? 'num' : null, text: x })))), h('tbody', null, linhas)))
         : C.vazio('busca', 'Nenhuma conferência no período', 'Ajuste o período ou os filtros.'),
       h('p', { class: 'er-nota', style: 'margin-top:10px', text: 'O erro é atribuído a quem separou a linha no SC9. IC 95% = intervalo de confiança de Wilson: quanto menos pedidos, mais largo. Linhas sem separador no SC9 ficam em "Sem separador" e fora do ranking.' }));
   }

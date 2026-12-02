@@ -312,21 +312,23 @@
     }
     b = { pedidos: lista }; cacheBase.set(snapshot, b); return b;
   }
+  // Pedidos separados no período (e por separador) e, entre eles, quantos já têm registro de conferência (`conferidos`: Set de pedidos).
+  // O numerador é sempre um subconjunto do denominador: a cobertura nunca passa de 100%, mesmo que a base SC9 cubra só parte do período.
   function contarSeparados(base, f) {
-    const porSep = new Map(); let total = 0;
+    const porSep = new Map(), conf = f.conferidos instanceof Set ? f.conferidos : new Set(); let total = 0, feitos = 0;
     for (const p of base.pedidos) {
       if (f.de && p.dia < f.de) continue; if (f.ate && p.dia > f.ate) continue;
       const pares = p.pares.filter(([a, sk]) => (!f.armazem || a === f.armazem) && (f.sk == null ? true : sk === f.sk));
       if (!pares.length) continue;
-      total++;
-      for (const sk of new Set(pares.map((x) => x[1]))) porSep.set(sk, (porSep.get(sk) || 0) + 1);
+      const feito = conf.has(p.pedido); total++; if (feito) feitos++;
+      for (const sk of new Set(pares.map((x) => x[1]))) { const x = porSep.get(sk) || { separados: 0, conferidos: 0 }; x.separados++; if (feito) x.conferidos++; porSep.set(sk, x); }
     }
-    return { total, porSep };
+    return { total, conferidos: feitos, porSep };
   }
   function cobertura(conferidos, separados) {
     if (separados == null) return { conferidos, separados: null, taxa: null, baixa: false, semBase: true };
     const taxa = separados > 0 ? conferidos / separados : null;
-    return { conferidos, separados, taxa: taxa == null ? null : arred(Math.min(taxa, 9.99)), baixa: taxa != null && taxa < 0.5, semBase: false };
+    return { conferidos, separados, taxa: taxa == null ? null : arred(Math.min(taxa, 1)), baixa: taxa != null && taxa < 0.5, semBase: false };
   }
 
   /* ---------- Pareto ---------- */
@@ -403,8 +405,9 @@
     const todosNoPeriodo = recortar(entrada.registros, Object.assign({ de, ate }, filtro));
     const historico = recortar(entrada.registros, Object.assign({ de: somaDias(ate, -59), ate }, filtro));
     const geralAgg = agrupar(todosNoPeriodo, () => 'geral').get('geral') || novoAgg();
-    const sep = entrada.base ? contarSeparados(entrada.base, { de, ate, armazem: filtro.armazem, sk: filtro.sk }) : null;
-    const geral = Object.assign(indicadores(geralAgg, cfg), { cobertura: cobertura(geralAgg.pedidos.size, sep ? sep.total : null) });
+    const peds = new Set(recortar(entrada.registros, { armazem: filtro.armazem, sk: filtro.sk, conferente: filtro.conferente }).map((r) => r.pedido)); // conferidos em qualquer dia carregado
+    const sep = entrada.base ? contarSeparados(entrada.base, { de, ate, armazem: filtro.armazem, sk: filtro.sk, conferidos: peds }) : null;
+    const geral = Object.assign(indicadores(geralAgg, cfg), { cobertura: cobertura(sep ? sep.conferidos : 0, sep ? sep.total : null) });
     const tendG = tendenciaDe(historico, ate, () => 'geral', cfg).get('geral') || null;
     if (tendG) geral.tendencia = tendG;
 
@@ -415,7 +418,7 @@
     const tendSep = tendenciaDe(historico, ate, (r, l) => l.sk || '', cfg);
     const separadores = [...porSep.entries()].map(([k, a]) => {
       const ind = indicadores(a, cfg);
-      return comNome(Object.assign(ind, { tendencia: tendSep.get(k) || null, cobertura: cobertura(a.pedidos.size, sep ? (sep.porSep.get(k) || 0) : null), tipos: a.tipos }), k === '' ? SEM_SEP.nome : (nomes.get(k) || k), k);
+      return comNome(Object.assign(ind, { tendencia: tendSep.get(k) || null, cobertura: (() => { const x = sep && sep.porSep.get(k); return cobertura(x ? x.conferidos : 0, sep ? (x ? x.separados : 0) : null); })(), tipos: a.tipos }), k === '' ? SEM_SEP.nome : (nomes.get(k) || k), k);
     });
     const elegivel = (s) => s.chave !== '' && !s.amostraPequena;
     const ordem = (a, b) => (a.indiceQualidade === b.indiceQualidade ? (a.taxaPedidos - b.taxaPedidos) || (b.pedidos - a.pedidos) : b.indiceQualidade - a.indiceQualidade);
