@@ -43,10 +43,11 @@ async function subir(preparar) {
 }
 const M = (linha, tipo, qt, obs) => ({ linha, erros: [{ tipo, qt, obs: obs || '' }] });
 
-test('permissões: sem sessão 401 (inclui vendedora), sem perfil 403, conferente registra, líder só vê, administrador configura', async () => {
+test('permissões: sem sessão 401 (inclui vendedora); conferente só lança; leitura de resultado, histórico e configuração só administrador (403 para os demais perfis)', async () => {
   const { call, admin, equipe, fechar } = await subir();
   try {
     const conf = await equipe('conf.carla', ['conferencia_erros']), lider = await equipe('lider.x', ['ocorrencias']), outro = await equipe('outro.y', ['controle0201']), saidaP = await equipe('saida.z', ['saida']);
+    const geral = await equipe('geral.g', ['geral']), dist = await equipe('dist.d', ['distribuicao']);
     const rotas = ['/api/erros/eu', '/api/erros/pedido?pedido=345001', '/api/erros/historico?pedido=345001', '/api/erros/painel', '/api/erros/lista', '/api/erros/config', '/api/erros/acessos'];
     for (const r of rotas) {
       assert.equal((await call(r)).status, 401, r + ' sem sessão');
@@ -54,17 +55,28 @@ test('permissões: sem sessão 401 (inclui vendedora), sem perfil 403, conferent
       assert.equal((await call(r, null, { cookie: outro })).status, 403, r + ' sem perfil');
     }
     for (const r of ['/api/erros/registrar', '/api/erros/ajuste', '/api/erros/config', '/api/erros/acessos']) { assert.equal((await call(r, { pedido: '345001' })).status, 401, 'POST ' + r); assert.equal((await call(r, { pedido: '345001' }, { cookie: outro })).status, 403, 'POST ' + r + ' sem perfil'); }
-    // conferente: vê e registra; não vê painel nem configura
+    // SÓ ADMINISTRADOR: nenhuma rota de leitura de resultado, histórico ou configuração abre para qualquer outro perfil (inclusive "Ocorrências", "geral", "distribuicao", Saída e conferência)
+    const soAdmin = ['/api/erros/painel', '/api/erros/lista', '/api/erros/config', '/api/erros/acessos', '/api/erros/historico?pedido=345001'];
+    for (const [nome, cookie] of [['conferente', conf], ['ocorrências', lider], ['geral', geral], ['distribuição', dist], ['saída', saidaP]]) {
+      for (const r of soAdmin) assert.equal((await call(r, null, { cookie })).status, 403, r + ' ' + nome);
+      for (const r of ['/api/erros/config', '/api/erros/acessos']) assert.equal((await call(r, { metaPedidos: 1, usuario: 'conf.carla', conferente: false }, { cookie })).status, 403, 'POST ' + r + ' ' + nome);
+    }
+    for (const r of soAdmin) assert.equal((await call(r, null, { cookie: admin })).status, 200, r + ' administrador');
+    // LANÇAR: só o conferente (e o administrador); ninguém mais, nem quem tem Ocorrências, geral, distribuição ou Saída
     assert.equal((await call('/api/erros/pedido?pedido=345001', null, { cookie: conf })).status, 200);
-    assert.equal((await call('/api/erros/painel', null, { cookie: conf })).status, 403); assert.equal((await call('/api/erros/config', { metaPedidos: 1 }, { cookie: conf })).status, 403); assert.equal((await call('/api/erros/acessos', null, { cookie: conf })).status, 403);
-    // líder: painel e leitura da configuração; não registra nem configura
-    assert.equal((await call('/api/erros/painel', null, { cookie: lider })).status, 200); assert.equal((await call('/api/erros/config', null, { cookie: lider })).status, 200);
-    assert.equal((await call('/api/erros/registrar', { pedido: '345001', resultado: 'sem_erros', marcacoes: [] }, { cookie: lider })).status, 403);
-    assert.equal((await call('/api/erros/config', { metaPedidos: 1 }, { cookie: lider })).status, 403);
-    // quem só tem a Saída vê o histórico do pedido (perfil interno), mas não a aba nem o painel
-    assert.equal((await call('/api/erros/historico?pedido=345001', null, { cookie: saidaP })).status, 200); assert.equal((await call('/api/erros/pedido?pedido=345001', null, { cookie: saidaP })).status, 403);
-    const eu = (await call('/api/erros/eu', null, { cookie: conf })).data; assert.equal(eu.papeis.registrar, true); assert.equal(eu.papeis.painel, false); assert.deepEqual(eu.hoje, { conferidos: 0, comErro: 0, erros: 0 });
-    assert.equal((await call('/api/erros/eu', null, { cookie: admin })).data.papeis.config, true);
+    for (const [nome, cookie] of [['ocorrências', lider], ['geral', geral], ['distribuição', dist], ['saída', saidaP]]) {
+      assert.equal((await call('/api/erros/pedido?pedido=345001', null, { cookie })).status, 403, 'pedido ' + nome);
+      assert.equal((await call('/api/erros/eu', null, { cookie })).status, 403, 'eu ' + nome);
+      assert.equal((await call('/api/erros/registrar', { pedido: '345001', resultado: 'sem_erros', marcacoes: [] }, { cookie })).status, 403, 'registrar ' + nome);
+      assert.equal((await call('/api/erros/ajuste', { pedido: '345001', justificativa: 'x'.repeat(30), linhas: [] }, { cookie })).status, 403, 'ajuste ' + nome);
+    }
+    // o que o conferente recebe: só o necessário para lançar, sem metas, taxas nem resultado agregado
+    const eu = await call('/api/erros/eu', null, { cookie: conf });
+    assert.deepEqual(eu.data.papeis, { registrar: true, descer: false, painel: false, config: false, verSeparador: false, historico: false });
+    assert.deepEqual(eu.data.hoje, { conferidos: 0 }); assert.equal(eu.data.config, null, 'sem metas');
+    assert.ok(!/taxa|meta|ranking|indice/i.test(JSON.stringify(Object.assign({}, eu.data, { tipos: undefined, limites: undefined, usuario: undefined, nome: undefined }))), 'nada de taxa, meta ou ranking para quem lança');
+    const euAdmin = (await call('/api/erros/eu', null, { cookie: admin })).data;
+    assert.equal(euAdmin.papeis.config, true); assert.equal(euAdmin.papeis.painel, true); assert.equal(euAdmin.papeis.verSeparador, true); assert.equal(euAdmin.papeis.historico, true); assert.equal(euAdmin.config.metaPedidos, 3);
   } finally { await fechar(); }
 });
 
@@ -79,7 +91,7 @@ test('bipar: itens, lotes e separador de cada linha; avisos de pedido inexistent
     assert.deepEqual(v.pedido.linhas.map((l) => [l.n, l.produto, l.lote, l.separador]), [[1, 'P1', 'L100', ''], [2, 'P2', 'L200', ''], [3, 'P3', 'L300', '']], 'quem só confere não recebe o nome do separador');
     assert.deepEqual(v.pedido.separadores, []); assert.equal(v.designado, null); assert.equal(v.separadorOculto, true); assert.ok(!/Sergio|Bia Lima/.test(r1.texto), 'o nome não aparece em lugar nenhum da resposta');
     const vl = (await call('/api/erros/pedido?pedido=0345001', null, { cookie: admin })).data;
-    assert.deepEqual(vl.pedido.linhas.map((l) => l.separador), ['Sergio Carlos', 'Bia Lima', '']); assert.equal(vl.pedido.separadores.length, 3, 'administrador (e a liderança) vê o separador');
+    assert.deepEqual(vl.pedido.linhas.map((l) => l.separador), ['Sergio Carlos', 'Bia Lima', '']); assert.equal(vl.pedido.separadores.length, 3, 'só o administrador vê o separador');
     assert.equal(v.pedido.linhas[0].descricao, 'Implante cônico 3,5'); assert.deepEqual(v.pedido.conferentesSC9, ['Carla Avelino']); assert.equal(v.pedido.separado, true);
     assert.ok(v.avisos.some((a) => /ainda não consta como descido/.test(a.texto)), 'aviso de que ainda não desceu'); assert.equal(v.desceu, null); assert.equal(v.permissoes.registrar, true); assert.equal(v.permissoes.descer, false);
     const et = r1.headers.get('etag'); assert.ok(et);
@@ -91,9 +103,8 @@ test('bipar: itens, lotes e separador de cada linha; avisos de pedido inexistent
     const nf = await g('555555'); assert.equal(nf.data.estado, 'nao_achado'); assert.match(nf.data.avisos[0].texto, /não encontrado/); assert.equal(nf.data.permissoes.registrar, false);
     const bq = await g('345099'); assert.equal(bq.data.estado, 'bloqueado'); assert.match(bq.data.avisos[0].texto, /bloqueado/i); assert.equal(bq.data.pedido.linhas, undefined, 'linhas bloqueadas ficam fora');
     assert.equal((await call('/api/erros/registrar', { pedido: '345099', resultado: 'sem_erros', marcacoes: [] }, { cookie: conf })).status, 404, 'não registra pedido bloqueado');
-    // histórico do pedido: o conferente vê conferente e horários, mas não o nome do separador; o administrador vê tudo
-    const hc = await call('/api/erros/historico?pedido=345001', null, { cookie: conf }); assert.equal(hc.status, 200);
-    assert.deepEqual(hc.data.linhas.map((l) => l.separador), ['', '', '']); assert.deepEqual(hc.data.separadores, []); assert.ok(!/Sergio|Bia Lima/.test(hc.texto)); assert.ok(hc.data.linhas[0].fimPick, 'horários continuam');
+    // histórico do pedido (separador, conferente e horários): só o administrador; o conferente recebe 403
+    assert.equal((await call('/api/erros/historico?pedido=345001', null, { cookie: conf })).status, 403);
     const ha = (await call('/api/erros/historico?pedido=345001', null, { cookie: admin })).data; assert.deepEqual(ha.linhas.map((l) => l.separador), ['Sergio Carlos', 'Bia Lima', '']);
     // administrador (que tem a Saída) pode registrar a descida pelo fluxo existente: o servidor informa
     assert.equal((await call('/api/erros/pedido?pedido=345003', null, { cookie: admin })).data.permissoes.descer, true);
@@ -117,7 +128,7 @@ test('registro: sem erros, com erros, imutável (409) e ajuste append-only com j
     assert.equal(ok.status, 200, ok.texto); const r = ok.data.registro;
     assert.equal(r.resultado, 'com_erros'); assert.equal(r.conferente.usuario, 'conf.carla'); assert.equal(r.linhas[0].l, 'L100'); assert.equal(r.linhas[0].s, '', 'a resposta ao conferente não traz o separador'); assert.ok(!/Sergio|Bia Lima/.test(ok.texto));
     const gravado = JSON.parse(fs.readFileSync(path.join(data, 'erros-separacao-' + hojeSP() + '.json'), 'utf8')).registros[0]; assert.deepEqual(gravado.linhas.map((l) => l.s), ['Sergio Carlos', 'Bia Lima', ''], 'o registro gravado guarda o separador da linha (o erro é atribuído a ele)');
-    assert.equal(r.linhas[0].erros[0].qt, 2); assert.equal(r.dia, hojeSP()); assert.deepEqual(ok.data.hoje, { conferidos: 1, comErro: 1, erros: 2 });
+    assert.equal(r.linhas[0].erros[0].qt, 2); assert.equal(r.dia, hojeSP()); assert.deepEqual(ok.data.hoje, { conferidos: 1 });
     // imutável: segunda tentativa (do mesmo conferente ou de outro) devolve o registro existente
     const dup = await reg({ pedido: '345001', resultado: 'sem_erros', marcacoes: [] }, conf2); assert.equal(dup.status, 409); assert.equal(dup.data.codigo, 'ja_conferido'); assert.equal(dup.data.registro.conferente.usuario, 'conf.carla');
     const v = (await call('/api/erros/pedido?pedido=345001', null, { cookie: conf2 })).data; assert.equal(v.estado, 'ja_conferido'); assert.equal(v.permissoes.registrar, false); assert.equal(v.permissoes.ajustar, true);
@@ -160,7 +171,7 @@ test('painel: ranking com amostra mínima, cobertura, ETag/304, filtros, lista d
     const conf = await equipe('conf.carla', ['conferencia_erros']), lider = await equipe('lider.x', ['ocorrencias']);
     const reg = (p, r, m) => call('/api/erros/registrar', { pedido: p, resultado: r, marcacoes: m || [], aceitaSemPick: true }, { cookie: conf });
     assert.equal((await reg('345001', 'com_erros', [M(1, 'qtd_menos', 3), M(2, 'produto_trocado', 4)])).status, 200); assert.equal((await reg('345003', 'sem_erros')).status, 200);
-    const p = await call('/api/erros/painel?de=' + dia + '&ate=' + hojeSP(), null, { cookie: lider }); assert.equal(p.status, 200);
+    const p = await call('/api/erros/painel?de=' + dia + '&ate=' + hojeSP(), null, { cookie: admin }); assert.equal(p.status, 200);
     const d = p.data; assert.equal(d.geral.pedidos, 37); assert.equal(d.geral.pedidosComErro, 2);
     const ana = d.separadores.find((s) => s.nome === 'Ana Souza'); assert.equal(ana.pedidos, 35); assert.equal(ana.pedidosComErro, 1); assert.equal(ana.posicao, 1); assert.equal(ana.semaforos.pedidos, 'verde', '1 em 35 = 2,9%, dentro da meta de 3%'); assert.equal(d.config.metaPedidos, 3);
     assert.equal(d.separadores.find((s) => s.chave === 'sergio carlos').posicao, null, 'amostra insuficiente: fora do ranking');
@@ -169,21 +180,21 @@ test('painel: ranking com amostra mínima, cobertura, ETag/304, filtros, lista d
     assert.ok(d.tipos.itens.some((t) => t.chave === 'qtd_menos')); assert.equal(d.config.metaPedidos, 3);
     // ETag: mesma consulta sem mudança = 304; um novo registro muda o corpo
     const url = '/api/erros/painel?de=' + dia + '&ate=' + hojeSP();
-    const et = p.headers.get('etag'); assert.equal((await call(url, null, { cookie: lider, headers: { 'If-None-Match': et } })).status, 304);
+    const et = p.headers.get('etag'); assert.equal((await call(url, null, { cookie: admin, headers: { 'If-None-Match': et } })).status, 304);
     assert.equal((await reg('345004', 'sem_erros')).status, 200);
-    assert.equal((await call(url, null, { cookie: lider, headers: { 'If-None-Match': et } })).status, 200, 'dado novo: corpo novo');
+    assert.equal((await call(url, null, { cookie: admin, headers: { 'If-None-Match': et } })).status, 200, 'dado novo: corpo novo');
     // filtros: separador e armazém
-    const f = (await call('/api/erros/painel?separador=' + encodeURIComponent('bia lima'), null, { cookie: lider })).data; assert.ok(f.geral.pedidos >= 1); assert.ok(f.separadores.every((s) => s.chave === 'bia lima'));
-    assert.equal((await call('/api/erros/painel?armazem=Tambore', null, { cookie: lider })).data.geral.pedidos, 0);
+    const f = (await call('/api/erros/painel?separador=' + encodeURIComponent('bia lima'), null, { cookie: admin })).data; assert.ok(f.geral.pedidos >= 1); assert.ok(f.separadores.every((s) => s.chave === 'bia lima'));
+    assert.equal((await call('/api/erros/painel?armazem=Tambore', null, { cookie: admin })).data.geral.pedidos, 0);
     // pedidos com erro: itens, lotes, tipo e quem conferiu
-    const lista = (await call('/api/erros/lista?de=' + hojeSP() + '&ate=' + hojeSP(), null, { cookie: lider })).data; assert.equal(lista.total, 1); const x = lista.itens.find((i) => i.pedido === '345001');
+    const lista = (await call('/api/erros/lista?de=' + hojeSP() + '&ate=' + hojeSP(), null, { cookie: admin })).data; assert.equal(lista.total, 1); const x = lista.itens.find((i) => i.pedido === '345001');
     assert.equal(x.conferente, 'Pessoa conf.carla'); assert.deepEqual(x.erros.map((e) => [e.lote, e.tipo, e.qt, e.separador]), [['L100', 'qtd_menos', 3, 'Sergio Carlos'], ['L200', 'produto_trocado', 4, 'Bia Lima']]);
-    assert.equal((await call('/api/erros/lista', null, { cookie: lider })).data.total, 2, 'padrão: últimos 30 dias (inclui o dia antigo)');
+    assert.equal((await call('/api/erros/lista', null, { cookie: admin })).data.total, 2, 'padrão: últimos 30 dias (inclui o dia antigo)');
     // histórico do pedido: separador, conferente e horários por linha, mais o registro de erros
     const h = (await call('/api/erros/historico?pedido=345001', null, { cookie: admin })).data; assert.equal(h.achado, true); assert.equal(h.linhas.length, 3); assert.equal(h.linhas[0].separador, 'Sergio Carlos'); assert.equal(h.linhas[0].conferente, 'Carla Avelino'); assert.ok(h.linhas[0].fimPick); assert.ok(h.etapas.length >= 4); assert.equal(h.conferenciaErros.resultado, 'com_erros');
     assert.equal((await call('/api/erros/historico?pedido=555555', null, { cookie: admin })).data.achado, false);
     // limite de taxa: o painel não aceita rajadas (passou de 60 por minuto = 429)
-    const rs = []; for (let i = 0; i < 65; i++) rs.push((await call(url, null, { cookie: lider, headers: { 'If-None-Match': et } })).status);
+    const rs = []; for (let i = 0; i < 65; i++) rs.push((await call(url, null, { cookie: admin, headers: { 'If-None-Match': et } })).status);
     assert.ok(rs.includes(429), 'passou de 60 por minuto: 429');
   } finally { await fechar(); }
 });
@@ -191,13 +202,13 @@ test('painel: ranking com amostra mínima, cobertura, ETag/304, filtros, lista d
 test('configuração (versionada, só administrador), acessos de conferência e perfil preservado ao editar Acessos', async () => {
   const { call, admin, equipe, fechar, data } = await subir();
   try {
-    const lider = await equipe('lider.x', ['ocorrencias']); await equipe('pessoa.nova', ['saida']);
-    const c0 = (await call('/api/erros/config', null, { cookie: lider })).data; assert.equal(c0.config.metaPedidos, 3); assert.equal(c0.config.metaLinhas, 0.5); assert.equal(c0.config.metaPecasPorMil, 1); assert.deepEqual(c0.config.pesos, { pedidos: 40, linhas: 40, pecas: 20 }); assert.equal(c0.config.amostraMinima, 30); assert.equal(c0.config.versao, 0); assert.equal(c0.podeEditar, false);
+    await equipe('lider.x', ['ocorrencias']); await equipe('pessoa.nova', ['saida']);
+    const c0 = (await call('/api/erros/config', null, { cookie: admin })).data; assert.equal(c0.config.metaPedidos, 3); assert.equal(c0.config.metaLinhas, 0.5); assert.equal(c0.config.metaPecasPorMil, 1); assert.deepEqual(c0.config.pesos, { pedidos: 40, linhas: 40, pecas: 20 }); assert.equal(c0.config.amostraMinima, 30); assert.equal(c0.config.versao, 0); assert.equal(c0.podeEditar, true);
     assert.equal((await call('/api/erros/config', { metaPedidos: 0, faixaAmarela: 2, amostraMinima: 30, pesos: { pedidos: 40, linhas: 40, pecas: 20 } }, { cookie: admin })).status, 400);
     const novo = { metaPedidos: 1.5, faixaAmarela: 2, amostraMinima: 20, pesos: { pedidos: 50, linhas: 30, pecas: 20 }, versao: 0 };
     const s = await call('/api/erros/config', novo, { cookie: admin }); assert.equal(s.status, 200); assert.equal(s.data.config.versao, 1);
     assert.equal((await call('/api/erros/config', novo, { cookie: admin })).status, 409, 'versão velha: recusa e pede para recarregar');
-    const c1 = (await call('/api/erros/config', null, { cookie: lider })).data; assert.equal(c1.config.metaPedidos, 1.5); assert.equal(c1.config.amostraMinima, 20); assert.match(c1.alteracoes[0].texto, /meta de pedidos com erro 3% → 1,5%/); assert.equal(c1.alteracoes[0].por, 'Administrador');
+    const c1 = (await call('/api/erros/config', null, { cookie: admin })).data; assert.equal(c1.config.metaPedidos, 1.5); assert.equal(c1.config.amostraMinima, 20); assert.match(c1.alteracoes[0].texto, /meta de pedidos com erro 3% → 1,5%/); assert.equal(c1.alteracoes[0].por, 'Administrador');
     assert.equal(JSON.parse(fs.readFileSync(path.join(data, 'erros-separacao-config.json'), 'utf8')).versao, 1);
     // acessos: o administrador concede o perfil de conferência; editar as telas em "Acessos" não o remove
     const ac = (await call('/api/erros/acessos', null, { cookie: admin })).data.usuarios; assert.equal(ac.find((u) => u.usuario === 'pessoa.nova').conferente, false);

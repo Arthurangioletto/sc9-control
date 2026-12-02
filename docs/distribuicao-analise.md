@@ -23,7 +23,7 @@ A única informação nova é o **vínculo** pedido → separador, gravado em ar
 
 Ordem de urgência (do Arthur): Retira 04, Retira 02, Retira 03, Brasil, São Paulo; demais ("outros") por último.
 
-**Corte (decisão do Arthur: "apenas os Retira, Brasil e SP às 18").** Leitura adotada: **somente** Retira (02, 03 e 04), Brasil e São Paulo têm corte de saída, às **18:00**; os demais grupos (inclusive Retira 01 e transportadoras comuns) **não têm corte de horário** na Distribuição: entram depois, na ordem normal de prioridade, sem urgência por horário e sem alerta de "perto do corte". Cada grupo é editável pelo administrador na aba Capacidade e histórico (hora própria ou caixa "Sem corte"), com histórico da alteração. A leitura alternativa ("só estes têm saída às 18h e os outros também têm algum corte") se resolve na mesma tela, sem mudar código. Configuração gravada com os cortes da primeira versão (16:00 para todos, nunca editados) passa ao padrão novo; escolha diferente do administrador é mantida. O corte da Saída p/ Expedição e do painel "Em risco hoje" (16h para Retira 02, 03 e 04; 17h para Brasil e São Paulo) é outro assunto e **não foi alterado**.
+**Corte (decisão da diretoria, revisada).** Leitura adotada: **somente** Retira (02, 03 e 04, às **16:00**), Brasil e São Paulo (às **18:00**) têm corte de saída; os demais grupos (inclusive Retira 01 e transportadoras comuns) **não têm corte de horário** na Distribuição: entram depois, na ordem normal de prioridade, sem urgência por horário e sem alerta de "perto do corte". Cada grupo é editável pelo administrador na aba Capacidade e histórico (hora própria ou caixa "Sem corte"), com histórico da alteração. A leitura alternativa ("só estes têm saída às 18h e os outros também têm algum corte") se resolve na mesma tela, sem mudar código. Configuração padrão antiga (16:00 para todos ou 18:00 para todos, sem edição de corte no histórico) passa ao padrão novo (`cortesVersao` 3); o que o administrador editou é mantido. O corte da Saída p/ Expedição e do painel "Em risco hoje" (16h para Retira 02, 03 e 04; 17h para Brasil e São Paulo) é outro assunto e **não foi alterado**.
 
 ## 4. Algoritmo
 
@@ -53,7 +53,7 @@ Padrão = média do **top 3** de produção diária (peças e linhas separadas),
 Ganhos esperados
 - Responde "com quem está o pedido?" (hoje só se sabe quem separou depois de separado).
 - Tira da cabeça do líder a divisão manual e dá critério igual para todos (peças, linhas e prioridade).
-- Avisa cedo o que não vai fechar até as 18h nos grupos com corte (carga acima da capacidade, pedido perto do prazo sem separador).
+- Avisa cedo o que não vai fechar até o corte (16h ou 18h) nos grupos com corte (carga acima da capacidade, pedido perto do prazo sem separador).
 
 Riscos e como foram tratados
 - **Capacidade irreal** gera distribuição injusta: padrão calculado do histórico, ajuste por pessoa, aceite explícito para passar do teto.
@@ -66,11 +66,11 @@ Riscos e como foram tratados
 O que medir nas duas primeiras semanas
 1. % de pedidos do dia com vínculo (meta: perto de 100%).
 2. Planejado × feito por separador: quanto o plano foi seguido e quanto foi remanejado (reatribuições no histórico).
-3. % de pedidos saídos até 18h por grupo com corte, antes e depois.
+3. % de pedidos saídos até o corte (16h/18h) por grupo com corte, antes e depois.
 4. Pedidos "não alocados" e quantas vezes o líder aceitou estouro de capacidade (indica capacidade mal calibrada).
 5. Divergência entre a capacidade do padrão e o que cada pessoa realmente fez, para ajustar por pessoa.
 
 Decisões do Arthur (respondidas)
-1. **Corte:** apenas Retira, Brasil e São Paulo, às 18:00; os demais sem corte de horário (seção 3).
+1. **Corte:** Retira 02, 03 e 04 às 16:00; Brasil e São Paulo às 18:00; os demais sem corte de horário (seção 3).
 2. **Capacidade:** top 3 para todos, com "Recalcular pelo histórico" (seção 5).
 3. **Quem acessa o perfil `distribuicao`:** proposta implementada e documentada: painel único do administrador, padrão sugerido "liderança da expedição/separação + administrador", vendedora nunca, concessão e retirada na auditoria (ver `docs/erros-separacao-analise.md`, seção 6).

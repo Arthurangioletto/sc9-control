@@ -1,8 +1,8 @@
 /* Acessos de Distribuição e Conferência de erros: painel único do administrador (rota /api/acessos-qualidade) e registro de auditoria.
  * Perfis tratados (ambos preservados quando alguém salva a tela "Acessos" do bundle, que não os conhece):
  *   - "distribuicao"       abre a página /distribuicao.html (distribuir pedidos entre separadores). Sugestão: liderança da expedição/separação.
- *   - "conferencia_erros"  abre /conferencia-erros.html para REGISTRAR conferências. Sugestão: conferentes. O painel "Qualidade da separação" (ranking por separador)
- *                          é do acesso "Ocorrências" (liderança) e do administrador; quem só confere não vê nome de separador.
+ *   - "conferencia_erros"  abre /conferencia-erros.html só para LANÇAR conferências (bipar, itens e lotes, tique de erro, concluir). Sugestão: conferentes. Esse perfil NÃO vê resultados,
+ *                          taxas, metas, ranking nem nome de separador: o painel "Qualidade da separação", o "Desempenho por separador" e a configuração são SÓ do administrador.
  * Vendedora nunca: a conta dela não tem sessão de equipe, então nenhuma destas rotas a aceita (401).
  * Só o administrador concede ou retira. Cada concessão/retirada vira uma linha no arquivo de auditoria (só acrescenta; guarda as últimas MAX_AUDITORIA).
  * Quem tem só o perfil que está sendo retirado não pode ficar sem nenhuma tela: o servidor recusa e pede para desativar o acesso em "Acessos". */
@@ -12,9 +12,8 @@ const OBJ_AUDITORIA = 'acessos-qualidade-auditoria.json';
 const MAX_AUDITORIA = 500;
 const PERFIS = {
   distribuicao: { rotulo: 'Distribuição', sugestao: 'Liderança da expedição e da separação (além do administrador).' },
-  conferencia_erros: { rotulo: 'Conferência de erros', sugestao: 'Conferentes (registram a conferência; não veem o nome do separador no ranking).' }
+  conferencia_erros: { rotulo: 'Conferência de erros', sugestao: 'Conferentes: só lançam a conferência (bipar, marcar o erro, concluir). Não veem resultados, taxas, ranking nem o nome do separador.' }
 };
-const PERFIL_PAINEL = 'ocorrencias'; // quem vê o painel "Qualidade da separação": liderança (acesso "Ocorrências") e administrador
 const LOGIN_RE = /^[a-z0-9._-]{3,30}$/;
 const MIN = 60 * 1000;
 
@@ -42,7 +41,7 @@ module.exports = function criar(d) {
     const perfis = Array.isArray(u.perfis) ? u.perfis : [];
     return {
       usuario: u.usuario, nome: u.nome, ativo: u.ativo !== false,
-      distribuicao: perfis.includes('distribuicao'), conferencia_erros: perfis.includes('conferencia_erros'), painel: perfis.includes(PERFIL_PAINEL),
+      distribuicao: perfis.includes('distribuicao'), conferencia_erros: perfis.includes('conferencia_erros'),
       outrasTelas: perfis.filter((p) => !PERFIS[p]).length
     };
   };

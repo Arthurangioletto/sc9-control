@@ -6,7 +6,7 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 
 // Acessos de Distribuição e Conferência de erros: painel único do administrador, auditoria, perfis preservados, 401/403 por rota e perfil,
-// e o corte de 18:00 só para Retira, Brasil e São Paulo (configurável por grupo) pelo servidor de verdade.
+// e o corte (Retira 02/03/04 às 16:00; Brasil e São Paulo às 18:00; configurável por grupo) pelo servidor de verdade.
 const agora = Date.now();
 const ordem = (pedido, extra) => Object.assign({ pedido, armazem: 'Cambuci', nf: '', nome: 'CLIENTE ' + pedido, cliente: '001', dt: new Date(agora - 3600e3).toISOString(), dtLiberacaoHora: new Date(agora - 3600e3).toISOString(), qt: 10, itens: 3, status: 'Liberado', separador: '', conferente: '' }, extra);
 const CODIGOS = { 910001: '7', 910002: '5', 910003: '6', 910004: '2', 910005: '10023', 910006: '1', 910007: '3' }; // Retira 04/02/03, Brasil, São Paulo; Retira 01 e outra transportadora = demais grupos
@@ -51,7 +51,7 @@ test('painel de acessos: concede e retira por pessoa e perfil, recusa o inválid
     await equipe('pessoa.a', ['saida']); await equipe('so.dist', ['distribuicao']);
     const g = (await call(A, null, { cookie: admin })).data;
     assert.deepEqual(g.perfis.map((p) => p.id), ['distribuicao', 'conferencia_erros']);
-    const a0 = g.usuarios.find((u) => u.usuario === 'pessoa.a'); assert.deepEqual([a0.distribuicao, a0.conferencia_erros, a0.painel], [false, false, false]);
+    const a0 = g.usuarios.find((u) => u.usuario === 'pessoa.a'); assert.deepEqual([a0.distribuicao, a0.conferencia_erros], [false, false]); assert.equal(a0.painel, undefined, 'o painel de acessos não fala mais de quem "vê o painel de qualidade": só o administrador vê');
     assert.equal((await call(A, { usuario: 'pessoa.a', perfil: 'distribuicao' }, { cookie: admin })).status, 400, 'precisa dizer se concede ou retira');
     assert.equal((await call(A, { usuario: 'pessoa.a', perfil: 'admin', conceder: true }, { cookie: admin })).status, 400, 'só estes dois perfis podem ser concedidos aqui');
     assert.equal((await call(A, { usuario: 'pessoa.a', perfil: 'saida', conceder: false }, { cookie: admin })).status, 400, 'nem retirar outras telas');
@@ -98,43 +98,63 @@ test('perfis preservados ao salvar a tela "Acessos"; rotas antigas de cada aba u
   } finally { await fechar(); }
 });
 
-test('quem só confere não vê o nome do separador (nem no painel); liderança e administrador veem; vendedora e outros perfis não entram', async () => {
+test('medição de erros: SÓ o administrador analisa; quem lança só lança; liderança (Ocorrências), geral e distribuição não entram; Distribuição continua fechada a conferente e Ocorrências', async () => {
   const { call, admin, equipe, fechar } = await subir();
   try {
-    const conf = await equipe('conf.carla', ['conferencia_erros']), lider = await equipe('lider.oc', ['ocorrencias']), dist = await equipe('lider.dist', ['distribuicao']), outro = await equipe('outro.y', ['controle0201']);
+    const conf = await equipe('conf.carla', ['conferencia_erros']), lider = await equipe('lider.oc', ['ocorrencias']), dist = await equipe('lider.dist', ['distribuicao']), outro = await equipe('outro.y', ['controle0201']), geral = await equipe('geral.g', ['geral']);
     const eu = (c) => call('/api/erros/eu', null, { cookie: c });
-    assert.deepEqual([(await eu(conf)).data.papeis.registrar, (await eu(conf)).data.papeis.painel, (await eu(conf)).data.papeis.verSeparador], [true, false, false]);
-    assert.deepEqual([(await eu(lider)).data.papeis.registrar, (await eu(lider)).data.papeis.painel, (await eu(lider)).data.papeis.verSeparador], [false, true, true]);
-    assert.equal((await eu(admin)).data.papeis.verSeparador, true);
-    for (const rota of ['/api/erros/painel', '/api/erros/lista']) { assert.equal((await call(rota, null, { cookie: conf })).status, 403, rota + ' conferente'); assert.equal((await call(rota, null, { cookie: dist })).status, 403, rota + ' distribuição'); assert.equal((await call(rota, null, { cookie: outro })).status, 403); assert.equal((await call(rota, null, { cookie: lider })).status, 200); }
-    for (const rota of ['/api/distribuicao/config', '/api/distribuicao/estado']) { assert.equal((await call(rota, null, { cookie: conf })).status, 403, rota + ' conferente'); assert.equal((await call(rota, null, { cookie: dist })).status, 200); assert.equal((await call(rota, null, { cookie: lider })).status, 403, rota + ' liderança sem o acesso Distribuição'); }
-    assert.equal((await call('/api/erros/registrar', { pedido: '910001', resultado: 'sem_erros', marcacoes: [] }, { cookie: lider })).status, 403, 'ver o painel não dá o direito de registrar');
+    const pap = (r) => [r.data.papeis.registrar, r.data.papeis.painel, r.data.papeis.verSeparador, r.data.papeis.historico, r.data.papeis.config];
+    assert.deepEqual(pap(await eu(conf)), [true, false, false, false, false]);
+    assert.deepEqual(pap(await eu(admin)), [true, true, true, true, true]);
+    for (const c of [lider, dist, geral, outro]) assert.equal((await eu(c)).status, 403, 'quem não lança nem é administrador não abre nem a tela de lançar');
+    const leitura = ['/api/erros/painel', '/api/erros/lista', '/api/erros/config', '/api/erros/acessos', '/api/erros/historico?pedido=910001', '/api/desempenho/painel'];
+    for (const rota of leitura) {
+      for (const [nome, c] of [['conferente', conf], ['ocorrências', lider], ['distribuição', dist], ['geral', geral], ['sem perfil', outro]]) assert.equal((await call(rota, null, { cookie: c })).status, 403, rota + ' ' + nome);
+      assert.equal((await call(rota)).status, 401, rota + ' sem sessão');
+      assert.equal((await call(rota, null, { headers: { 'X-Vend-Token': 'token-de-vendedora' } })).status, 401, rota + ' vendedora');
+      assert.equal((await call(rota, null, { cookie: admin })).status, 200, rota + ' administrador');
+    }
+    assert.equal((await call('/api/erros/registrar', { pedido: '910001', resultado: 'sem_erros', marcacoes: [] }, { cookie: lider })).status, 403, 'quem tem Ocorrências não lança');
+    for (const rota of ['/api/distribuicao/config', '/api/distribuicao/estado', '/api/distribuicao/andamento']) { assert.equal((await call(rota, null, { cookie: conf })).status, 403, rota + ' conferente'); assert.equal((await call(rota, null, { cookie: dist })).status, 200); assert.equal((await call(rota, null, { cookie: lider })).status, 403, rota + ' ocorrências'); }
     assert.equal((await call('/api/distribuicao/validar', { pedidos: ['910001'] }, { cookie: conf })).status, 403);
   } finally { await fechar(); }
 });
 
-test('corte de 18:00 só para Retira (02, 03, 04), Brasil e São Paulo; demais grupos sem corte; administrador edita hora ou "sem corte" por grupo', async () => {
+test('corte: Retira 02/03/04 às 16:00, Brasil e São Paulo às 18:00; demais grupos sem corte; administrador edita hora ou "sem corte" por grupo', async () => {
   const { call, admin, fechar } = await subir();
   try {
     const R = '/api/distribuicao/';
     const v = (await call(R + 'validar', { pedidos: Object.keys(CODIGOS) }, { cookie: admin })).data.itens;
     const por = Object.fromEntries(v.map((i) => [i.pedido, [i.grupo, i.corte]]));
-    assert.deepEqual(por, { 910001: ['retira04', '18:00'], 910002: ['retira02', '18:00'], 910003: ['retira03', '18:00'], 910004: ['brasil', '18:00'], 910005: ['sao_paulo', '18:00'], 910006: ['outros', ''], 910007: ['outros', ''] });
-    const c = (await call(R + 'config', null, { cookie: admin })).data.config; assert.deepEqual(c.cortes, { retira04: '18:00', retira02: '18:00', retira03: '18:00', brasil: '18:00', sao_paulo: '18:00', outros: '' });
+    assert.deepEqual(por, { 910001: ['retira04', '16:00'], 910002: ['retira02', '16:00'], 910003: ['retira03', '16:00'], 910004: ['brasil', '18:00'], 910005: ['sao_paulo', '18:00'], 910006: ['outros', ''], 910007: ['outros', ''] });
+    const c = (await call(R + 'config', null, { cookie: admin })).data.config; assert.deepEqual(c.cortes, { retira04: '16:00', retira02: '16:00', retira03: '16:00', brasil: '18:00', sao_paulo: '18:00', outros: '' });
     const e = await call(R + 'config', { cortes: { brasil: '17:30', sao_paulo: '', outros: '12:00' } }, { cookie: admin }); assert.equal(e.status, 200);
-    assert.deepEqual(e.data.config.cortes, { retira04: '18:00', retira02: '18:00', retira03: '18:00', brasil: '17:30', sao_paulo: '', outros: '12:00' }, 'hora própria, "sem corte" e corte para outro grupo, cada um por conta do administrador');
+    assert.deepEqual(e.data.config.cortes, { retira04: '16:00', retira02: '16:00', retira03: '16:00', brasil: '17:30', sao_paulo: '', outros: '12:00' }, 'hora própria, "sem corte" e corte para outro grupo, cada um por conta do administrador');
     const v2 = Object.fromEntries((await call(R + 'validar', { pedidos: ['910004', '910005', '910006'] }, { cookie: admin })).data.itens.map((i) => [i.pedido, i.corte]));
     assert.deepEqual(v2, { 910004: '17:30', 910005: '', 910006: '12:00' });
     assert.match((await call(R + 'config', null, { cookie: admin })).data.config.alteracoes[0].texto, /corte/i, 'a alteração fica no histórico da configuração');
   } finally { await fechar(); }
 });
 
-test('config de Distribuição gravada com os cortes antigos (16:00 nunca editados) passa a 18:00 no servidor; o histórico não é reescrito', async () => {
+test('config de Distribuição gravada com o padrão antigo (16:00 de todos, ou 18:00 de todos do #179) nunca editada passa ao padrão novo no servidor; valor editado pelo administrador e o histórico são mantidos', async () => {
   const { call, admin, data, fechar } = await subir();
   try {
-    const antigo = { v: 1, versao: 3, cortes: { retira04: '16:00', retira02: '16:00', retira03: '16:00', brasil: '16:00', sao_paulo: '16:00', outros: '' }, alteracoes: [{ em: '2026-12-01T10:00:00.000Z', por: 'admin', texto: 'Capacidade padrão ajustada' }] };
-    fs.writeFileSync(path.join(data, 'distribuicao-config.json'), JSON.stringify(antigo));
-    const c = (await call('/api/distribuicao/config', null, { cookie: admin })).data;
-    assert.equal(c.config.cortes.brasil, '18:00'); assert.equal(c.config.versao, 3); assert.equal(c.config.alteracoes.length, 1, 'histórico de alterações preservado');
+    const cfg = async () => (await call('/api/distribuicao/config', null, { cookie: admin })).data.config;
+    const novo = { retira04: '16:00', retira02: '16:00', retira03: '16:00', brasil: '18:00', sao_paulo: '18:00', outros: '' };
+    const v1 = { v: 1, versao: 3, cortes: { retira04: '16:00', retira02: '16:00', retira03: '16:00', brasil: '16:00', sao_paulo: '16:00', outros: '' }, alteracoes: [{ em: '2026-12-01T10:00:00.000Z', por: 'admin', texto: 'Capacidade padrão ajustada' }] };
+    fs.writeFileSync(path.join(data, 'distribuicao-config.json'), JSON.stringify(v1));
+    let c = await cfg(); assert.deepEqual(c.cortes, novo); assert.equal(c.versao, 3); assert.equal(c.alteracoes.length, 1, 'histórico de alterações preservado');
+    const v2 = { v: 1, versao: 5, cortesVersao: 2, cortes: { retira04: '18:00', retira02: '18:00', retira03: '18:00', brasil: '18:00', sao_paulo: '18:00', outros: '' }, alteracoes: [] };
+    fs.writeFileSync(path.join(data, 'distribuicao-config.json'), JSON.stringify(v2));
+    assert.deepEqual((await cfg()).cortes, novo, 'padrão do #179 (Retira 18:00) nunca editado passa a 16:00');
+    // o administrador já tinha editado: escolha mantida (hora diferente do padrão antigo, ou "Horários de corte ajustados" no histórico)
+    fs.writeFileSync(path.join(data, 'distribuicao-config.json'), JSON.stringify(Object.assign({}, v2, { cortes: Object.assign({}, v2.cortes, { retira02: '17:00', brasil: '' }) })));
+    c = await cfg(); assert.equal(c.cortes.retira02, '17:00'); assert.equal(c.cortes.brasil, ''); assert.equal(c.cortes.retira04, '18:00', 'só migra quando TODOS ainda são o padrão antigo');
+    fs.writeFileSync(path.join(data, 'distribuicao-config.json'), JSON.stringify(Object.assign({}, v2, { alteracoes: [{ em: '2026-12-02T10:00:00.000Z', por: 'admin', texto: 'Horários de corte ajustados' }] })));
+    assert.equal((await cfg()).cortes.retira04, '18:00', 'ele mexeu nos cortes e deixou 18:00: nunca sobrescreve');
+    // gravar qualquer coisa na versão migrada fixa o padrão novo e não volta atrás
+    fs.writeFileSync(path.join(data, 'distribuicao-config.json'), JSON.stringify(v2));
+    assert.equal((await call('/api/distribuicao/config', { pesoGrupo: 0.5 }, { cookie: admin })).status, 200);
+    const gravado = JSON.parse(fs.readFileSync(path.join(data, 'distribuicao-config.json'), 'utf8')); assert.deepEqual(gravado.cortes, novo); assert.equal(gravado.cortesVersao, 3);
   } finally { await fechar(); }
 });

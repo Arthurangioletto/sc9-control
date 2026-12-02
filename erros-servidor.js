@@ -1,9 +1,9 @@
 /* Medição de erros de separação: rotas /api/erros/* e a gravação (um arquivo por dia: erros-separacao-AAAA-MM-DD.json).
- * Quem pode o quê:
- *   - registrar conferência e ajustes: administrador ou o acesso "conferencia_erros" (perfil do servidor; o bundle.js não o conhece, como "gestao_setor");
- *   - painel "Qualidade da separação": administrador ou o acesso "Ocorrências" (o líder de fato, igual à central de prioridades);
- *   - configuração (meta, pesos, amostra mínima) e quem confere: só o administrador;
- *   - "Histórico do pedido" (separador, conferente e horários por linha): perfis internos. Vendedora nunca passa: ela não tem sessão aqui.
+ * Quem pode o quê (regra do Arthur: quem LANÇA só lança; quem ANALISA é só o administrador):
+ *   - LANÇAR (bipar o pedido, itens e lotes, marcar o erro, concluir, ajuste do próprio lançamento): administrador ou o acesso "conferencia_erros" (perfil do servidor; o bundle.js não o conhece, como "gestao_setor").
+ *     Esse perfil nunca recebe resultado agregado, taxa, meta, ranking, nome de separador nem o histórico do pedido;
+ *   - TUDO o que é leitura de resultado (painel "Qualidade da separação", pedidos com erro, metas e semáforo, configuração, histórico do pedido, quem confere): SÓ o administrador.
+ *     Nenhum outro perfil interno (inclusive "Ocorrências", "geral" e "distribuicao") entra nessas rotas. Vendedora nunca passa: ela não tem sessão aqui.
  * Gravação append-only: o registro da conferência nunca muda; correção = ajuste novo com justificativa. Tudo dentro de comFila.
  * Leituras com ETag/304 e corpo estável; sem polling: a tela só consulta quando a pessoa pede. */
 'use strict';
@@ -15,7 +15,6 @@ const OBJ_CFG = 'erros-separacao-config.json';
 const OBJ_DIAS = 'erros-separacao-dias.json';
 const objDia = (dia) => 'erros-separacao-' + dia + '.json';
 const PERFIL = 'conferencia_erros';
-const PERFIS_HISTORICO = ['geral', 'saida', 'ocorrencias', 'conferencia_erros', 'recebimento', 'despacho', 'exp_planilha'];
 const ROTAS = new Set(['/api/erros/eu', '/api/erros/pedido', '/api/erros/historico', '/api/erros/registrar', '/api/erros/ajuste', '/api/erros/painel', '/api/erros/lista', '/api/erros/config', '/api/erros/acessos']);
 const JANELA_JA_CONFERIDO_DIAS = 31; // um pedido já conferido nesses dias volta como "já conferido"
 const MAX_AJUSTES_POR_REGISTRO = 20;
@@ -65,10 +64,9 @@ module.exports = function criar(d) {
   const ehAdmin = (s) => s.role === 'admin';
   const tem = (s, p) => ehAdmin(s) || (s.perfis || []).includes(p);
   const papeis = (s) => ({
-    registrar: tem(s, PERFIL), painel: ehAdmin(s) || (s.perfis || []).includes('ocorrencias'), config: ehAdmin(s),
-    // nome de separador (na conferência, no histórico e no painel) só para a liderança e o administrador: quem apenas confere não vê quem separou
-    verSeparador: ehAdmin(s) || (s.perfis || []).includes('ocorrencias'),
-    historico: ehAdmin(s) || (s.perfis || []).some((p) => PERFIS_HISTORICO.includes(p)), descer: tem(s, 'saida')
+    registrar: tem(s, PERFIL), descer: tem(s, 'saida'),
+    // tudo abaixo é só do administrador: resultados, metas, nomes de separador e histórico do pedido
+    painel: ehAdmin(s), config: ehAdmin(s), verSeparador: ehAdmin(s), historico: ehAdmin(s)
   });
   async function exigirPapel(req, res, quais) {
     const s = await d.getSession(req);
@@ -130,7 +128,7 @@ module.exports = function criar(d) {
     return Object.assign({}, ef, { historicoAjustes: ajustesDe(doc, reg.id).map((a) => ({ id: a.id, em: a.em, por: a.por.nome || a.por.usuario, justificativa: a.justificativa, tipo: a.tipo, linhas: a.linhas })), original: reg.resultado });
   };
 
-  /* Tira o nome do separador da resposta de quem só confere (sem o acesso "Ocorrências" e sem ser administrador). O registro gravado continua com o nome:
+  /* Tira o nome do separador da resposta de quem só confere (quem não é administrador). O registro gravado continua com o nome:
    * é o servidor que usa para atribuir o erro; só a resposta à tela é filtrada. */
   function semNomeDeSeparador(papel, obj) {
     if (papel.verSeparador || !obj) return obj;
@@ -175,10 +173,10 @@ module.exports = function criar(d) {
     };
   }
 
+  // O conferente só vê quantos pedidos ele mesmo conferiu hoje (volume do próprio trabalho): nada de taxa, erro por pessoa ou resultado agregado.
   function contadoresHoje(usuario) {
-    const c = dias.get(hojeSP()); const regs = c ? c.doc.registros.filter((r) => r.conferente && r.conferente.usuario === usuario) : [];
-    const ef = regs.map((r) => C.efetivo(r, c.doc.ajustes));
-    return { conferidos: ef.length, comErro: ef.filter((r) => r.resultado === 'com_erros').length, erros: ef.reduce((s, r) => s + r.linhas.reduce((x, l) => x + (l.erros || []).length, 0), 0) };
+    const c = dias.get(hojeSP());
+    return { conferidos: c ? c.doc.registros.filter((r) => r.conferente && r.conferente.usuario === usuario).length : 0 };
   }
 
   /* ---------- gravação (append-only, uma de cada vez) ---------- */
@@ -293,13 +291,13 @@ module.exports = function criar(d) {
     const url = new URL(req.url, 'http://x'), q = url.searchParams;
     try {
       if (pathname === '/api/erros/eu' && method === 'GET') {
-        const a = await exigirPapel(req, res, ['registrar', 'painel', 'historico', 'config']); if (!a) return true;
+        const a = await exigirPapel(req, res, ['registrar', 'config']); if (!a) return true;
         await garantirJanela().catch(() => {});
-        const cfg = await config();
-        return jsonComEtag(req, res, { usuario: a.s.usuario, nome: a.s.nome, papeis: a.p, hoje: a.p.registrar ? contadoresHoje(a.s.usuario) : null, tipos: C.TIPOS, limites: { obs: C.LIMITES.obs, errosPorLinha: C.LIMITES.errosPorLinha, justificativaMin: C.LIMITES.justificativaMin }, config: { metaPedidos: cfg.metaPedidos, metaLinhas: cfg.metaLinhas, metaPecasPorMil: cfg.metaPecasPorMil, amostraMinima: cfg.amostraMinima } });
+        const cfg = a.p.config ? await config() : null;
+        return jsonComEtag(req, res, { usuario: a.s.usuario, nome: a.s.nome, papeis: a.p, hoje: a.p.registrar ? contadoresHoje(a.s.usuario) : null, tipos: C.TIPOS, limites: { obs: C.LIMITES.obs, errosPorLinha: C.LIMITES.errosPorLinha, justificativaMin: C.LIMITES.justificativaMin }, config: a.p.config ? { metaPedidos: cfg.metaPedidos, metaLinhas: cfg.metaLinhas, metaPecasPorMil: cfg.metaPecasPorMil, amostraMinima: cfg.amostraMinima } : null });
       }
       if (pathname === '/api/erros/pedido' && method === 'GET') {
-        const a = await exigirPapel(req, res, ['registrar', 'painel']); if (!a) return true;
+        const a = await exigirPapel(req, res, ['registrar']); if (!a) return true;
         if (limitado(res, 'erros|pedido|' + a.s.usuario, 120, MIN)) return true;
         const ped = C.normalizarPedido(q.get('pedido'));
         if (!ped) return d.sendJson(res, 400, { error: 'Código inválido: leia só o número do pedido.' }), true;
@@ -336,7 +334,7 @@ module.exports = function criar(d) {
         return jsonComEtag(req, res, Object.assign({ periodo: { de: f.de, ate: f.ate } }, C.listaComErro(registros, f, lim)));
       }
       if (pathname === '/api/erros/config' && method === 'GET') {
-        const a = await exigirPapel(req, res, ['painel', 'config']); if (!a) return true;
+        const a = await exigirPapel(req, res, ['config']); if (!a) return true;
         const cfg = await config();
         return jsonComEtag(req, res, { config: { metaPedidos: cfg.metaPedidos, metaLinhas: cfg.metaLinhas, metaPecasPorMil: cfg.metaPecasPorMil, faixaAmarela: cfg.faixaAmarela, pesos: cfg.pesos, amostraMinima: cfg.amostraMinima, versao: cfg.versao }, alteracoes: cfg.alteracoes.slice(-30).reverse(), padrao: C.CONFIG_PADRAO, podeEditar: a.p.config });
       }
@@ -388,7 +386,16 @@ module.exports = function criar(d) {
     }
   }
 
-  return { tratar, ROTAS, PERFIL, _teste: { carregarDia, painel, config } };
+  /* Qualidade por separador num período, para o painel "Desempenho por separador" (só do administrador; essa rota nunca passa por aqui sem a checagem de administrador). */
+  async function qualidade(de, ate) {
+    const p = await painel({ de, ate, armazem: '', sk: null, conferente: '' });
+    return {
+      amostraMinima: p.config.amostraMinima, metaPedidos: p.config.metaPedidos,
+      separadores: p.separadores.filter((s) => s.chave !== '').map((s) => ({ chave: s.chave, nome: s.nome, pedidos: s.pedidos, pedidosComErro: s.pedidosComErro, taxaPedidos: s.taxaPedidos, taxaLinhas: s.taxaLinhas, pecasPorMil: s.pecasPorMil, indiceQualidade: s.indiceQualidade, semaforo: s.semaforo, amostraPequena: s.amostraPequena })),
+      geral: { pedidos: p.geral.pedidos, indiceQualidade: p.geral.indiceQualidade }, atualizadoBase: p.atualizadoBase || ''
+    };
+  }
+  return { tratar, ROTAS, PERFIL, qualidade, _teste: { carregarDia, painel, config } };
 };
 module.exports.ROTAS = ROTAS;
 module.exports.PERFIL = PERFIL;
