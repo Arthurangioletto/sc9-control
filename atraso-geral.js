@@ -1,5 +1,5 @@
 /* Geral lançado × expedido: tudo o que foi lançado (liberado) no SC9 num período contra o que foi expedido (Enviado), em pedidos e em peças.
- * Usa a MESMA regra do Consolidado (Cambuci + filiais, sem Implacil; Enviado = está na Entrega no Cambuci / tem nota nas filiais),
+ * Usa a MESMA regra do Consolidado (Cambuci + filiais e Tamboré, sem Implacil; Enviado = está na Entrega no Cambuci e em Tamboré / tem nota nas demais filiais),
  * então os números batem com o Excel que já é apresentado. Só leitura do último SC9 salvo; não grava nada. */
 'use strict';
 const Consolidado = require('./consolidado.js');
@@ -106,12 +106,13 @@ function montarGeral(snap, opcoes) {
   const d0 = new Date(de + 'T00:00:00Z'), d1 = new Date(ate + 'T00:00:00Z');
   if ((d1 - d0) / 864e5 > MAX_DIAS) { const x = new Date(d1); x.setUTCDate(x.getUTCDate() - MAX_DIAS); de = x.toISOString().slice(0, 10); }
   const { pedidos } = Consolidado.montar(dados, de, ate);
-  const filtrados = pedidos.filter((p) => (!o.arm || p.armazem === o.arm) && (!o.tr || p.transportadora === o.tr));
+  const armFiltro = o.arm === 'Tamboré' ? 'Tambore' : o.arm; // o painel chama de Tamboré; na base o armazém é Tambore
+  const filtrados = pedidos.filter((p) => (!armFiltro || p.armazem === armFiltro) && (!o.tr || p.transportadora === o.tr));
   const porDia = new Map();
   for (const p of filtrados) { if (!porDia.has(p.dayKey)) porDia.set(p.dayKey, []); porDia.get(p.dayKey).push(p); }
   const dias = [...porDia.keys()].sort().map((dia) => Object.assign({ dia }, resumo(porDia.get(dia))));
   const total = resumo(filtrados);
-  const armazens = Consolidado.ARMAZENS.map((a) => Object.assign({ armazem: a }, resumo(filtrados.filter((p) => p.armazem === a)))).filter((x) => x.pedidos > 0);
+  const armazens = Consolidado.ARMAZENS.map((a) => Object.assign({ armazem: a, rotulo: Consolidado.rotulo(a) }, resumo(filtrados.filter((p) => p.armazem === a)))).filter((x) => x.pedidos > 0);
   const transportadoras = [...new Set(pedidos.map((p) => p.transportadora))].sort();
   const analise = analisarPicos(dias, de, ate);
   return {

@@ -69,6 +69,10 @@
     legenda(ws, 2, d.subtitulo, 15);
     ws.getRow(3).height = 14;
     legenda(ws, 3, d.regra, 15);
+    if (d.avisoTambore || d.notaTambore) {
+      legenda(ws, 4, [d.avisoTambore ? 'ATENÇÃO — ' + d.avisoTambore : '', d.notaTambore || ''].filter(Boolean).join('  |  '), 15);
+      if (d.avisoTambore) ws.getCell(4, 1).font = fonte(9, { bold: true, color: { argb: COR.vermelho } });
+    }
 
     // cartões de indicadores (5 cartões, 2 colunas cada: A:B, C:D, E:F, G:H, I:J)
     ws.getRow(5).height = 18; ws.getRow(8).height = 26;
@@ -105,9 +109,9 @@
     linhaArm(18 + d.armazens.length, d.totalGeral, true);
 
     // Tendência diária
-    const t1 = 26;
+    const t1 = Math.max(26, 18 + d.armazens.length + 2);
     barraSecao(ws, t1, 'TENDÊNCIA DIÁRIA');
-    legenda(ws, t1 + 1, 'Pedidos liberados por dia, e quantos já saíram (Cambuci: está na Entrega · Filiais: tem NF)');
+    legenda(ws, t1 + 1, 'Pedidos liberados por dia, e quantos já saíram (Cambuci e Tamboré: está na Entrega · BH, CE, DF e RJ: tem NF)');
     cabecalho(ws, t1 + 2, 1, ['Dia', 'Pedidos', 'Enviados', 'Atrasados', 'Pendentes', '% Enviado']);
     const p1 = t1 + 3;
     d.dias.forEach((x, i) => {
