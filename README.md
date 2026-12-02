@@ -203,6 +203,53 @@ O [registro técnico anterior](docs/registro-tecnico-anterior.md) preserva integ
 </div>
 
 
+## Medição de erros de separação
+
+Aba **Conferência de erros**, ao lado da Saída para expedição (atalho no menu e página própria `/conferencia-erros.html`). O conferente bipa o pedido, vê todos os itens com o **lote** ao lado e o separador de cada linha, marca o item onde está o erro e conclui. O líder vê o painel **Qualidade da separação**. Análise, cobertura dos dados do SC9 e parecer: `docs/erros-separacao-analise.md`.
+
+### Passo a passo do conferente
+1. Entre com o seu usuário do SC9 (precisa do acesso de conferência) e abra **Conferência de erros**. O campo de bipagem já fica ativo: leia o código de barras (ou digite/cole o número) e dê Enter.
+2. Aparecem o cabeçalho (pedido, cliente, armazém, linhas, peças, separador(es), conferente do SC9, fim do pick) e a tabela de itens com **produto, descrição, quantidade, lote e separador da linha**.
+3. No item com problema, toque no quadrado **Erro**. Escolha o tipo (produto trocado/item errado, quantidade a menos, quantidade a mais, lote errado, avaria/embalagem, falta de item, outro), as **peças divergentes** e, se quiser, uma observação. É possível adicionar mais de um erro na mesma linha.
+4. Conclua: **Conferido sem erros** (conta como pedido conferido sem erro) ou **Conferido com N erro(s)**. Depois de concluído o registro **não muda**. Se for preciso corrigir ou complementar, use **Registrar ajuste**, com justificativa; o original continua guardado e o ajuste é somado a ele.
+5. Avisos: pedido não encontrado ou bloqueado no Protheus (não registra), sem fim de pick no SC9 (só com confirmação) e ainda não descido para a expedição (se você tem o acesso da Saída, há o botão que usa o fluxo que já existe). Pedido já conferido mostra o registro. O contador **Já conferidos hoje por você** fica no topo.
+
+### Como a medição é calculada
+Cada erro é atribuído ao **separador da linha** no SC9 (linhas sem separador vão para "Sem separador" e ficam fora do ranking). Um pedido conta uma vez para cada separador que tem linha nele. As peças divergentes de uma linha nunca passam das peças da linha.
+
+| Indicador | Fórmula | Por quê |
+|---|---|---|
+| Taxa de pedidos com erro | pedidos com 1 erro ou mais ÷ pedidos conferidos | é a meta do líder (padrão 1,0%) |
+| Taxa de linhas com erro | linhas com erro ÷ linhas conferidas | pedido grande tem mais chance de errar; a linha normaliza o tamanho |
+| Peças divergentes por 1.000 | peças divergentes ÷ peças conferidas × 1.000 | normaliza o volume |
+| Acurácia e pedidos perfeitos | 1 − taxa de linhas; 1 − taxa de pedidos | leitura direta |
+| Erros por 100 pedidos | erros registrados ÷ pedidos × 100 | conta vários erros no mesmo pedido |
+| **Índice de qualidade** | 100 × (1 − (0,4 × taxa de pedidos + 0,4 × taxa de linhas + 0,2 × taxa de peças)) | resume as três visões; **pesos configuráveis** (40/40/20), componentes sempre à vista |
+| Amostra e confiança | n = pedidos conferidos; **menos de 30 = amostra pequena** (configurável); intervalo de **Wilson 95%** da taxa de pedidos e do índice | não punir 1 erro em 3 pedidos |
+| Meta e semáforo | até a meta = verde; até 2× a meta = amarelo; acima = vermelho; sem amostra mínima = cinza | meta e faixa configuráveis; "confirmado" só quando o intervalo inteiro está acima da meta |
+| Cobertura | pedidos separados no SC9 no período que já têm conferência ÷ pedidos separados no SC9 | avisa quando a taxa vem de uma amostra pequena do total |
+| Pareto e tendência | erros por tipo, produto e lote com % acumulado; últimos 30 dias × 30 dias anteriores (melhorando/estável/piorando só com amostra mínima nos dois) | onde agir e se está melhorando |
+
+A taxa de peças usa as **linhas** como unidade para o intervalo (os erros se agrupam por linha), o que o deixa mais largo e mais honesto.
+
+**Exemplos** (meta 1,0%, amostra mínima 30):
+* **Pedido enorme, 1 peça errada:** 150 linhas e 6.000 peças, 1 peça errada em 1 linha. Taxa de pedidos 100% (n = 1: amostra pequena, sem semáforo e fora do ranking), mas taxa de linhas **0,67%** e **0,17 peça por 1.000**: o erro foi pequeno diante do tamanho do pedido.
+* **50 pedidos, 1 pedido errado:** 2,0% de pedidos com erro, **[0,4%–10,5%]**; taxa de linhas 1,0% (100 linhas); 2 peças por 1.000; índice 98,76; semáforo amarelo, **não conclusivo** (o intervalo inclui a meta de 1%).
+* **3 pedidos, 1 errado:** 33,3% **[6,1%–79,2%]**, amostra pequena: aparece como "amostra insuficiente", sem ranking.
+* **Zero erro em 30 pedidos:** 0%, acurácia 100%, verde; o teto do intervalo ainda é ~11%: com poucos pedidos "zero" não prova perfeição.
+
+### Painel Qualidade da separação (líder/administrador)
+Filtros de período (atalhos 7/30 dias e mês), armazém, separador e conferente. Resumo com todos os indicadores acima, ranking de separadores (n, intervalo, índice, semáforo, tendência, cobertura), conferentes (volume e erros encontrados), tipos de erro, evolução por dia/semana/mês, Pareto de produtos e lotes, pedidos com erro (itens, lotes, tipo, quantidade, quem conferiu, histórico do pedido) e exportação para Excel (CSV com ";" e acentos). **Metas e acessos**: o administrador ajusta meta, faixa de atenção, pesos e amostra mínima (gravados com versão e histórico) e marca quem registra conferências.
+
+### Histórico do pedido
+Dentro da aba (e na lista de pedidos com erro): separador e conferente de cada linha, horários (liberação, início/fim do pick, conferência), saída p/ Expedição, despacho, nota e o registro de erros. Só perfis internos. O número da linha é a ordem na base (o parser não guarda o item do Protheus).
+
+### Perfis, limites e dados
+* `conferencia_erros` (conferente): concedido pelo administrador em **Metas e acessos**; o bundle não o conhece e a tela de Acessos o preserva. Líder = acesso "Ocorrências". Vendedora nunca vê a aba nem nomes de separador ou conferente.
+* Dados em `erros-separacao-AAAA-MM-DD.json` (um por dia, só acrescenta), `erros-separacao-config.json` e `erros-separacao-dias.json`. Rotas `/api/erros/*` com ETag/304, sem polling, limites de taxa e gravação em fila.
+* Se existir `distribuicao-AAAA-MM-DD.json` (aba Distribuição), o separador designado é mostrado e guardado; nada depende dele.
+* **Fica para depois:** arquivamento mensal, foto do erro, comparação designado × separador do SC9, nº do item e Qt Conf. Rea (exigem mudar o parser do SC9, decisão do líder), alertas por tendência.
+
 ## Indicador I 09 · OM e OS do almoxarifado
 
 Módulo aditivo (`indicador-i09.js`, `indicador-i09-ui.js` e as rotas `/api/indicador-i09`). Nenhum arquivo existente foi alterado além de duas linhas de `<script>` no `index.html`, a liberação dos dois arquivos no servidor e o novo bloco de rotas no `server.js`.
