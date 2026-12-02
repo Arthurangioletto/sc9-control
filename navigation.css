@@ -864,3 +864,10 @@ body:has(.sc9-retem-screen) :is(#sc9-tdc-root, #sc9-i09-root) {
 .sc9-lots-v4 .sc9-inventory-records { gap:7px; }
 .sc9-lots-v4 .sc9-exp-product-lot+.sc9-exp-product-lot { margin-top:7px; }
 .sc9-lots-v4-queue-list button { overflow-wrap:anywhere; }
+
+/* Atalho "Conferência de erros" (página própria, ao lado da Saída p/ Expedição): mesma aparência de um item do menu, mas é um link. */
+.sc9-nav-externo{display:flex;align-items:center;gap:10px;width:100%;padding:11px 12px;margin:3px 0;border:1px solid transparent;border-radius:6px;background:transparent;color:#d2def0;font:500 12px/1.5 Inter,sans-serif;text-decoration:none;box-sizing:border-box;}
+.sc9-nav-externo>.sc9-nav-icon{color:#fff;width:17px;height:17px;}
+.sc9-nav-externo:hover{color:#fff;background:#0f3166;}
+.sc9-sidebar.is-collapsed .sc9-nav-externo{justify-content:center;padding:11px 8px;}
+.sc9-sidebar.is-collapsed .sc9-nav-externo .sc9-nav-label{display:none;}

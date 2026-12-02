@@ -1,0 +1,491 @@
+/* Conferência de erros (conferente) e painel "Qualidade da separação" (líder). Página /conferencia-erros.html, JavaScript puro.
+ * Tudo que vem do servidor entra como textContent (nunca innerHTML). Sem polling: só consulta quando a pessoa pede (ETag/304 no navegador). */
+(function (root) {
+  'use strict';
+  const C = root.Central, K = root.ErrosCore, h = C.h, ic = C.icone;
+  const $raiz = root.document.getElementById('raiz');
+  const CAB = { 'Content-Type': 'application/json', 'X-SC9-App': '1' };
+  const est = {
+    sessao: null, eu: null, aba: 'conferir', login: { usuario: '', senha: '', erro: '', entrando: false },
+    pedido: '', vista: null, marcas: new Map(), buscando: false, erro: '', concluido: null, modoAjuste: false, justificativa: '', enviando: false, aceitaSemPick: false,
+    painel: { f: { de: '', ate: '', armazem: '', separador: '', conferente: '' }, dados: null, lista: null, erro: '', carregando: false, periodo: 'dia' },
+    config: null, acessos: null, cfgErro: '', cfgOk: ''
+  };
+  let inputPedido = null; // o campo de bipagem é criado uma vez e reaproveitado a cada desenho (não perde o foco nem o texto)
+
+  /* ---------- formatação ---------- */
+  const pct = (v, casas) => (v == null ? '—' : (v * 100).toLocaleString('pt-BR', { minimumFractionDigits: casas == null ? 1 : casas, maximumFractionDigits: casas == null ? 1 : casas }) + '%');
+  const dec = (v, casas) => (v == null ? '—' : Number(v).toLocaleString('pt-BR', { minimumFractionDigits: casas == null ? 1 : casas, maximumFractionDigits: casas == null ? 1 : casas }));
+  const int = (v) => (v == null ? '—' : Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 2 }));
+  const faixa = (ic_) => (ic_ ? '[' + pct(ic_.lo) + '–' + pct(ic_.hi) + ']' : '');
+  const dataBr = (d) => (d && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d.slice(8, 10) + '/' + d.slice(5, 7) + '/' + d.slice(0, 4) : '');
+  const SEMAFORO = { verde: ['Dentro da meta', 'verde'], amarelo: ['Atenção', 'amarelo'], vermelho: ['Acima da meta', 'vermelho'], insuficiente: ['Amostra insuficiente', 'cinza'] };
+  const TEND = { melhorando: ['Melhorando', 'verde'], piorando: ['Piorando', 'vermelho'], estavel: ['Estável', 'cinza'], sem_base: ['Sem base de comparação', 'cinza'] };
+  const nomeTipo = (t) => K.TIPO_NOME[t] || t;
+
+  /* ---------- rede ---------- */
+  async function api(url, corpo) {
+    const r = await root.fetch(url, { method: corpo ? 'POST' : 'GET', credentials: 'same-origin', headers: CAB, body: corpo ? JSON.stringify(corpo) : undefined });
+    if (r.status === 401) { est.sessao = Object.assign({}, est.sessao, { authed: false }); desenhar(); throw new Error('Sua sessão terminou. Entre de novo.'); }
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { const e = new Error(j.error || 'Não consegui falar com o servidor.'); e.status = r.status; e.dados = j; throw e; }
+    return j;
+  }
+  async function carregarSessao() {
+    try { const j = await (await root.fetch('/api/session', { cache: 'no-store', credentials: 'same-origin' })).json(); est.sessao = { authed: Boolean(j.authed), nome: j.nome || j.usuario || '', admin: j.role === 'admin', perfis: j.perfis || [] }; }
+    catch (e) { est.sessao = { authed: false }; }
+    est.eu = null;
+    if (est.sessao.authed) { try { est.eu = await api('/api/erros/eu'); } catch (e) { est.eu = null; } }
+  }
+  async function entrar() {
+    const l = est.login; l.entrando = true; l.erro = ''; desenhar();
+    try {
+      const r = await root.fetch('/api/login', { method: 'POST', credentials: 'same-origin', headers: CAB, body: JSON.stringify({ usuario: l.usuario, password: l.senha }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.ok) throw new Error(j.error || 'Não consegui entrar.');
+      l.senha = ''; await carregarSessao(); abaInicial();
+    } catch (e) { l.erro = e.message; }
+    l.entrando = false; desenhar();
+  }
+  async function sair() { try { await root.fetch('/api/logout', { method: 'POST', credentials: 'same-origin', headers: CAB }); } catch (e) { /* segue */ } est.sessao = { authed: false }; est.eu = null; est.vista = null; desenhar(); }
+  function abaInicial() { const p = est.eu && est.eu.papeis; est.aba = p && p.registrar ? 'conferir' : p && p.painel ? 'painel' : 'metas'; if (est.aba === 'painel') carregarPainel(); }
+
+  /* ---------- conferir: buscar o pedido ---------- */
+  async function buscar(texto) {
+    const ped = K.normalizarPedido(texto);
+    est.concluido = null; est.erro = '';
+    if (!ped) { est.erro = 'Código inválido: leia só o número do pedido (4 a 10 dígitos).'; est.vista = null; desenhar(); return; }
+    est.buscando = true; est.pedido = ped; desenhar();
+    try {
+      est.vista = await api('/api/erros/pedido?pedido=' + ped);
+      est.marcas = new Map(); est.modoAjuste = false; est.justificativa = ''; est.aceitaSemPick = false;
+    } catch (e) { est.erro = e.message; est.vista = null; }
+    est.buscando = false; desenhar();
+  }
+  function limparPedido() { est.vista = null; est.concluido = null; est.erro = ''; est.marcas = new Map(); est.modoAjuste = false; est.pedido = ''; if (inputPedido) inputPedido.value = ''; desenhar(); }
+  const totalErros = () => [...est.marcas.values()].reduce((s, e) => s + e.length, 0);
+  const linhasComMarca = () => [...est.marcas.values()].filter((e) => e.length).length;
+  const marcacoes = () => [...est.marcas].filter(([, e]) => e.length).map(([linha, erros]) => ({ linha, erros }));
+
+  function confirmar(titulo, texto, rotuloOk, perigo) {
+    return new Promise((resolve) => {
+      const d = h('dialog', { class: 'er-quadro', 'aria-labelledby': 'cf-t' },
+        h('div', { class: 'corpo' }, h('h3', { id: 'cf-t', text: titulo }), h('p', { text: texto }),
+          h('div', { class: 'botoes' }, h('button', { class: 'btn', type: 'button', onclick: () => d.close('nao'), text: 'Voltar' }), h('button', { class: 'btn ' + (perigo ? 'perigo' : 'primario'), type: 'button', onclick: () => d.close('sim'), text: rotuloOk }))));
+      d.addEventListener('close', () => { const sim = d.returnValue === 'sim'; d.remove(); resolve(sim); });
+      root.document.body.appendChild(d); d.showModal();
+    });
+  }
+
+  async function concluir(resultado) {
+    const v = est.vista, n = totalErros();
+    const texto = resultado === 'sem_erros' ? 'Concluir a conferência do pedido ' + v.pedido.pedido + ' como CONFERIDO SEM ERROS?' : 'Concluir a conferência do pedido ' + v.pedido.pedido + ' com ' + n + (n === 1 ? ' erro' : ' erros') + ' em ' + linhasComMarca() + (linhasComMarca() === 1 ? ' linha' : ' linhas') + '?';
+    if (!(await confirmar('Concluir conferência', texto + ' Depois de concluída ela não pode ser alterada: só é possível registrar um ajuste, com justificativa.', resultado === 'sem_erros' ? 'Conferido sem erros' : 'Conferido com ' + n + (n === 1 ? ' erro' : ' erros'), resultado !== 'sem_erros'))) return;
+    est.enviando = true; est.erro = ''; desenhar();
+    try {
+      const r = await api('/api/erros/registrar', { pedido: v.pedido.pedido, resultado, marcacoes: marcacoes(), assinatura: v.assinatura, aceitaSemPick: est.aceitaSemPick });
+      est.eu = Object.assign({}, est.eu, { hoje: r.hoje });
+      est.concluido = { pedido: v.pedido.pedido, resultado: r.registro.resultado, erros: r.registro.linhas.reduce((s, l) => s + (l.erros || []).length, 0) };
+      est.vista = null; est.marcas = new Map(); est.pedido = ''; if (inputPedido) inputPedido.value = '';
+      C.toast('Conferência do pedido ' + est.concluido.pedido + ' registrada.');
+    } catch (e) {
+      est.erro = e.message;
+      if (e.status === 409 && e.dados && e.dados.codigo === 'ja_conferido') { await buscar(v.pedido.pedido); est.erro = e.message; }
+      if (e.status === 409 && e.dados && e.dados.codigo === 'sem_pick') est.erro = '';
+    }
+    est.enviando = false; desenhar();
+  }
+  async function salvarAjuste() {
+    const v = est.vista; est.enviando = true; est.erro = ''; desenhar();
+    try {
+      const linhas = v.registro.linhas.filter((l) => JSON.stringify(l.erros || []) !== JSON.stringify(est.marcas.get(l.n) || [])).map((l) => ({ linha: l.n, erros: est.marcas.get(l.n) || [] }));
+      const r = await api('/api/erros/ajuste', { pedido: v.pedido.pedido, justificativa: est.justificativa, linhas });
+      est.eu = Object.assign({}, est.eu, { hoje: r.hoje });
+      await buscar(v.pedido.pedido); est.vista.registro = r.registro; C.toast('Ajuste registrado.');
+    } catch (e) { est.erro = e.message; }
+    est.enviando = false; desenhar();
+  }
+  async function registrarDescida() {
+    est.erro = '';
+    try { await api('/api/saida/bipar', { pedido: est.vista.pedido.pedido }); C.toast('Descida para a expedição registrada.'); await buscar(est.vista.pedido.pedido); }
+    catch (e) { est.erro = e.message; desenhar(); }
+  }
+
+  /* ---------- quadro curto do erro ---------- */
+  function abrirQuadro(linha) {
+    const atuais = (est.marcas.get(linha.n) || []).map((x) => Object.assign({}, x));
+    const lista = atuais.slice();
+    const selTipo = h('select', { id: 'q-tipo', class: 'entrada' }, h('option', { value: '', text: 'Escolha o tipo…' }), K.TIPOS.map((t) => h('option', { value: t.id, text: t.nome })));
+    const inQt = h('input', { id: 'q-qt', class: 'entrada', type: 'number', min: '1', step: '1', inputmode: 'numeric' });
+    const inObs = h('input', { id: 'q-obs', class: 'entrada', type: 'text', maxlength: String(K.LIMITES.obs), autocomplete: 'off' });
+    const aviso = h('div', { class: 'erro', role: 'alert', style: 'display:none' });
+    const chips = h('div', { class: 'lista' });
+    const rotuloObs = h('label', { class: 'rotulo', for: 'q-obs', text: 'Observação (opcional)' });
+    selTipo.addEventListener('change', () => {
+      if (!inQt.value || ['falta_item', 'produto_trocado'].includes(selTipo.value)) inQt.value = ['falta_item', 'produto_trocado'].includes(selTipo.value) ? String(Math.max(1, Math.round(linha.qt))) : (inQt.value || '1');
+      rotuloObs.textContent = selTipo.value === 'outro' ? 'Descreva o erro (obrigatório)' : 'Observação (opcional)';
+    });
+    const desenharChips = () => { chips.replaceChildren(...lista.map((e, i) => h('span', { class: 'er-chip-erro' }, nomeTipo(e.tipo) + ' · ' + int(e.qt) + ' pç' + (e.obs ? ' · ' + e.obs : ''), h('button', { type: 'button', 'aria-label': 'Remover este erro', title: 'Remover este erro', onclick: () => { lista.splice(i, 1); desenharChips(); } }, '×')))); };
+    const lerFormulario = () => { // devolve null se o formulário está vazio; { erro } se inválido; senão o erro
+      if (!selTipo.value && !inObs.value.trim() && !inQt.value) return null;
+      const v = K.validarErrosDaLinha([{ tipo: selTipo.value, qt: Number(inQt.value), obs: inObs.value }], linha.n);
+      return v.erro ? { erro: v.erro } : v.erros[0];
+    };
+    const limpar = () => { selTipo.value = ''; inQt.value = ''; inObs.value = ''; rotuloObs.textContent = 'Observação (opcional)'; };
+    const d = h('dialog', { class: 'er-quadro', 'aria-labelledby': 'q-t' });
+    const mostrarErro = (t) => { aviso.style.display = t ? 'flex' : 'none'; aviso.textContent = t || ''; };
+    const adicionar = () => { const x = lerFormulario(); if (x && x.erro) { mostrarErro(x.erro); return false; } if (x) { if (lista.length >= K.LIMITES.errosPorLinha) { mostrarErro('No máximo ' + K.LIMITES.errosPorLinha + ' erros por linha.'); return false; } lista.push(x); limpar(); desenharChips(); } mostrarErro(''); return true; };
+    d.appendChild(h('form', { method: 'dialog', onsubmit: (ev) => { ev.preventDefault(); } },
+      h('h3', { id: 'q-t', text: 'Erro na linha ' + linha.n }),
+      h('p', { class: 'sub', text: linha.produto + (linha.descricao ? ' · ' + linha.descricao : '') + ' · Lote ' + (linha.lote || '—') + ' · ' + int(linha.qt) + ' pç' }),
+      chips,
+      h('div', null, h('label', { class: 'rotulo', for: 'q-tipo', text: 'Tipo do erro' }), selTipo),
+      h('div', { class: 'linha2' }, h('div', null, rotuloObs, inObs), h('div', null, h('label', { class: 'rotulo', for: 'q-qt', text: 'Peças divergentes' }), inQt)),
+      aviso,
+      h('div', { class: 'botoes' },
+        h('button', { class: 'btn', type: 'button', onclick: () => d.close('cancelar'), text: 'Cancelar' }),
+        h('button', { class: 'btn perigo', type: 'button', onclick: () => { lista.length = 0; d.returnValue = 'salvar'; est.marcas.delete(linha.n); d.close('salvar'); }, text: 'Remover marcação' }),
+        h('button', { class: 'btn', type: 'button', onclick: () => { adicionar(); }, text: 'Adicionar outro erro' }),
+        h('button', { class: 'btn primario', type: 'button', onclick: () => { if (!adicionar()) return; if (!lista.length) { mostrarErro('Informe o tipo e a quantidade do erro.'); return; } est.marcas.set(linha.n, lista.slice()); d.close('salvar'); }, text: 'Salvar marcação' }))));
+    d.addEventListener('close', () => { d.remove(); desenhar(); });
+    desenharChips();
+    root.document.body.appendChild(d); d.showModal(); selTipo.focus();
+  }
+
+  /* ---------- pedido ---------- */
+  const tique = (marcada, desativado, aoClicar, rotulo) => h('div', null, h('button', { class: 'er-tique', type: 'button', role: 'checkbox', 'aria-checked': marcada ? 'true' : 'false', 'aria-label': rotulo, title: marcada ? 'Editar ou remover o erro desta linha' : 'Marcar erro nesta linha', disabled: desativado || null, onclick: aoClicar }, ic('ok')), h('span', { class: 'er-rotulo-tique', text: 'Erro' }));
+  function tabelaItens(v, editavel, errosDe) {
+    const linhas = v.pedido.linhas, rows = [];
+    for (const l of linhas) {
+      const erros = errosDe(l), marcada = erros.length > 0;
+      rows.push(h('tr', { class: 'er-linha' + (marcada ? ' marcada' : '') },
+        h('td', { 'data-rotulo': 'Erro' }, tique(marcada, !editavel, () => abrirQuadro(l), 'Erro na linha ' + l.n + ', produto ' + l.produto)),
+        h('td', { 'data-rotulo': 'Linha', class: 'num', text: String(l.n) }),
+        h('td', { 'data-rotulo': 'Produto' }, h('b', { text: l.produto })),
+        h('td', { 'data-rotulo': 'Descrição', class: 'er-desc', text: l.descricao || '—' }),
+        h('td', { 'data-rotulo': 'Quantidade', class: 'num', text: int(l.qt) }),
+        h('td', { 'data-rotulo': 'Lote' }, l.lote ? h('span', { class: 'er-lote', text: l.lote }) : h('span', { class: 'mudo', text: 'sem lote' })),
+        h('td', { 'data-rotulo': 'Separador', text: l.separador || 'Sem separador' })));
+      if (marcada) rows.push(h('tr', { class: 'er-detalhe' }, h('td', { colspan: '7' }, h('ul', null, erros.map((e) => h('li', { text: nomeTipo(e.tipo) + ' · ' + int(e.qt) + ' pç' + (e.obs ? ' · ' + e.obs : '') }))))));
+    }
+    return h('div', { class: 'tabela-rolagem' }, h('table', { class: 'er-itens', 'aria-label': 'Itens do pedido ' + v.pedido.pedido }, h('thead', null, h('tr', null, ['Erro', 'Linha', 'Produto', 'Descrição', 'Qtd', 'Lote', 'Separador'].map((t, i) => h('th', { scope: 'col', class: i === 1 || i === 4 ? 'num' : null, text: t })))), h('tbody', null, rows)));
+  }
+  const fato = (rot, val) => h('div', null, h('span', { text: rot }), h('b', { text: val || '—' }));
+  const horaBr = (iso) => (iso ? C.dataHora(iso) : '');
+
+  function cartaoPedido(v) {
+    const p = v.pedido, ja = v.estado === 'ja_conferido';
+    return h('section', { class: 'card er-cab', 'aria-label': 'Dados do pedido' },
+      h('div', { class: 'er-cab-topo' }, h('h2', { text: 'Pedido ' + p.pedido }), h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' },
+        ja ? C.selo(v.registro.resultado === 'com_erros' ? 'Conferido com erros' : 'Conferido sem erros', v.registro.resultado === 'com_erros' ? 'vermelho' : 'verde') : C.selo('Aguardando conferência', 'azul'),
+        v.desceu ? C.selo('Desceu para a expedição', 'verde') : C.selo('Ainda não desceu', 'cinza'))),
+      h('div', { class: 'er-fatos' },
+        fato('Cliente', p.cliente), fato('Armazém', p.armazens.join(', ')), fato('Linhas', String(p.totalLinhas)), fato('Peças', int(p.totalPecas)),
+        fato('Separador(es)', p.separadores.map((s) => s.nome + (p.separadores.length > 1 ? ' (' + s.linhas + ' linha' + (s.linhas === 1 ? '' : 's') + ')' : '')).join(' · ')),
+        fato('Conferente no SC9', p.conferentesSC9.join(', ')), fato('Fim do pick', horaBr(p.fimPick) || 'não registrado'),
+        v.designado ? fato('Separador designado (Distribuição)', v.designado.nome) : null,
+        fato('Saída p/ Expedição', v.desceu ? horaBr(v.desceu.em) + (v.desceu.por ? ' · ' + v.desceu.por : '') : 'ainda não registrada')),
+      v.permissoes.descer ? h('div', null, h('button', { class: 'btn', type: 'button', onclick: registrarDescida }, ic('caixaEntrada'), 'Registrar descida para a expedição')) : null);
+  }
+  function avisos(v) {
+    if (!v.avisos.length) return null;
+    return h('div', { class: 'er-avisos' }, v.avisos.map((a) => (a.nivel === 'erro' ? h('div', { class: 'erro', role: 'alert' }, ic('alerta'), a.texto) : a.nivel === 'aviso' ? h('div', { class: 'aviso', role: 'status' }, ic('alerta'), a.texto) : h('div', { class: 'info', role: 'status' }, ic('info'), a.texto))));
+  }
+  function barraAcoes(v) {
+    const n = totalErros(), semPick = v.pedido.achado && !v.pedido.separado;
+    return h('div', { class: 'er-acoes', role: 'group', 'aria-label': 'Concluir conferência' },
+      h('div', null, h('div', { class: 'er-resumo' }, n ? h('span', null, h('b', { text: String(n) }), ' ' + (n === 1 ? 'erro marcado' : 'erros marcados') + ' em ' + linhasComMarca() + (linhasComMarca() === 1 ? ' linha' : ' linhas')) : 'Nenhum erro marcado'),
+        semPick ? h('label', { style: 'display:flex;gap:8px;align-items:center;margin-top:6px;font-size:13px;font-weight:600' }, h('input', { type: 'checkbox', checked: est.aceitaSemPick || null, onchange: (ev) => { est.aceitaSemPick = ev.target.checked; desenhar(); } }), 'Registrar mesmo sem o fim do pick no SC9') : null),
+      h('div', { class: 'grupo' },
+        h('button', { class: 'btn verde', type: 'button', disabled: n > 0 || est.enviando || (semPick && !est.aceitaSemPick) || null, onclick: () => concluir('sem_erros') }, ic('okCirculo'), 'Conferido sem erros'),
+        h('button', { class: 'btn primario', type: 'button', disabled: n === 0 || est.enviando || (semPick && !est.aceitaSemPick) || null, onclick: () => concluir('com_erros') }, ic('alerta'), n ? 'Conferido com ' + n + (n === 1 ? ' erro' : ' erros') : 'Conferido com erros')));
+  }
+  function cartaoRegistro(v) {
+    const r = v.registro, erros = r.linhas.reduce((s, l) => s + (l.erros || []).length, 0);
+    const pode = v.permissoes.ajustar;
+    return h('section', { class: 'card er-registro', 'aria-label': 'Registro da conferência' },
+      h('h3', { text: 'Registro da conferência' }),
+      h('p', { text: 'Conferido por ' + (r.conferente.nome || r.conferente.usuario) + ' em ' + C.dataBR(r.em) + ' às ' + C.horaBR(r.em) + ' · ' + (r.resultado === 'com_erros' ? erros + (erros === 1 ? ' erro' : ' erros') : 'sem erros') + (r.ajustes ? ' (com ' + r.ajustes + (r.ajustes === 1 ? ' ajuste' : ' ajustes') + ')' : '') + '. O registro original não pode ser alterado.' }),
+      r.historicoAjustes && r.historicoAjustes.length ? h('ul', { class: 'er-ajustes', 'aria-label': 'Ajustes feitos' }, r.historicoAjustes.map((a) => h('li', null, h('b', { text: (a.tipo === 'complemento' ? 'Complemento' : 'Retificação') + ' · ' + a.por + ' · ' + C.dataBR(a.em) + ' às ' + C.horaBR(a.em) }), a.justificativa))) : null,
+      pode && !est.modoAjuste ? h('div', null, h('button', { class: 'btn', type: 'button', onclick: () => { est.modoAjuste = true; est.marcas = new Map(r.linhas.filter((l) => (l.erros || []).length).map((l) => [l.n, l.erros.map((e) => Object.assign({}, e))])); desenhar(); } }, ic('comentario'), 'Registrar ajuste (complemento ou correção)')) : null,
+      est.modoAjuste ? h('div', { class: 'form' }, h('div', null, h('label', { class: 'rotulo', for: 'aj-j', text: 'Justificativa do ajuste (obrigatória)' }), h('textarea', { id: 'aj-j', class: 'entrada', rows: '3', maxlength: String(K.LIMITES.justificativa), oninput: (ev) => { est.justificativa = ev.target.value; }, text: est.justificativa }), h('p', { class: 'dica', text: 'Marque ou desmarque os erros na tabela abaixo. O registro original continua guardado; o ajuste é somado a ele.' })),
+        h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap' }, h('button', { class: 'btn primario', type: 'button', disabled: est.enviando || null, onclick: salvarAjuste, text: 'Salvar ajuste' }), h('button', { class: 'btn', type: 'button', onclick: () => { est.modoAjuste = false; est.marcas = new Map(); est.erro = ''; desenhar(); }, text: 'Cancelar' }))) : null);
+  }
+
+  /* ---------- histórico do pedido (SC9) ---------- */
+  function blocoHistorico(ped, aberto) {
+    const det = h('details', { class: 'er-det' }, h('summary', { text: 'Histórico do pedido no SC9 (separador, conferente e horários)' }));
+    const corpo = h('div', { class: 'er-hist' }, h('p', { class: 'mudo', text: 'Carregando…' }));
+    let carregado = false;
+    const carregar = async () => {
+      if (carregado) return; carregado = true;
+      try { const j = await api('/api/erros/historico?pedido=' + ped); corpo.replaceChildren(...histConteudo(j)); }
+      catch (e) { corpo.replaceChildren(h('div', { class: 'erro', role: 'alert' }, ic('alerta'), e.message)); carregado = false; }
+    };
+    det.appendChild(corpo); det.addEventListener('toggle', () => { if (det.open) carregar(); });
+    if (aberto) { det.open = true; carregar(); }
+    return det;
+  }
+  function histConteudo(j) {
+    if (!j.achado) return [h('p', { class: 'mudo', text: j.bloqueado ? 'Pedido bloqueado no Protheus: sem histórico de separação na base.' : 'Pedido não encontrado na base SC9 carregada.' })];
+    const quando = (e) => (e.quando ? (e.soData ? C.dataBR(e.quando) : C.dataHora(e.quando)) : 'sem horário');
+    const e = j.etapas.map((x) => h('li', { class: x.estado === 'feita' ? 'feita' : x.estado === 'atual' ? 'atual' : '' }, h('b', { text: x.titulo }), h('span', { text: x.estado === 'feita' ? quando(x) : x.estado === 'atual' ? 'etapa atual' : 'pendente' })));
+    if (j.saida) e.push(h('li', { class: 'feita' }, h('b', { text: 'Saída p/ Expedição' }), h('span', { text: C.dataHora(j.saida.em) + (j.saida.por ? ' · ' + j.saida.por : '') })));
+    const t = h('div', { class: 'tabela-rolagem' }, h('table', { class: 'er-tabela er-tabela-cartoes', 'aria-label': 'Linhas do pedido e quem as processou' },
+      h('thead', null, h('tr', null, ['Linha', 'Produto', 'Qtd', 'Lote', 'Separador', 'Início do pick', 'Fim do pick', 'Conferente', 'Fim da conferência'].map((x) => h('th', { text: x })))),
+      h('tbody', null, j.linhas.map((l) => h('tr', null, [['Linha', String(l.n)], ['Produto', l.produto + (l.descricao ? ' · ' + l.descricao : '')], ['Qtd', int(l.qt)], ['Lote', l.lote || '—'], ['Separador', l.separador || 'Sem separador'], ['Início do pick', horaBr(l.inicioPick) || '—'], ['Fim do pick', horaBr(l.fimPick) || '—'], ['Conferente', l.conferente || '—'], ['Fim da conferência', horaBr(l.fimConf) || '—']].map(([r, x]) => h('td', { 'data-rotulo': r, text: x })))))));
+    const out = [h('p', { class: 'er-nota', text: 'Base SC9 de ' + (j.atualizadoEm ? C.dataHora(j.atualizadoEm) : 'data não informada') + '. Número da linha = ordem em que a linha aparece na base.' }), h('ul', { class: 'er-etapas' }, e), t];
+    if (j.conferenciaErros) { const r = j.conferenciaErros; out.push(h('p', { class: 'er-nota', text: 'Conferência de erros: ' + (r.conferente.nome || r.conferente.usuario) + ' em ' + C.dataHora(r.em) + ' · ' + (r.resultado === 'com_erros' ? 'com erros' : 'sem erros') + '.' })); }
+    return out;
+  }
+
+  /* ---------- aba: conferir ---------- */
+  function telaConferir() {
+    if (!inputPedido) {
+      inputPedido = h('input', { id: 'er-pedido', class: 'entrada er-pedido', type: 'text', inputmode: 'numeric', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', maxlength: '30', placeholder: 'Bipe ou digite o número do pedido', 'aria-label': 'Número do pedido', autofocus: true });
+      inputPedido.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); buscar(inputPedido.value); } });
+      inputPedido.addEventListener('paste', () => root.setTimeout(() => { if (K.normalizarPedido(inputPedido.value)) buscar(inputPedido.value); }, 0));
+    }
+    const hoje = est.eu && est.eu.hoje;
+    const v = est.vista, partes = [];
+    partes.push(h('section', { class: 'card er-bipar', 'aria-label': 'Bipar pedido' },
+      h('form', { onsubmit: (ev) => { ev.preventDefault(); buscar(inputPedido.value); } },
+        h('div', { class: 'er-campo' }, h('label', { class: 'rotulo', for: 'er-pedido', text: 'Pedido (leitor de código de barras ou digitação)' }), inputPedido),
+        h('button', { class: 'btn primario', type: 'submit', disabled: est.buscando || null }, ic('busca'), est.buscando ? 'Buscando…' : 'Buscar pedido'),
+        v || est.concluido ? h('button', { class: 'btn', type: 'button', onclick: limparPedido, text: 'Limpar' }) : null),
+      h('div', { class: 'er-hoje' }, 'Já conferidos hoje por você: ', h('b', { text: String(hoje ? hoje.conferidos : 0) }), hoje && hoje.conferidos ? h('span', { text: ' · com erro: ' + hoje.comErro + ' · erros registrados: ' + hoje.erros }) : null)));
+    if (est.erro) partes.push(h('div', { class: 'erro', role: 'alert' }, ic('alerta'), est.erro));
+    if (est.concluido) {
+      const c = est.concluido;
+      partes.push(h('section', { class: 'card', role: 'status' }, h('div', { class: 'ok' }, ic('okCirculo'), 'Pedido ' + c.pedido + ' registrado: ' + (c.resultado === 'sem_erros' ? 'conferido sem erros.' : 'conferido com ' + c.erros + (c.erros === 1 ? ' erro.' : ' erros.'))), h('p', { class: 'mudo peq', style: 'margin-top:10px', text: 'Bipe o próximo pedido no campo acima.' })));
+    }
+    if (v) {
+      partes.push(avisos(v));
+      if (v.pedido.achado) {
+        partes.push(cartaoPedido(v));
+        if (v.estado === 'ja_conferido') partes.push(cartaoRegistro(v));
+        const editavel = v.estado === 'novo' ? v.permissoes.registrar : est.modoAjuste;
+        const errosDe = v.estado === 'novo' || est.modoAjuste ? (l) => est.marcas.get(l.n) || [] : (l) => ((v.registro.linhas.find((x) => x.n === l.n) || {}).erros || []);
+        partes.push(h('section', { class: 'card', 'aria-label': 'Itens do pedido' },
+          h('div', { class: 'card-titulo' }, h('h3', { text: 'Itens e lotes' }), h('span', { class: 'mudo peq', text: editavel ? 'Toque no quadrado do item onde está o erro.' : 'Somente leitura.' })),
+          tabelaItens(v, editavel, errosDe)));
+        if (v.estado === 'novo' && v.permissoes.registrar) partes.push(barraAcoes(v));
+        if (est.modoAjuste) partes.push(h('p', { class: 'er-nota', text: 'Ajuste: marque ou desmarque os itens acima e salve com a justificativa.' }));
+        if (est.eu.papeis.historico) partes.push(h('section', { class: 'card' }, blocoHistorico(v.pedido.pedido, false)));
+      }
+    } else if (!est.concluido && !est.erro && !est.buscando) {
+      partes.push(h('section', { class: 'card' }, C.vazio('busca', 'Bipe um pedido para começar', 'Aparecem todos os itens do pedido, com o lote ao lado. Marque o item onde está o erro e conclua a conferência.')));
+    }
+    return partes;
+  }
+
+  /* ---------- aba: painel ---------- */
+  function consultaPainel() {
+    const f = est.painel.f, q = new URLSearchParams();
+    if (f.de) q.set('de', f.de); if (f.ate) q.set('ate', f.ate); if (f.armazem) q.set('armazem', f.armazem); if (f.separador) q.set('separador', f.separador); if (f.conferente) q.set('conferente', f.conferente);
+    return q.toString();
+  }
+  async function carregarPainel() {
+    est.painel.carregando = true; est.painel.erro = ''; desenhar();
+    try {
+      const q = consultaPainel();
+      const [d, l] = await Promise.all([api('/api/erros/painel' + (q ? '?' + q : '')), api('/api/erros/lista' + (q ? '?' + q : ''))]);
+      est.painel.dados = d; est.painel.lista = l;
+      if (!est.painel.f.de) { est.painel.f.de = d.periodo.de; est.painel.f.ate = d.periodo.ate; }
+    } catch (e) { est.painel.erro = e.message; }
+    est.painel.carregando = false; desenhar();
+  }
+  const atalho = (dias) => { const hoje = est.painel.dados ? est.painel.dados.periodo.ate : C.diaSP(new Date().toISOString()); est.painel.f.ate = hoje; est.painel.f.de = K.somaDias(hoje, -(dias - 1)); carregarPainel(); };
+  const mesAtual = () => { const hoje = est.painel.dados ? est.painel.dados.periodo.ate : C.diaSP(new Date().toISOString()); est.painel.f.ate = hoje; est.painel.f.de = hoje.slice(0, 8) + '01'; carregarPainel(); };
+  const sel = (id, rot, valor, opcoes, aoMudar) => h('div', null, h('label', { class: 'rotulo', for: id, text: rot }), h('select', { id, class: 'entrada', onchange: (ev) => aoMudar(ev.target.value) }, opcoes.map(([v, t]) => h('option', { value: v, selected: v === valor || null, text: t }))));
+
+  function filtrosPainel(d) {
+    const f = est.painel.f, o = d ? d.opcoes : { separadores: [], armazens: [], conferentes: [] };
+    return h('section', { class: 'card', 'aria-label': 'Filtros do painel' },
+      h('div', { class: 'er-filtros' },
+        h('div', null, h('label', { class: 'rotulo', for: 'f-de', text: 'De' }), h('input', { id: 'f-de', class: 'entrada', type: 'date', value: f.de, onchange: (ev) => { f.de = ev.target.value; carregarPainel(); } })),
+        h('div', null, h('label', { class: 'rotulo', for: 'f-ate', text: 'Até' }), h('input', { id: 'f-ate', class: 'entrada', type: 'date', value: f.ate, onchange: (ev) => { f.ate = ev.target.value; carregarPainel(); } })),
+        sel('f-arm', 'Armazém', f.armazem, [['', 'Todos']].concat(o.armazens.map((a) => [a, a])), (v) => { f.armazem = v; carregarPainel(); }),
+        sel('f-sep', 'Separador', f.separador, [['', 'Todos'], ['__sem__', 'Sem separador']].concat(o.separadores.filter((s) => s.chave !== '').map((s) => [s.chave, s.nome])), (v) => { f.separador = v; carregarPainel(); }),
+        sel('f-conf', 'Conferente', f.conferente, [['', 'Todos']].concat(o.conferentes.map((c) => [c.usuario, c.nome])), (v) => { f.conferente = v; carregarPainel(); })),
+      h('div', { class: 'er-atalhos', style: 'margin-top:12px' },
+        h('button', { class: 'btn peq', type: 'button', onclick: () => atalho(7), text: 'Últimos 7 dias' }), h('button', { class: 'btn peq', type: 'button', onclick: () => atalho(30), text: 'Últimos 30 dias' }), h('button', { class: 'btn peq', type: 'button', onclick: mesAtual, text: 'Mês atual' }),
+        h('button', { class: 'btn peq', type: 'button', onclick: carregarPainel }, ic('atualizar'), 'Atualizar'),
+        d ? h('button', { class: 'btn peq', type: 'button', onclick: exportarRanking }, ic('baixar'), 'Exportar ranking (Excel/CSV)') : null,
+        d && est.painel.lista && est.painel.lista.total ? h('button', { class: 'btn peq', type: 'button', onclick: exportarLista }, ic('baixar'), 'Exportar pedidos com erro (Excel/CSV)') : null));
+  }
+  const kpi = (rot, valor, nota, tom) => h('div', { class: 'er-kpi' + (tom ? ' ' + tom : '') }, h('span', { class: 'rot', text: rot }), h('b', { text: valor }), nota ? h('small', { text: nota }) : null);
+  function cartaoGeral(d) {
+    const g = d.geral, sm = SEMAFORO[g.semaforo], cob = g.cobertura;
+    const partes = [];
+    if (g.amostraPequena) partes.push(h('div', { class: 'aviso', role: 'status' }, ic('alerta'), 'Amostra pequena: ' + g.pedidos + (g.pedidos === 1 ? ' pedido conferido' : ' pedidos conferidos') + ' no período (mínimo de ' + g.amostraMinima + '). Os percentuais abaixo têm margem de erro grande e não entram em ranking nem em semáforo.'));
+    if (cob && cob.baixa) partes.push(h('div', { class: 'aviso', role: 'status' }, ic('alerta'), 'Cobertura baixa: só ' + pct(cob.taxa, 0) + ' dos pedidos separados no período foram conferidos nesta aba. Taxas calculadas sobre uma parte pequena podem não representar o todo.'));
+    partes.push(h('div', { class: 'er-kpis' },
+      kpi('Pedidos conferidos', int(g.pedidos), 'Linhas: ' + int(g.linhas) + ' · peças: ' + int(g.pecas)),
+      kpi('Pedidos com erro', pct(g.taxaPedidos), g.pedidosComErro + ' de ' + g.pedidos + ' ' + faixa(g.icPedidos) + ' · meta ' + dec(g.metaPedidos) + '%', sm[1]),
+      kpi('Linhas com erro', pct(g.taxaLinhas, 2), g.linhasComErro + ' de ' + g.linhas + ' linhas ' + faixa(g.icLinhas)),
+      kpi('Peças divergentes por 1.000', dec(g.pecasPorMil), int(g.pecasDivergentes) + ' de ' + int(g.pecas) + ' peças conferidas'),
+      kpi('Acurácia', pct(g.acuracia, 2), 'Pedidos perfeitos: ' + pct(g.pedidosPerfeitosPct)),
+      kpi('Erros por 100 pedidos', dec(g.errosPor100Pedidos), g.erros + ' erros registrados'),
+      kpi('Índice de qualidade', g.indiceQualidade == null ? '—' : dec(g.indiceQualidade, 1), g.icIndice ? '[' + dec(g.icIndice.lo, 1) + '–' + dec(g.icIndice.hi, 1) + '] · pesos ' + d.config.pesos.pedidos + '/' + d.config.pesos.linhas + '/' + d.config.pesos.pecas + ' (pedidos/linhas/peças)' : ''),
+      kpi('Cobertura da conferência', cob && cob.taxa != null ? pct(cob.taxa, 0) : '—', cob && !cob.semBase ? cob.conferidos + ' conferidos de ' + cob.separados + ' separados no SC9' : 'Sem base SC9 para comparar', cob && cob.baixa ? 'amarelo' : null),
+      h('div', { class: 'er-kpi ' + sm[1] }, h('span', { class: 'rot', text: 'Situação frente à meta' }), h('div', null, C.selo(sm[0], sm[1])), h('small', { text: g.semaforo === 'insuficiente' ? 'Menos de ' + g.amostraMinima + ' pedidos conferidos.' : g.conclusivo ? 'Confirmado: o intervalo inteiro está acima da meta.' : g.semaforo === 'verde' ? 'Taxa de pedidos com erro até a meta.' : 'A margem de erro ainda alcança a meta; acompanhe a tendência.' }))));
+    return h('section', { class: 'card', style: 'display:grid;gap:14px', 'aria-label': 'Resumo do período' }, h('div', { class: 'card-titulo' }, h('h3', { text: 'Resumo · ' + dataBr(d.periodo.de) + ' a ' + dataBr(d.periodo.ate) }), g.tendencia ? C.selo('Tendência (30 dias): ' + TEND[g.tendencia.direcao][0], TEND[g.tendencia.direcao][1]) : null), partes);
+  }
+  const td = (rot, conteudo, cls) => h('td', { 'data-rotulo': rot, class: cls || null }, conteudo);
+  function tabelaRanking(d) {
+    const linhas = d.separadores.map((s) => {
+      const sm = SEMAFORO[s.semaforo], t = s.tendencia ? TEND[s.tendencia.direcao] : TEND.sem_base;
+      return h('tr', { class: s.posicao ? null : 'fraca' },
+        td('Posição', s.posicao ? String(s.posicao) + 'º' : '—', 'num'),
+        td('Separador', h('button', { class: 'nome', type: 'button', title: 'Filtrar por este separador', onclick: () => { est.painel.f.separador = s.chave === '' ? '__sem__' : s.chave; carregarPainel(); }, text: s.nome })),
+        td('Pedidos conferidos', int(s.pedidos), 'num'),
+        td('Pedidos com erro', int(s.pedidosComErro), 'num'),
+        td('Taxa de pedidos', h('span', null, pct(s.taxaPedidos), h('span', { class: 'ic', text: faixa(s.icPedidos) })), 'num'),
+        td('Taxa de linhas', h('span', null, pct(s.taxaLinhas, 2), h('span', { class: 'ic', text: s.linhasComErro + ' de ' + s.linhas })), 'num'),
+        td('Peças por 1.000', dec(s.pecasPorMil), 'num'),
+        td('Índice', h('span', null, s.indiceQualidade == null ? '—' : dec(s.indiceQualidade, 1), h('span', { class: 'ic', text: s.icIndice ? '[' + dec(s.icIndice.lo, 1) + '–' + dec(s.icIndice.hi, 1) + ']' : '' })), 'num'),
+        td('Situação', h('span', null, C.selo(sm[0], sm[1]), s.motivoSemRank ? h('span', { class: 'ic', text: s.motivoSemRank }) : null)),
+        td('Tendência', C.selo(t[0], t[1], true)),
+        td('Cobertura', s.cobertura && s.cobertura.taxa != null ? pct(s.cobertura.taxa, 0) : '—', 'num'));
+    });
+    return h('section', { class: 'card', 'aria-label': 'Ranking de separadores' },
+      h('div', { class: 'card-titulo' }, h('h3', { text: 'Ranking de separadores' }), h('span', { class: 'mudo peq', text: 'Ordenado pelo índice de qualidade; só entra quem tem ' + d.config.amostraMinima + ' pedidos conferidos ou mais.' })),
+      d.separadores.length ? h('div', { class: 'tabela-rolagem' }, h('table', { class: 'er-tabela er-tabela-cartoes' }, h('thead', null, h('tr', null, ['Posição', 'Separador', 'Pedidos conferidos', 'Pedidos com erro', 'Taxa de pedidos [IC 95%]', 'Taxa de linhas', 'Peças por 1.000', 'Índice [IC 95%]', 'Situação', 'Tendência', 'Cobertura'].map((x, i) => h('th', { class: [0, 2, 3, 4, 5, 6, 7, 10].includes(i) ? 'num' : null, text: x })))), h('tbody', null, linhas)))
+        : C.vazio('busca', 'Nenhuma conferência no período', 'Ajuste o período ou os filtros.'),
+      h('p', { class: 'er-nota', style: 'margin-top:10px', text: 'O erro é atribuído a quem separou a linha no SC9. IC 95% = intervalo de confiança de Wilson: quanto menos pedidos, mais largo. Linhas sem separador no SC9 ficam em "Sem separador" e fora do ranking.' }));
+  }
+  function tabelaConferentes(d) {
+    return h('section', { class: 'card', 'aria-label': 'Conferentes' }, h('h3', { text: 'Conferentes' }), h('p', { class: 'er-nota', text: 'Volume conferido e erros encontrados por quem conferiu (não é uma nota de qualidade da pessoa).' }),
+      d.conferentes.length ? h('div', { class: 'tabela-rolagem' }, h('table', { class: 'er-tabela er-tabela-cartoes' }, h('thead', null, h('tr', null, ['Conferente', 'Pedidos conferidos', 'Com erro', 'Linhas', 'Peças', 'Erros encontrados', 'Pedidos com erro'].map((x, i) => h('th', { class: i ? 'num' : null, text: x })))),
+        h('tbody', null, d.conferentes.map((c) => h('tr', null, td('Conferente', c.nome), td('Pedidos conferidos', int(c.pedidos), 'num'), td('Com erro', int(c.pedidosComErro), 'num'), td('Linhas', int(c.linhas), 'num'), td('Peças', int(c.pecas), 'num'), td('Erros encontrados', int(c.errosEncontrados), 'num'), td('Pedidos com erro', pct(c.taxaPedidos), 'num')))))) : h('p', { class: 'mudo', text: 'Nenhum pedido conferido no período.' }));
+  }
+  function listaBarras(titulo, itens, rotuloColuna, mostrarDesc) {
+    const max = Math.max(1, ...itens.map((x) => x.erros));
+    return h('section', { class: 'card', 'aria-label': titulo }, h('h3', { text: titulo }),
+      itens.length ? h('div', { class: 'tabela-rolagem' }, h('table', { class: 'er-tabela' }, h('thead', null, h('tr', null, [rotuloColuna, 'Erros', '', '% acumulado'].map((x, i) => h('th', { class: i === 1 || i === 3 ? 'num' : null, text: x })))),
+        h('tbody', null, itens.map((x) => h('tr', null, h('td', null, h('b', { text: x.nome }), mostrarDesc && x.descricao ? h('span', { class: 'ic', text: x.descricao }) : null), h('td', { class: 'num', text: int(x.erros) + ' (' + pct(x.pct, 0) + ')' }), h('td', null, h('div', { class: 'er-barra verm', 'aria-hidden': 'true' }, h('i', { style: 'width:' + Math.round((x.erros / max) * 100) + '%' }))), h('td', { class: 'num', text: pct(x.acumulado, 0) })))))) : h('p', { class: 'mudo', text: 'Sem erros registrados no período.' }));
+  }
+  function cartaoPeriodos(d) {
+    const modo = est.painel.periodo, linhas = (modo === 'dia' ? d.porDia : modo === 'semana' ? d.porSemana : d.porMes);
+    const rot = (p) => (modo === 'mes' ? p.slice(5, 7) + '/' + p.slice(0, 4) : modo === 'semana' ? 'Semana de ' + dataBr(p).slice(0, 5) : dataBr(p));
+    const max = Math.max(0.0001, ...linhas.map((x) => x.taxaPedidos || 0));
+    return h('section', { class: 'card', 'aria-label': 'Evolução' },
+      h('div', { class: 'card-titulo' }, h('h3', { text: 'Evolução no período' }), h('div', { class: 'er-atalhos' }, [['dia', 'Por dia'], ['semana', 'Por semana'], ['mes', 'Por mês']].map(([k, t]) => h('button', { class: 'btn peq' + (modo === k ? ' primario' : ''), type: 'button', 'aria-pressed': modo === k ? 'true' : 'false', onclick: () => { est.painel.periodo = k; desenhar(); }, text: t })))),
+      linhas.length ? h('div', { class: 'tabela-rolagem' }, h('table', { class: 'er-tabela er-tabela-cartoes' }, h('thead', null, h('tr', null, ['Período', 'Pedidos', 'Com erro', 'Taxa de pedidos', '', 'Taxa de linhas', 'Peças por 1.000'].map((x, i) => h('th', { class: i && i !== 4 ? 'num' : null, text: x })))),
+        h('tbody', null, linhas.map((x) => h('tr', { class: x.amostraPequena ? 'fraca' : null }, td('Período', rot(x.periodo)), td('Pedidos', int(x.pedidos), 'num'), td('Com erro', int(x.pedidosComErro), 'num'), td('Taxa de pedidos', pct(x.taxaPedidos), 'num'), h('td', null, h('div', { class: 'er-barra verm', 'aria-hidden': 'true' }, h('i', { style: 'width:' + Math.round(((x.taxaPedidos || 0) / max) * 100) + '%' }))), td('Taxa de linhas', pct(x.taxaLinhas, 2), 'num'), td('Peças por 1.000', dec(x.pecasPorMil), 'num')))))) : h('p', { class: 'mudo', text: 'Sem conferências no período.' }),
+      h('p', { class: 'er-nota', style: 'margin-top:8px', text: 'Períodos com poucos pedidos aparecem em cinza: a taxa oscila muito e não deve ser comparada.' }));
+  }
+  function listaPedidosComErro() {
+    const l = est.painel.lista; if (!l) return null;
+    return h('section', { class: 'card', 'aria-label': 'Pedidos com erro' },
+      h('div', { class: 'card-titulo' }, h('h3', { text: 'Pedidos com erro' }), h('span', { class: 'mudo peq', text: l.total + (l.total === 1 ? ' pedido' : ' pedidos') + (l.total > l.itens.length ? ' (mostrando os ' + l.itens.length + ' mais recentes)' : '') })),
+      l.itens.length ? h('div', { class: 'er-lista-erros' }, l.itens.map((p) => {
+        const det = h('details', { class: 'er-pedido-erro' },
+          h('summary', null, h('b', { class: 'ped', text: p.pedido }), h('span', { text: dataBr(p.dia) + ' · ' + p.cliente }), C.selo(p.erros.length + (p.erros.length === 1 ? ' erro' : ' erros'), 'vermelho'), h('span', { class: 'mudo peq', text: 'Separador: ' + p.separadores.join(', ') + ' · Conferido por ' + p.conferente + (p.ajustes ? ' · ' + p.ajustes + ' ajuste(s)' : '') })),
+          h('div', { class: 'corpo' },
+            h('div', { class: 'tabela-rolagem' }, h('table', { class: 'er-tabela er-tabela-cartoes' }, h('thead', null, h('tr', null, ['Linha', 'Produto', 'Lote', 'Tipo do erro', 'Peças', 'Separador', 'Observação'].map((x, i) => h('th', { class: i === 4 ? 'num' : null, text: x })))),
+              h('tbody', null, p.erros.map((e) => h('tr', null, td('Linha', String(e.n)), td('Produto', e.produto + (e.descricao ? ' · ' + e.descricao : '')), td('Lote', e.lote || '—'), td('Tipo do erro', e.tipoNome), td('Peças', int(e.qt), 'num'), td('Separador', e.separador), td('Observação', e.obs || '—')))))),
+            h('p', { class: 'er-nota', text: p.linhas + ' linhas · ' + int(p.pecas) + ' peças no pedido.' }),
+            blocoHistorico(p.pedido, false)));
+        return det;
+      })) : C.vazio('okCirculo', 'Nenhum pedido com erro no período', ''));
+  }
+  function telaPainel() {
+    const p = est.painel, d = p.dados, partes = [filtrosPainel(d)];
+    if (p.erro) partes.push(h('div', { class: 'erro', role: 'alert' }, ic('alerta'), p.erro));
+    if (p.carregando && !d) partes.push(C.esqueleto(3));
+    if (d) partes.push(cartaoGeral(d), tabelaRanking(d), h('div', { class: 'er-duas' }, tabelaConferentes(d), listaBarras('Tipos de erro', d.tipos.itens.map((x) => Object.assign({}, x)), 'Tipo do erro', false)), cartaoPeriodos(d), h('div', { class: 'er-duas' }, listaBarras('Produtos com mais erros (Pareto)', d.pareto.produtos.itens, 'Produto', true), listaBarras('Lotes com mais erros (Pareto)', d.pareto.lotes.itens, 'Lote', false)), listaPedidosComErro());
+    return partes;
+  }
+  const num2 = (v) => (v == null ? '' : (Math.round(v * 10000) / 100).toFixed(2).replace('.', ','));
+  function exportarRanking() {
+    const d = est.painel.dados; if (!d) return;
+    C.baixarCsv('qualidade-separacao-' + d.periodo.de + '-a-' + d.periodo.ate + '.csv', ['Posição', 'Separador', 'Pedidos conferidos', 'Pedidos com erro', 'Taxa de pedidos com erro (%)', 'IC 95% inferior (%)', 'IC 95% superior (%)', 'Linhas conferidas', 'Linhas com erro', 'Taxa de linhas com erro (%)', 'Peças conferidas', 'Peças divergentes', 'Peças divergentes por 1.000', 'Acurácia (%)', 'Índice de qualidade', 'Situação', 'Tendência (30 dias)', 'Cobertura (%)'],
+      d.separadores.map((s) => [s.posicao || '', s.nome, s.pedidos, s.pedidosComErro, num2(s.taxaPedidos), s.icPedidos ? num2(s.icPedidos.lo) : '', s.icPedidos ? num2(s.icPedidos.hi) : '', s.linhas, s.linhasComErro, num2(s.taxaLinhas), s.pecas, s.pecasDivergentes, s.pecasPorMil == null ? '' : String(s.pecasPorMil).replace('.', ','), num2(s.acuracia), s.indiceQualidade == null ? '' : String(s.indiceQualidade).replace('.', ','), SEMAFORO[s.semaforo][0], s.tendencia ? TEND[s.tendencia.direcao][0] : '', s.cobertura && s.cobertura.taxa != null ? num2(s.cobertura.taxa) : '']));
+  }
+  function exportarLista() {
+    const l = est.painel.lista; if (!l) return;
+    const linhas = []; for (const p of l.itens) for (const e of p.erros) linhas.push([p.pedido, dataBr(p.dia), p.cliente, p.armazens.join(', '), p.conferente, e.n, e.produto, e.descricao, e.lote, e.tipoNome, e.qt, e.separador, e.obs]);
+    C.baixarCsv('pedidos-com-erro-' + est.painel.f.de + '-a-' + est.painel.f.ate + '.csv', ['Pedido', 'Dia da conferência', 'Cliente', 'Armazém', 'Conferente', 'Linha', 'Produto', 'Descrição', 'Lote', 'Tipo do erro', 'Peças divergentes', 'Separador', 'Observação'], linhas);
+  }
+
+  /* ---------- aba: metas e acessos ---------- */
+  async function carregarMetas() {
+    est.cfgErro = '';
+    try {
+      est.config = await api('/api/erros/config');
+      if (est.eu.papeis.config) est.acessos = (await api('/api/erros/acessos')).usuarios;
+    } catch (e) { est.cfgErro = e.message; }
+    desenhar();
+  }
+  async function salvarConfig(valores) {
+    est.cfgErro = ''; est.cfgOk = '';
+    try { const r = await api('/api/erros/config', Object.assign({}, valores, { versao: est.config.config.versao })); est.cfgOk = r.semMudanca ? 'Nenhuma mudança a salvar.' : 'Configuração salva (versão ' + r.config.versao + ').'; est.config = await api('/api/erros/config'); est.painel.dados = null; }
+    catch (e) { est.cfgErro = e.message; }
+    desenhar();
+  }
+  async function alternarAcesso(usuario, quer) {
+    try { await api('/api/erros/acessos', { usuario, conferente: quer }); est.acessos = (await api('/api/erros/acessos')).usuarios; C.toast(quer ? 'Acesso de conferência concedido.' : 'Acesso de conferência retirado.'); }
+    catch (e) { C.toast(e.message, 'erro'); est.acessos = (await api('/api/erros/acessos').catch(() => ({ usuarios: est.acessos }))).usuarios; }
+    desenhar();
+  }
+  function telaMetas() {
+    if (!est.config && !est.cfgErro) { carregarMetas(); return [C.esqueleto(2)]; }
+    const cfg = est.config && est.config.config, editar = est.config && est.config.podeEditar, partes = [];
+    if (est.cfgErro) partes.push(h('div', { class: 'erro', role: 'alert' }, ic('alerta'), est.cfgErro));
+    if (!cfg) return partes;
+    const campo = (id, rot, v, extra, dica) => h('div', null, h('label', { class: 'rotulo', for: id, text: rot }), h('input', Object.assign({ id, class: 'entrada', type: 'number', step: 'any', inputmode: 'decimal', value: String(v), disabled: editar ? null : true }, extra || {})), dica ? h('p', { class: 'dica', text: dica }) : null);
+    const form = h('form', { class: 'form', onsubmit: (ev) => { ev.preventDefault(); const g = (id) => root.document.getElementById(id).value; salvarConfig({ metaPedidos: g('c-meta'), faixaAmarela: g('c-faixa'), amostraMinima: g('c-amostra'), pesos: { pedidos: g('c-p1'), linhas: g('c-p2'), pecas: g('c-p3') } }); } },
+      h('div', { class: 'er-filtros' }, campo('c-meta', 'Meta: pedidos com erro (%)', cfg.metaPedidos, { min: '0.01', max: '50' }, 'Padrão 1,0%. Até a meta = verde.'), campo('c-faixa', 'Faixa de atenção (× a meta)', cfg.faixaAmarela, { min: '1', max: '10' }, 'Padrão 2×: entre a meta e o dobro dela = amarelo; acima = vermelho.'), campo('c-amostra', 'Amostra mínima (pedidos)', cfg.amostraMinima, { min: '1', max: '500', step: '1' }, 'Padrão 30. Abaixo disso aparece "amostra insuficiente" e a pessoa fica fora do ranking.')),
+      h('div', null, h('p', { class: 'rotulo', text: 'Pesos do índice de qualidade (em %, são normalizados para somar 100)' }), h('div', { class: 'er-pesos' }, campo('c-p1', 'Taxa de pedidos com erro', cfg.pesos.pedidos), campo('c-p2', 'Taxa de linhas com erro', cfg.pesos.linhas), campo('c-p3', 'Peças divergentes', cfg.pesos.pecas))),
+      editar ? h('div', null, h('button', { class: 'btn primario', type: 'submit', text: 'Salvar configuração' })) : h('p', { class: 'er-nota', text: 'Somente o administrador altera a meta, os pesos e a amostra mínima.' }),
+      est.cfgOk ? h('div', { class: 'ok', role: 'status' }, ic('okCirculo'), est.cfgOk) : null);
+    partes.push(h('section', { class: 'card', 'aria-label': 'Meta e pesos' }, h('div', { class: 'card-titulo' }, h('h3', { text: 'Meta, pesos e amostra mínima' }), C.selo('Versão ' + cfg.versao, 'azul')), form));
+    if (est.config.alteracoes.length) partes.push(h('section', { class: 'card', 'aria-label': 'Alterações' }, h('h3', { text: 'Histórico de alterações' }), h('ul', { class: 'er-ajustes', style: 'margin-top:10px' }, est.config.alteracoes.map((a) => h('li', null, h('b', { text: 'Versão ' + a.versao + ' · ' + a.por + ' · ' + C.dataBR(a.em) + ' às ' + C.horaBR(a.em) }), a.texto)))));
+    if (est.eu.papeis.config) {
+      partes.push(h('section', { class: 'card er-acessos', 'aria-label': 'Quem registra conferências' }, h('h3', { text: 'Quem registra conferências' }), h('p', { class: 'er-nota', text: 'Marque as pessoas que conferem os pedidos e vão bipar nesta aba. Cada uma entra com o próprio usuário do SC9. Quem tem o acesso "Ocorrências" vê o painel de qualidade.' }),
+        est.acessos ? est.acessos.map((u) => h('label', { class: 'linha' }, h('input', { type: 'checkbox', checked: u.conferente || null, onchange: (ev) => alternarAcesso(u.usuario, ev.target.checked) }), h('span', null, h('b', { text: u.nome }), h('span', { class: 'mudo peq', text: ' · ' + u.usuario })))) : h('p', { class: 'mudo', text: 'Carregando…' })));
+    }
+    return partes;
+  }
+
+  /* ---------- estrutura da página ---------- */
+  function telaLogin(msg) {
+    const l = est.login;
+    return h('main', { class: 'pagina estreita' }, h('section', { class: 'card login-caixa' }, h('h2', { text: 'Entrar' }),
+      h('p', { class: 'mudo peq', style: 'margin:4px 0 14px', text: msg || 'Entre com o seu usuário do SC9 para conferir pedidos.' }),
+      h('form', { class: 'form', onsubmit: (ev) => { ev.preventDefault(); entrar(); } },
+        h('div', null, h('label', { class: 'rotulo', for: 'u', text: 'Usuário' }), h('input', { id: 'u', class: 'entrada', value: l.usuario, autocomplete: 'username', oninput: (ev) => { l.usuario = ev.target.value; } })),
+        h('div', null, h('label', { class: 'rotulo', for: 's', text: 'Senha' }), h('input', { id: 's', class: 'entrada', type: 'password', value: l.senha, autocomplete: 'current-password', oninput: (ev) => { l.senha = ev.target.value; } })),
+        h('button', { class: 'btn primario', type: 'submit', disabled: l.entrando || null, text: l.entrando ? 'Entrando…' : 'Entrar' }),
+        l.erro ? h('div', { class: 'erro', role: 'alert' }, ic('alerta'), l.erro) : null)));
+  }
+  function desenhar() {
+    const foco = root.document.activeElement, idFoco = foco && foco.id && foco !== inputPedido ? foco.id : '';
+    const pos = foco && /^(INPUT|TEXTAREA)$/.test(foco.tagName) && foco.selectionStart != null ? foco.selectionStart : null;
+    const y = root.scrollY, s = est.sessao, p = est.eu && est.eu.papeis;
+    const abas = [];
+    if (p && p.registrar) abas.push(['conferir', 'Conferir pedido']);
+    if (p && p.painel) abas.push(['painel', 'Qualidade da separação']);
+    if (p && (p.painel || p.config)) abas.push(['metas', 'Metas e acessos']);
+    const topo = h('header', { class: 'topo' }, h('div', { class: 'topo-in' }, C.marca('Conferência de erros'),
+      h('div', { class: 'topo-lado' }, s && s.authed ? [h('a', { class: 'btn peq', href: '/' }, ic('painel'), h('span', { text: 'SC9 Control' })), h('span', { class: 'mudo peq', text: s.nome || 'Conta' }), h('button', { class: 'btn peq', type: 'button', onclick: sair }, ic('sair'), 'Sair')] : null)));
+    let corpo;
+    if (!s) corpo = h('main', { class: 'pagina' }, C.esqueleto(3));
+    else if (!s.authed) corpo = telaLogin();
+    else if (!p) corpo = telaLogin('Seu usuário não tem acesso a esta área. Peça ao administrador para liberar a conferência de erros, ou entre com outro usuário.');
+    else {
+      if (!abas.some(([k]) => k === est.aba)) est.aba = abas[0] ? abas[0][0] : 'metas';
+      const conteudo = est.aba === 'conferir' ? telaConferir() : est.aba === 'painel' ? telaPainel() : telaMetas();
+      corpo = h('main', { class: 'pagina' }, abas.length > 1 ? h('nav', { class: 'er-abas', 'aria-label': 'Áreas' }, abas.map(([k, t]) => h('button', { type: 'button', 'aria-current': est.aba === k ? 'page' : null, onclick: () => { est.aba = k; if (k === 'painel' && !est.painel.dados) carregarPainel(); if (k === 'metas') { est.config = null; est.cfgOk = ''; } desenhar(); }, text: t }))) : null,
+        h('h1', { class: 'sr', text: abas.find(([k]) => k === est.aba)[1] }), conteudo);
+    }
+    $raiz.replaceChildren(topo, corpo);
+    root.scrollTo(0, y);
+    if (est.aba === 'conferir' && p && p.registrar && inputPedido && inputPedido.isConnected && !root.document.querySelector('dialog[open]') && (!idFoco || est.concluido || !est.vista)) inputPedido.focus({ preventScroll: true });
+    else if (idFoco) { const e = root.document.getElementById(idFoco); if (e && e.focus) { e.focus({ preventScroll: true }); if (pos != null && e.setSelectionRange && e.type !== 'date' && e.type !== 'number') { try { e.setSelectionRange(pos, pos); } catch (x) { /* tipo sem seleção */ } } } }
+  }
+  root.setTimeout(async () => { await carregarSessao(); if (est.eu) abaInicial(); desenhar(); }, 0);
+  root.ErrosUI = { est, buscar, desenhar }; // usado só nos testes de tela
+})(window);

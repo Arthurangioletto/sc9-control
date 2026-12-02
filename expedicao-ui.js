@@ -287,6 +287,7 @@
       h('div', { class: 'topo-lado' },
         TV || !gerente ? null : h('a', { class: 'btn peq', href: '/fechamento-dia.html' }, ic('caminhao'), h('span', { class: 'so-largo', text: 'Fechamento do dia' })),
         TV || !gerente ? null : h('a', { class: 'btn peq', href: '/prioridades.html' }, ic('painel'), h('span', { class: 'so-largo', text: 'Painel da logística' })),
+        TV || !gerente ? null : h('a', { class: 'btn peq', href: '/conferencia-erros.html' }, ic('conferencia'), h('span', { class: 'so-largo', text: 'Conferência de erros' })),
         gerente ? h('a', { class: 'btn peq', href: TV ? '/expedicao.html' : '/expedicao.html?modo=tv', 'aria-label': TV ? 'Sair do modo TV' : 'Abrir em modo TV (tela grande)' }, ic('tv'), h('span', { class: 'so-largo', text: TV ? 'Sair do modo TV' : 'Modo TV' })) : null,
         ui.atualizado = h('span', { class: 'atualizado', role: 'status' }, h('i', { class: 'ponto' }), h('span', { class: 'rotulo-hora', text: 'Carregando…' })),
         !TV && nome ? h('button', { class: 'btn peq', type: 'button', onclick: sair }, ic('sair'), h('span', { class: 'so-largo', text: 'Sair' })) : null)));

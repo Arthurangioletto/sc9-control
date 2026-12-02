@@ -80,8 +80,9 @@ module.exports = function criar(d) {
   function jsonComEtag(req, res, obj) {
     const etag = 'W/"' + crypto.createHash('sha1').update(JSON.stringify(obj)).digest('hex').slice(0, 32) + '"';
     res.setHeader('ETag', etag); res.setHeader('Cache-Control', 'private, no-cache');
-    if (req.method === 'GET' && String(req.headers['if-none-match'] || '').split(',').map((s) => s.trim()).some((t) => t === etag || t === '*')) { res.writeHead(304); return res.end(); }
-    return d.sendJson(res, 200, obj);
+    if (req.method === 'GET' && String(req.headers['if-none-match'] || '').split(',').map((s) => s.trim()).some((t) => t === etag || t === '*')) { res.writeHead(304); res.end(); return true; }
+    d.sendJson(res, 200, obj);
+    return true; // a rota foi tratada
   }
 
   /* ---------- pedido ---------- */
