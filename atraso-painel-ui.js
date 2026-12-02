@@ -513,7 +513,7 @@
       h('div', { class: 'pn-seg', role: 'group', 'aria-label': 'Unidade de medida' }, [['pecas', 'Peças'], ['pedidos', 'Pedidos']].map(([k, t]) => h('button', { type: 'button', 'aria-pressed': medida === k, onclick: () => mudar(() => { S.gm = k; }), text: t }))),
       h('div', { class: 'pn-seg', role: 'group', 'aria-label': 'Base da média' }, [['normal', 'Excluindo picos'], ['tudo', 'Incluindo picos']].map(([k, t]) => h('button', { type: 'button', 'aria-pressed': S.gn === k, onclick: () => mudar(() => { S.gn = k; }), text: t }))));
     const titulo = 'Geral: lançado no SC9 × expedido';
-    const sub = 'Lançado: pedidos e peças liberados no SC9 no período. Expedido: pedidos com status Enviado. Enviado: Cambuci = pedido registrado na planilha de Entrega; filiais = pedido com nota fiscal emitida (mesma regra do Consolidado). A comparação refere-se a liberação × envio, não a peças separadas ou conferidas. “Excluindo picos” desconsidera, nas médias, semanas e dias de volume atípico.';
+    const sub = 'Lançado: pedidos e peças liberados no SC9 no período. Expedido: pedidos com status Enviado. Enviado: Cambuci e Tamboré = pedido registrado na planilha de Entrega; demais filiais = pedido com nota fiscal emitida (mesma regra do Consolidado). A comparação refere-se a liberação × envio, não a peças separadas ou conferidas. “Excluindo picos” desconsidera, nas médias, semanas e dias de volume atípico.';
     const corpo = () => {
       if (S.geral.carregando && !d) return h('p', { class: 'pn-vazio', text: 'Calculando…' });
       if (S.geral.erro && !d) return h('p', { class: 'pn-vazio', text: S.geral.erro });
