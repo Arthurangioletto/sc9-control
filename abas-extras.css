@@ -1,0 +1,31 @@
+/* Abas extras da Operação (Conferência de erros e Distribuição): botões na barra de abas, painel com a página embutida e aviso na tela Acessos. */
+.sc9-aba-extra { display: none; }
+main.sc9-extra-on > .sc9-aba-extra { display: block; min-width: 0; }
+/* com uma aba extra aberta, a tela do SC9 fica escondida (continua montada: nada se perde); o menu lateral e o título continuam visíveis */
+main.sc9-extra-on > :not(.sc9-aba-extra):not(.sc9-sidebar):not(.sc9-page-heading):not(.sc9-abas-barra) { display: none !important; }
+.sc9-aba-vazio { display: none !important; }
+.sc9-aba-frame[hidden] { display: none; }
+.sc9-aba-iframe { display: block; width: 100%; min-height: 520px; border: 0; border-radius: 14px; background: transparent; }
+
+/* barra de abas do operador: as abas extras seguem o desenho das abas existentes */
+.sc9-abas-barra { flex-wrap: wrap; }
+.sc9-abas-propria { display: flex; gap: 4px; padding: 4px; margin-bottom: 16px; border-radius: 12px; background: #fff; border: 1px solid #dde4ef; }
+.sc9-aba-btn { border: 0; border-radius: 8px; padding: 8px 16px; min-height: 40px; font: inherit; font-size: 14px; font-weight: 500; line-height: 1.4; cursor: pointer; background: transparent; color: #526079; transition: background-color .15s, color .15s; }
+.sc9-aba-btn:hover:not(.is-ativa) { background: #eef2f9; }
+.sc9-aba-btn.is-ativa { background: #123b7a; color: #fff; }
+.sc9-aba-btn:focus-visible { outline: 2px solid #4f63d2; outline-offset: 2px; }
+.sc9-extra-on .sc9-abas-barra > button:not(.sc9-aba-btn) { background: transparent !important; color: #526079 !important; }
+.sc9-abas-barra > button { min-height: 40px; }
+@media (max-width: 600px) { .sc9-abas-barra > button { flex: 1 1 auto; } }
+@media (prefers-reduced-motion: reduce) { .sc9-aba-btn { transition: none; } }
+
+/* aviso na tela Acessos (administrador) */
+.sc9-aba-nota { margin: 16px 0; padding: 14px 16px; border: 1px solid #d3daea; border-radius: 12px; background: #fff; color: #1b2138; font-size: 13px; line-height: 1.6; }
+.sc9-aba-nota strong { display: block; margin-bottom: 4px; font-size: 14px; }
+.sc9-aba-nota p { margin: 0 0 10px; color: #4f587a; max-width: 90ch; }
+
+/* item do menu lateral: igual aos demais; só garante a quebra de linha em nomes longos */
+.sc9-nav-link.sc9-nav-extra .sc9-nav-label { overflow-wrap: anywhere; }
+
+/* o subtítulo do cabeçalho do operador descreve a tela do SC9 (que está escondida enquanto uma aba extra está aberta): some em vez de ficar desatualizado */
+body:has(main.sc9-extra-on:not(.sc9-workspace)) #root header div.text-\[11px\] { visibility: hidden; }

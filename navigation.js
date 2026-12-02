@@ -62,27 +62,53 @@
     const terms=normalize(query).split(/\s+/).filter(Boolean);
     return sections.map(group=>({...group,items:group.ids.map(id=>tabs.find(([tab])=>tab===id)).filter(Boolean).map(page).filter(item=>terms.every(term=>normalize([item.label,item.originalLabel,item.description,item.keywords,group.name].join(' ')).includes(term)))})).filter(group=>group.items.length);
   }
-  root.SC9NavigationModel={availableSections,page};
+  // Abas extras da Operação (Conferência de erros e Distribuição): o registro vem de abas-extras.js (window.SC9AbasExtras). Sem o script, nada muda.
+  const extrasDe=()=>root.SC9AbasExtras?root.SC9AbasExtras.itens():[];
+  const extraCasa=(item,terms)=>terms.every(term=>normalize([item.label,item.descricao,item.palavras,'Operação'].join(' ')).includes(term));
+  function withExtras(sections,extras,query=''){
+    const terms=normalize(query).split(/\s+/).filter(Boolean),casam=extras.filter(item=>extraCasa(item,terms));
+    if(!casam.length||sections.some(group=>group.name==='Operação'))return sections;
+    const posicao=group=>{const i=groups.findIndex(g=>g.name===group.name);return i<0?99:i;};
+    return [...sections,{...groups.find(group=>group.name==='Operação'),items:[]}].sort((a,b)=>posicao(a)-posicao(b));
+  }
+  root.SC9NavigationModel={availableSections,page,withExtras};
   root.SC9Navigation=function SC9Navigation({tabs,active,onNavigate,menuOnly=false}){
     const [mobileOpen,setMobileOpen]=R.useState(false),[expanded,setExpanded]=R.useState({}),[query,setQuery]=R.useState('');
     const [collapsed,setCollapsed]=R.useState(()=>{try{return root.localStorage.getItem('sc9-sidebar-collapsed')==='true';}catch{return false;}});
     const [desktop,setDesktop]=R.useState(()=>root.matchMedia?root.matchMedia('(min-width:1024px)').matches:true);
     R.useEffect(()=>{if(!root.matchMedia)return;const media=root.matchMedia('(min-width:1024px)'),changed=e=>setDesktop(e.matches);media.addEventListener('change',changed);return()=>media.removeEventListener('change',changed);},[]);
-    const allSections=availableSections(tabs),sections=availableSections(tabs,query),current=tabs.find(([id])=>id===active),selected=current?page(current):{label:'Painel de controle',icon:'grid',description:'Escolha uma área no menu para continuar.'};
-    const section=allSections.find(group=>group.ids.includes(active)),rail=desktop&&collapsed,results=sections.flatMap(group=>group.items);
+    const [,extrasTick]=R.useState(0);
+    R.useEffect(()=>root.SC9AbasExtras?root.SC9AbasExtras.assinar(()=>extrasTick(n=>n+1)):undefined,[]);
+    const extras=extrasDe(),extraAtivo=root.SC9AbasExtras&&extras.length?extras.find(item=>item.id===root.SC9AbasExtras.ativo()):null;
+    const allSections=withExtras(availableSections(tabs),extras),sections=withExtras(availableSections(tabs,query),extras,query),current=tabs.find(([id])=>id===active),selected=extraAtivo?{label:extraAtivo.label,icon:extraAtivo.icone,description:extraAtivo.descricao}:current?page(current):{label:'Painel de controle',icon:'grid',description:'Escolha uma área no menu para continuar.'};
+    const section=extraAtivo?allSections.find(group=>group.name==='Operação'):allSections.find(group=>group.ids.includes(active)),rail=desktop&&collapsed,results=sections.flatMap(group=>group.items);
+    const extrasTermos=normalize(query).split(/\s+/).filter(Boolean),extrasDoMenu=extras.filter(item=>extraCasa(item,extrasTermos)),extrasContagem=group=>group.name==='Operação'?extrasDoMenu.length:0;
+    R.useEffect(()=>{if(extraAtivo)setExpanded(previous=>({...previous,Operação:true}));},[extraAtivo&&extraAtivo.id]);
     R.useEffect(()=>{if(section)setExpanded(previous=>({...previous,[section.name]:true}));},[active]);
     function toggleSidebar(){const next=!collapsed;setCollapsed(next);setQuery('');try{root.localStorage.setItem('sc9-sidebar-collapsed',String(next));}catch{}}
     // Atalho "Conferência de erros" ao lado da Saída p/ Expedição: página própria (/conferencia-erros.html). Só aparece para quem registra ou acompanha (uma consulta pequena por sessão do navegador).
     const [errosOk,setErrosOk]=R.useState(()=>{try{const c=JSON.parse(root.sessionStorage.getItem('sc9-erros-aba'));return c&&Date.now()-c.at<6e5?c.ok:null;}catch{return null;}});
     R.useEffect(()=>{if(errosOk!==null||typeof root.fetch!=='function'||!tabs.some(([id])=>id==='saida'))return;let vivo=true;root.fetch('/api/erros/eu',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).then(j=>{const ok=Boolean(j&&j.papeis&&(j.papeis.registrar||j.papeis.painel));try{root.sessionStorage.setItem('sc9-erros-aba',JSON.stringify({at:Date.now(),ok}));}catch{}if(vivo)setErrosOk(ok);}).catch(()=>{});return()=>{vivo=false;};},[]);
+    function insertExtras(group,botoes){
+      if(group.name!=='Operação'||!extrasDoMenu.length)return botoes;
+      const nodes=botoes.slice(),itemNode=item=>h('button',{type:'button',key:'extra-'+item.id,className:'sc9-nav-link sc9-nav-extra'+(extraAtivo&&extraAtivo.id===item.id?' is-active':''),'aria-current':extraAtivo&&extraAtivo.id===item.id?'page':undefined,title:rail?item.label:item.descricao,onClick:()=>{root.SC9AbasExtras.abrir(item.id);setMobileOpen(false);setQuery('');}},h(Icon,{name:item.icone}),h('span',{className:'sc9-nav-label'},item.label));
+      for(const item of extrasDoMenu){
+        const i=item.apos?group.items.findIndex(x=>x.id===item.apos):-1;
+        if(i<0){nodes.push(itemNode(item));continue;}
+        let at=i+1;while(nodes[at]&&nodes[at].key&&String(nodes[at].key).startsWith('extra-'))at++;
+        nodes.splice(at,0,itemNode(item));
+      }
+      return nodes;
+    }
     function insertErros(group,botoes){
+      if(root.SC9AbasExtras)return insertExtras(group,botoes);
       const terms=normalize(query).split(/\s+/).filter(Boolean),alvo=normalize('Conferência de erros medição separação qualidade');
       if(errosOk!==true||!group.ids.includes('saida')||!terms.every(term=>alvo.includes(term)))return botoes;
       const link=h('a',{key:'conferencia-erros',href:'/conferencia-erros.html',className:'sc9-nav-externo',title:rail?'Conferência de erros':'Marque os erros de separação encontrados na conferência dos pedidos',onClick:()=>setMobileOpen(false)},h(Icon,{name:'check'}),h('span',{className:'sc9-nav-label'},'Conferência de erros'));
       const i=group.items.findIndex(item=>item.id==='saida');
       return i<0?botoes.concat(link):botoes.slice(0,i+1).concat(link,botoes.slice(i+1));
     }
-    function navigate(id){if(!tabs.some(([tab])=>tab===id))return;onNavigate(id);setMobileOpen(false);setQuery('');const group=allSections.find(g=>g.ids.includes(id));if(group)setExpanded(previous=>({...previous,[group.name]:true}));}
+    function navigate(id){if(!tabs.some(([tab])=>tab===id))return;if(root.SC9AbasExtras)root.SC9AbasExtras.fechar();onNavigate(id);setMobileOpen(false);setQuery('');const group=allSections.find(g=>g.ids.includes(id));if(group)setExpanded(previous=>({...previous,[group.name]:true}));}
     const menuToggle=h('button',{type:'button',className:'sc9-menu-toggle',onClick:()=>setMobileOpen(!mobileOpen),'aria-expanded':mobileOpen,'aria-controls':'sc9-navigation'},mobileOpen?'Fechar menu':'Abrir menu');
     return h(R.Fragment,null,
       menuOnly?menuToggle:h('div',{className:'sc9-page-heading'+(active==='cadastro_sb8'?' sc9-lots-v4-heading':'')},h('div',{className:'sc9-page-heading-main'},h('span',{className:'sc9-page-heading-icon'},h(Icon,{name:selected.icon})),h('div',null,h('nav',{className:'sc9-breadcrumb','aria-label':'Localização atual'},active==='cadastro_sb8'?'Estoque / Qualidade dos dados':h(R.Fragment,null,h('span',null,'SC9 Control'),h('span',{'aria-hidden':true},'/'),h('span',null,section?.name||'Painel'))),h('h1',null,selected.label),h('p',{className:'sc9-page-description'},selected.description))),menuToggle),
@@ -90,10 +116,10 @@
         h('div',{className:'sc9-brand'},h('span',{className:'sc9-brand-mark','aria-hidden':true},'9'),h('div',null,h('strong',null,'SC9 Control'),h('span',null,'Torre de controle')),h('button',{type:'button',className:'sc9-sidebar-collapse',onClick:toggleSidebar,'aria-expanded':!rail,'aria-controls':'sc9-navigation','aria-label':rail?'Expandir barra lateral':'Recolher barra lateral',title:rail?'Expandir barra lateral':'Recolher barra lateral'},h('svg',{width:18,height:18,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:1.8,'aria-hidden':true},h('rect',{x:3,y:4,width:18,height:16,rx:3}),h('path',{d:'M9 4v16'})))),
         !rail&&h('div',{className:'sc9-nav-search'},h(Icon,{name:'search'}),h('input',{type:'search',value:query,onChange:e=>setQuery(e.target.value),onKeyDown:e=>{if(e.key==='Escape')setQuery('');if(e.key==='Enter'&&results.length===1){e.preventDefault();navigate(results[0].id);}},placeholder:'Buscar tela…','aria-label':'Buscar tela no menu',autoComplete:'off'}),query&&h('button',{type:'button',onClick:()=>setQuery(''),'aria-label':'Limpar busca de telas'},'×')),
         h('nav',{id:'sc9-navigation','aria-label':'Áreas do painel'},sections.map(group=>{
-          const open=!!query||rail||(expanded[group.name]??(group.ids.includes(active)||menuOnly&&allSections.length===1)),panelId='sc9-group-'+allSections.findIndex(g=>g.name===group.name);
-          return h('section',{key:group.name,className:'sc9-nav-section'},h('button',{type:'button',className:'sc9-group-toggle','aria-expanded':open,'aria-controls':panelId,title:group.description,onClick:()=>setExpanded(previous=>({...previous,[group.name]:!open}))},h('span',{className:'sc9-group-name'},h(Icon,{name:group.icon}),group.name),h('span',{className:'sc9-group-meta','aria-hidden':true},h('span',{className:'sc9-group-count'},group.items.length),h('span',null,open?'−':'+'))),h('div',{id:panelId,hidden:!open},insertErros(group,group.items.map(item=>{const count=item.id==='controle0201'&&item.originalLabel.match(/\((\d+)\)$/);return h('button',{type:'button',key:item.id,className:'sc9-nav-link'+(item.id===active?' is-active':''),'aria-label':item.label+(count?' · '+count[1]+' aguardando':''),'aria-current':item.id===active?'page':undefined,title:rail?item.label:item.description,onClick:()=>navigate(item.id)},h(Icon,{name:item.icon}),h('span',{className:'sc9-nav-label'},item.label),count&&h('span',{className:'sc9-nav-count','aria-label':count[1]+' aguardando'},count[1]));}))));})),
+          const open=!!query||rail||(expanded[group.name]??((group.ids.includes(active)&&!extraAtivo)||(extraAtivo&&group.name==='Operação')||menuOnly&&allSections.length===1)),panelId='sc9-group-'+allSections.findIndex(g=>g.name===group.name);
+          return h('section',{key:group.name,className:'sc9-nav-section'},h('button',{type:'button',className:'sc9-group-toggle','aria-expanded':open,'aria-controls':panelId,title:group.description,onClick:()=>setExpanded(previous=>({...previous,[group.name]:!open}))},h('span',{className:'sc9-group-name'},h(Icon,{name:group.icon}),group.name),h('span',{className:'sc9-group-meta','aria-hidden':true},h('span',{className:'sc9-group-count'},group.items.length+extrasContagem(group)),h('span',null,open?'−':'+'))),h('div',{id:panelId,hidden:!open},insertErros(group,group.items.map(item=>{const count=item.id==='controle0201'&&item.originalLabel.match(/\((\d+)\)$/);return h('button',{type:'button',key:item.id,className:'sc9-nav-link'+(item.id===active&&!extraAtivo?' is-active':''),'aria-label':item.label+(count?' · '+count[1]+' aguardando':''),'aria-current':item.id===active&&!extraAtivo?'page':undefined,title:rail?item.label:item.description,onClick:()=>navigate(item.id)},h(Icon,{name:item.icon}),h('span',{className:'sc9-nav-label'},item.label),count&&h('span',{className:'sc9-nav-count','aria-label':count[1]+' aguardando'},count[1]));}))));})),
         !sections.length&&h('p',{className:'sc9-nav-empty',role:'status'},'Nenhuma tela encontrada. Tente outro nome.'),
-        !rail&&h('div',{className:'sc9-sidebar-footer',role:query?'status':undefined},query?results.length+(results.length===1?' tela encontrada':' telas encontradas'):tabs.length+(tabs.length===1?' tela disponível no seu perfil':' telas disponíveis no seu perfil'))));
+        !rail&&h('div',{className:'sc9-sidebar-footer',role:query?'status':undefined},query?(results.length+extrasDoMenu.length)+(results.length+extrasDoMenu.length===1?' tela encontrada':' telas encontradas'):(tabs.length+extras.length)+(tabs.length+extras.length===1?' tela disponível no seu perfil':' telas disponíveis no seu perfil'))));
   };
 })(window);
 
