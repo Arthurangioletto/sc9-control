@@ -52,7 +52,7 @@ test('o que não é retirada segue exatamente como era: Brasil, Retira 01, despa
 test('aviso de corte do dia no rastreio: só para quem tem regra, em dia útil, ainda sem sair; texto curto e sem dado interno', () => {
   const a = rastrear([linha({ confEnd: null, conferente: '' })], { agora: sp('15:20'), saidaIso: '' }); // Retira 02, falta conferir, faltam 40 min
   assert.equal(a.riscoHoje.nivel, 'atencao'); assert.equal(a.riscoHoje.limite, 16);
-  assert.equal(a.riscoHoje.texto, 'Pode não sair hoje: falta conferir. Corte das 16h (faltam 40 min).');
+  assert.equal(a.riscoHoje.texto, 'Pode não sair hoje: falta conferir e descer para a expedição. Corte das 16h (faltam 40 min).');
   assert.equal(rastrear([linha({ confEnd: null, conferente: '' })], { agora: sp('15:40'), saidaIso: '' }).riscoHoje.nivel, 'urgente');
   const p = rastrear([linha({ confEnd: null, conferente: '' })], { agora: sp('16:20'), saidaIso: '' });
   assert.equal(p.riscoHoje.nivel, 'perdeu'); assert.match(p.riscoHoje.texto, /^Passou do corte das 16h de hoje e o pedido ainda não saiu para a expedição\. Se for urgente, peça prioridade\.$/);

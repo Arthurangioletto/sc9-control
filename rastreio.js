@@ -223,23 +223,36 @@
     recebido: 'O pedido entrou na logística e foi liberado para separar.',
     aguard_sep: 'O pedido foi liberado e espera a equipe começar a separar os produtos.',
     em_sep: 'A equipe está pegando os produtos no estoque.',
-    aguard_conf: 'Já separado: espera a conferência (checagem do que foi separado).',
+    aguard_conf: 'Separação registrada: espera a conferência (checagem do que foi separado).',
     em_conf: 'A equipe confere se produtos e quantidades estão certos.',
-    aguard_fat: 'Separado e conferido: espera a emissão da nota fiscal (faturamento).',
+    aguard_fat: 'Separação e conferência registradas: espera a emissão da nota fiscal (faturamento).',
     faturado: 'A nota fiscal do pedido foi emitida.',
-    na_exp: 'O pedido saiu do estoque e está na expedição, esperando a coleta da transportadora.',
+    na_exp: 'Quando o pedido desce para a expedição, ele espera a coleta da transportadora.',
     despachado: 'O pedido passa para Despachado quando a transportadora o retira da expedição.'
   };
   const ETAPA_DO_PASSO = { recebido: 'liberado', aguard_sep: 'sep', em_sep: 'sep', aguard_conf: 'conf', em_conf: 'conf', aguard_fat: 'fat', faturado: 'fat', na_exp: 'saida', despachado: 'desp' };
   // O fechamento do mês: a nota emitida nos últimos dias do mês (a partir do dia 28), antes de o pedido ser separado/conferido.
   const emissaoNoFechamento = (emissao) => { const d = Number(diaSP(emissao).slice(8, 10)); return Boolean(emissao) && d >= 28; };
 
+  /* REGRA: só a Saída p/ Expedição (o pedido "desceu para a expedição") prova que o pedido está separado, conferido e pronto para despachar; ou já estar despachado/Enviado.
+   * A nota fiscal NÃO prova nada disso (o fechamento do mês fatura tudo antes), e os campos de separação/conferência do SC9 só valem como o horário daquele passo na linha do tempo:
+   * sem a saída registrada o texto nunca afirma "separado", "conferido", "na expedição" nem "pronto". `semSaida` devolve o que se pode dizer sem a saída. */
+  const maiuscula = (t) => String(t || '').charAt(0).toUpperCase() + String(t || '').slice(1);
+  const FILIAL = 'A separação, a conferência e o despacho desta filial não são registrados aqui: confirme com a expedição.';
+  function semSaida(feita, saida) {
+    if (saida) return { nenhum: false, texto: 'o pedido ainda precisa ser despachado' };
+    if (feita.em_conf) return { nenhum: false, texto: 'separação e conferência registradas, mas o pedido ainda não desceu para a expedição' };
+    if (feita.em_sep) return { nenhum: false, texto: 'separação registrada, mas o pedido ainda não desceu para a expedição' };
+    return { nenhum: true, texto: 'o pedido ainda precisa ser separado, conferido e levado para a expedição' };
+  }
+
   function planejarProcesso(v, ev, x) {
     const idx = (c) => PROCESSO.indexOf(c);
     // evidência DIRETA de cada passo do processo (a nota não entra aqui: ela não prova nada sobre separação/conferência)
     const dir = { recebido: true, aguard_sep: Boolean(ev.sep.inicio || v.separado), em_sep: v.separado, aguard_conf: Boolean(ev.conf.inicio || v.conferido), em_conf: v.conferido, na_exp: ev.saida.feita, despachado: ev.desp.feita };
     let ultima = -1; PROCESSO.forEach((c, i) => { if (dir[c]) ultima = i; });
-    if (v.enviado) ultima = Math.max(ultima, idx('em_conf')); // o SC9 já marca o pedido como Enviado: separou e conferiu
+    // Enviado no Cambuci = está na Entrega (despachado): passou por separação e conferência. Nas filiais "Enviado" é só ter nota fiscal (Consolidado): não prova separação nem conferência.
+    if (v.enviado && x.soCambuci) ultima = Math.max(ultima, idx('em_conf'));
     const feita = {}; PROCESSO.forEach((c, i) => { feita[c] = i <= ultima; });
     const nfFeita = Boolean(x.nf) || Boolean(x.despachadoEm); // despachado sem nota registrada: a nota existe (dedução do despacho)
     feita.aguard_fat = nfFeita; feita.faturado = nfFeita;
@@ -264,11 +277,14 @@
     // texto da explicação (sem inventar: só diz "antes da separação" quando o horário da nota mostra isso)
     const fechamento = antecipada && emissaoNoFechamento(x.emissao);
     const quandoFoi = k === 0 ? 'antes da separação' : !feita.em_sep ? 'antes de a separação terminar' : 'antes de a conferência terminar';
-    const falta = x.despachadoEm ? '' : feita.em_conf ? 'despachado' : feita.em_sep ? 'conferido e despachado' : 'separado, conferido e despachado';
+    const sem = semSaida(feita, ev.saida.feita);
     const mais = v.nfs.length > 1 ? ' Foram emitidas ' + v.nfs.length + ' notas (o horário é o da primeira).' : '';
-    const notaTexto = !antecipada ? '' : (x.emissao
-      ? 'A nota foi emitida ' + quandoFoi + (fechamento ? ' (faturamento do fechamento do mês)' : '') + '.' + (falta ? ' O pedido ainda precisa ser ' + falta + '.' : '')
-      : 'A nota fiscal já foi emitida (horário não registrado)' + (falta ? ', mas o pedido ainda precisa ser ' + falta : '') + '.') + mais;
+    const filialSemSaida = !x.soCambuci && !ev.saida.feita;
+    const notaTexto = !antecipada ? '' : filialSemSaida
+      ? 'A nota fiscal já foi emitida' + (x.emissao ? ' ' + quandoFoi : ' (horário não registrado)') + '. ' + FILIAL + mais
+      : (x.emissao
+        ? 'A nota foi emitida ' + quandoFoi + (fechamento ? ' (faturamento do fechamento do mês)' : '') + '.' + (x.despachadoEm ? '' : ' ' + maiuscula(sem.texto) + '.')
+        : (x.despachadoEm ? 'A nota fiscal já foi emitida (horário não registrado).' : 'A nota fiscal já foi emitida (horário não registrado)' + (sem.nenhum ? ', mas ' + sem.texto : '. ' + maiuscula(sem.texto)) + '.')) + mais;
     const notaDepoisDoDespacho = Boolean(x.emissao && x.despachadoEm && diaSP(x.emissao) > diaSP(x.despachadoEm));
     return { ordem, ordemEtapas, ev, feita, fim, antecipada, antes: k === 0, fechamento, notaTexto, notaDepoisDoDespacho, nf: x.nf, emissao: x.emissao, despachadoEm: x.despachadoEm, nfFeita, notas: v.nfs.length };
   }
@@ -276,16 +292,28 @@
   const SITUACAO = {
     aguard_sep: 'O pedido foi liberado e está aguardando a equipe começar a separar.',
     em_sep: 'A equipe está separando os produtos no estoque.',
-    aguard_conf: 'O pedido já foi separado e está aguardando a conferência.',
-    em_conf: 'O pedido está sendo conferido.',
-    aguard_fat: 'O pedido foi separado e conferido e está aguardando a emissão da nota fiscal.',
-    na_exp: 'O pedido está separado, conferido e com nota fiscal emitida. Falta descer para a expedição.',
+    aguard_conf: 'Separação registrada, mas o pedido ainda não desceu para a expedição. Aguardando a conferência.',
+    em_conf: 'O pedido está sendo conferido e ainda não desceu para a expedição.',
+    aguard_fat: 'Separação e conferência registradas, mas o pedido ainda não desceu para a expedição. Falta emitir a nota fiscal.',
+    na_exp: 'A nota fiscal já foi emitida. Separação e conferência registradas, mas o pedido ainda não desceu para a expedição.',
     despachado: 'O pedido está na expedição, aguardando a coleta da transportadora.',
-    despachado_fora: 'O pedido está separado, conferido e com nota fiscal emitida. O despacho desta filial não é registrado aqui: confirme com a expedição.',
+    despachado_fora: 'A nota fiscal já foi emitida. ' + FILIAL,
     concluido: 'Pedido despachado!'
   };
-  // com a nota já emitida antes da separação: o que o pedido ainda está fazendo
-  const AINDA = { aguard_sep: 'o pedido ainda está aguardando a separação', em_sep: 'o pedido ainda está sendo separado', aguard_conf: 'o pedido já foi separado e está aguardando a conferência', em_conf: 'o pedido ainda está sendo conferido', na_exp: 'o pedido foi conferido, mas ainda não desceu para a expedição' };
+  // filiais (sem Saída p/ Expedição registrada aqui): o que se sabe, sem afirmar separação nem conferência
+  const SITUACAO_FILIAL = {
+    aguard_conf: 'Separação registrada. A conferência e o despacho desta filial não são registrados aqui: confirme com a expedição.',
+    em_conf: 'O pedido está sendo conferido. O despacho desta filial não é registrado aqui: confirme com a expedição.',
+    aguard_fat: 'Separação e conferência registradas, mas ainda falta a nota fiscal. O despacho desta filial não é registrado aqui: confirme com a expedição.'
+  };
+  // com a nota já emitida antes de o pedido descer para a expedição: o que o pedido ainda está fazendo (sem afirmar separado/conferido a partir só dos campos)
+  const AINDA = {
+    aguard_sep: 'o pedido ainda precisa ser separado, conferido e levado para a expedição',
+    em_sep: 'o pedido ainda está sendo separado e ainda precisa ser conferido e levado para a expedição',
+    aguard_conf: 'separação registrada, mas o pedido ainda não desceu para a expedição',
+    em_conf: 'a conferência está em andamento e o pedido ainda não desceu para a expedição',
+    na_exp: 'separação e conferência registradas, mas o pedido ainda não desceu para a expedição'
+  };
 
   function linhaDoTempo(v, plano, x) {
     const feita = plano.feita, ev = plano.ev;
@@ -298,6 +326,7 @@
       const estado = feita[cod] ? 'feita' : cod === primeira ? 'atual' : 'pendente';
       const quando = horaDe[cod] || '';
       const item = { cod, titulo: TEMPO_TITULO[cod], estado, quando: estado === 'feita' ? quando : '', soData: cod === 'despachado' && estado === 'feita', inferida: false, nota: '', explicacao: EXPLICACAO[cod] };
+      if (cod === 'na_exp' && estado === 'atual') item.titulo = 'Aguardando descer para a expedição'; // ainda não desceu: não pode aparecer como "Na expedição"
       if (estado === 'feita' && !quando) item.inferida = true; // sem horário: foi deduzida (o passo seguinte já aconteceu)
       if (iniDe[cod] && (estado === 'feita' || estado === 'atual')) { const ini = iniDe[cod]; if (ini && (estado === 'atual' || quando)) item.inicio = ini; }
       if (estado === 'atual' && item.inicio) item.quando = item.inicio; // etapa de agora: "desde" quando
@@ -311,13 +340,18 @@
     });
     const atual = etapas.find((e) => e.estado === 'atual');
     let situacao;
+    const filialSemSaida = !v.soCambuci && !ev.saida.feita; // nas filiais a saída/despacho não é registrada aqui
     if (!atual) situacao = { cod: 'despachado', titulo: 'Despachado', texto: SITUACAO.concluido };
     else if (atual.cod === 'despachado') {
-      situacao = { cod: 'faturado', titulo: x.pronto ? 'Pronto para despacho' : 'Na expedição', texto: x.pronto ? 'Pedido separado, conferido e na expedição, com nota fiscal emitida. ' + x.avisoColeta : v.soCambuci ? SITUACAO.despachado : SITUACAO.despachado_fora };
-    } else if (plano.antecipada && x.nf && AINDA[atual.cod]) {
-      situacao = { cod: atual.cod, titulo: atual.titulo, texto: 'A nota fiscal já foi emitida' + (plano.fechamento ? ' (faturamento do fechamento do mês)' : '') + ', mas ' + AINDA[atual.cod] + '.' };
+      if (x.pronto) situacao = { cod: 'faturado', titulo: 'Pronto para despacho', texto: 'Pedido separado, conferido e na expedição, com nota fiscal emitida. ' + x.avisoColeta };
+      else if (filialSemSaida) situacao = { cod: 'faturado', titulo: 'Despacho não registrado aqui', texto: SITUACAO.despachado_fora };
+      else situacao = { cod: 'faturado', titulo: 'Na expedição', texto: SITUACAO.despachado };
+    } else if (filialSemSaida && x.nf) situacao = { cod: atual.cod, titulo: atual.titulo, texto: SITUACAO.despachado_fora };
+    else if (plano.antecipada && x.nf && AINDA[atual.cod]) {
+      const lead = 'A nota fiscal já foi emitida' + (plano.fechamento ? ' (faturamento do fechamento do mês)' : ''), t = AINDA[atual.cod];
+      situacao = { cod: atual.cod, titulo: atual.titulo, texto: /, mas /.test(t) ? lead + '. ' + maiuscula(t) + '.' : lead + ', mas ' + t + '.' };
     } else if (atual.cod === 'aguard_fat' && ev.saida.feita) situacao = { cod: atual.cod, titulo: atual.titulo, texto: 'O pedido já está na expedição, mas ainda falta emitir a nota fiscal para poder despachar.' };
-    else situacao = { cod: atual.cod, titulo: atual.titulo, texto: SITUACAO[atual.cod] };
+    else situacao = { cod: atual.cod, titulo: atual.titulo, texto: (filialSemSaida && SITUACAO_FILIAL[atual.cod]) || SITUACAO[atual.cod] };
     return { etapas, situacao };
   }
 
@@ -347,22 +381,27 @@
     if (!r || !r.achado) return '';
     const p = r.pedido, d = r.detalhes || {}, atual = (r.etapas || []).find((e) => e.estado === 'atual');
     const emCurso = atual && /^Em /.test(atual.titulo);
+    // Só a saída registrada (o pedido "desceu para a expedição") prova separado/conferido/na expedição; a nota fiscal e os campos do SC9 não: sem ela, a cliente só ouve que o pedido está em preparação.
+    const saiu = Boolean((r.etapas || []).some((e) => e.cod === 'saida' && e.estado === 'feita') || d.saidaEm);
+    const soCambuci = String(d.armazem || '') === 'Cambuci';
+    const semSaida = 'está em preparação no estoque e ainda não foi levado para a expedição';
     const ONDE = {
       liberado: 'foi liberado e vai entrar na separação no estoque',
       sep: emCurso ? 'está sendo separado no estoque agora' : 'está na fila de separação no estoque',
-      conf: emCurso ? 'está sendo conferido antes de sair' : 'já foi separado e aguarda a conferência final',
-      fat: 'já foi separado e conferido e aguarda a emissão da nota fiscal',
-      saida: 'já foi separado e conferido e segue do estoque para a expedição',
+      conf: emCurso ? 'está sendo conferido antes de sair' : semSaida,
+      fat: saiu ? 'já está na expedição e aguarda a emissão da nota fiscal' : semSaida,
+      saida: semSaida,
       desp: 'está na expedição, aguardando a coleta da transportadora'
     };
-    // nota emitida antes do pedido ficar pronto (faturamento do fechamento do mês): não dizer "faturado/pronto", só que a nota já saiu
-    const notaJa = r.notaAntecipada ? ', e a nota fiscal já foi emitida' : '';
+    // nota emitida: só avisa que a nota saiu; não diz "faturado/pronto" (a nota não prova que o pedido está pronto)
+    const notaJa = (r.notaAntecipada || (d.nf && !saiu)) ? ', e a nota fiscal já foi emitida' : '';
     const onde = ((atual && ONDE[atual.cod]) || 'está em andamento') + notaJa;
     const oc = r.ocorrencia && !r.ocorrencia.resolvida ? r.ocorrencia : null;
     if (r.resumo.nivel === 'concluido') {
       const dia = d.despachadoEm ? diaMes(d.despachadoEm) : '';
       return 'Olá! O seu pedido ' + p + ' foi despachado' + (dia ? ' em ' + dia : '') + (d.transportadora ? ' pela transportadora ' + d.transportadora : '') + '. Qualquer novidade sobre a entrega eu aviso você.';
     }
+    if (!soCambuci && d.nf && !saiu) return 'Olá! A nota fiscal do pedido ' + p + ' já foi emitida. Vou confirmar com a expedição quando ele sai e aviso você.';
     if (oc) return 'Olá! Sobre o pedido ' + p + ': ele ' + onde + ', mas identificamos ' + (oc.tipoTexto ? 'um ponto de atenção (' + oc.tipoTexto.toLowerCase() + ')' : 'um ponto que precisa ser resolvido') + ' antes da saída. Já estamos tratando e aviso você assim que for resolvido.';
     if (r.resumo.nivel === 'pronto') return 'Olá! O pedido ' + p + ' já está separado, conferido e com a nota emitida, aguardando a coleta da transportadora. Assim que ele sair, aviso você.';
     if (r.resumo.nivel === 'atraso') return 'Olá! Sobre o pedido ' + p + ': ele ' + onde + '. Sei que passou do prazo e estamos acompanhando de perto para sair o quanto antes. Assim que houver novidade, aviso você.';

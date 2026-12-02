@@ -118,7 +118,7 @@
     ['Pedido', 'Número do pedido no SC9.'], ['Cliente', 'Nome do cliente, vindo do SC9 no momento da exportação (dias gravados antes disso aparecem com traço).'],
     ['Armazém', 'Armazém do pedido.'], ['Liberado em', 'Data em que o pedido foi liberado para separação.'], ['Dias de atraso', 'Dias desde a liberação. 5 dias ou mais merece atenção.'],
     ['Peças', 'Quantidade de peças do pedido.'], ['Transportadora', 'Transportadora do pedido.'], ['Tipo', 'Estoque ou Faturamento (veja "Palavras usadas"). "(saída)" = o SC9 marcava estoque, mas o pedido já está na Saída p/ Expedição.'],
-    ['Situação', 'Atrasado (passou do prazo) ou Em processo (ainda no prazo).'], ['Etapa em que parou', 'Separação, Conferência, Faturamento (falta a nota) ou Despacho (já tem nota, falta sair).'],
+    ['Situação', 'Atrasado (passou do prazo) ou Em processo (ainda no prazo).'], ['Etapa em que parou', 'Separação, Conferência, Faturamento (falta a nota) ou Com nota (a nota não prova separação nem conferência: só a saída para a expedição prova que está pronto; falta a expedição e o despacho).'],
     ['Nota fiscal / Valor da nota', 'Aparecem quando o pedido já foi faturado.'], ['Comparativo', 'Novo = não estava na foto anterior; Continua = já estava; Passou de Estoque p/ Faturamento = andou uma etapa.'],
     ['Status do pedido', 'Despachado em dd/mm (planilha de Entrega), Saída p/ expedição (saiu do estoque, falta despachar) ou Em atraso.'],
     ['Ocorrência (situação atual)', 'Problema que a expedição registrou na aba Ocorrências do SC9, ligado ao pedido pela nota fiscal: status, responsável e o que aconteceu. "sem registro" = atrasado há 5+ dias e ninguém informou o motivo.'],
@@ -160,7 +160,7 @@
     });
   }
 
-  const ETAPA = { S: 'Separação', C: 'Conferência', F: 'Faturamento (falta a nota)', D: 'Despacho (já tem nota)' };
+  const ETAPA = { S: 'Separação', C: 'Conferência', F: 'Faturamento (falta a nota)', D: 'Com nota (falta expedição e despacho)' };
 
   // "O QUE FAZER AGORA": pedidos da foto mais recente agrupados pelo próximo passo.
   function montarAcoes(ws, r, a, ctx) {

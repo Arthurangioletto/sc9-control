@@ -118,7 +118,7 @@
     const linhas = [];
     linhas.push(['CONFERÊNCIA SC9 — CONSOLIDADO CAMBUCI + FILIAIS — ' + (de === ate ? fmt(de) : fmtCurto(de) + ' A ' + fmt(ate))]);
     linhas.push(['Armazéns: ' + ARMAZENS.join(', ') + ' — ' + fmtCurto(de) + ' a ' + fmt(ate) + '; corte ' + fmtCurto(ate) + (ultimaEntrega ? '; Entrega até ' + fmt(ultimaEntrega) : '') + '. Pedidos Implacil (transferência interna) fora.']);
-    linhas.push(['Status: Cambuci = Enviado se está na Entrega; sem Entrega mas já separado+conferido = Pendente; sem Entrega e sem separar/conferir = Atrasado. Filiais = Enviado só precisa de NF.']);
+    linhas.push(['Status: Cambuci = Enviado se está na Entrega; sem Entrega mas com separação e conferência registradas = Pendente; sem Entrega e sem separar/conferir = Atrasado. Filiais = Enviado só precisa de NF.']);
     linhas.push([]);
     linhas.push(['Pedidos (Combinado)', 'Peças Liberadas (Qt.)', 'Pedidos Enviados', 'Pedidos em Atraso', 'Pedidos Pendentes']);
     linhas.push([cel(total, '#,##0'), cel(qt, '#,##0'), cel(env, '#,##0'), cel(atr, '#,##0'), cel(pen, '#,##0')]);

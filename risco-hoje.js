@@ -14,10 +14,10 @@ const MAX_ITENS = 60;
 const REGRAS = [{ nome: 'Retira 02, 03 e 04', limite: 16 }, { nome: 'Brasil e São Paulo', limite: 17 }]; // só para mostrar na tela; a regra de verdade é PF.limiteDaTransportadora
 
 const CAUSA = {
-  a_separar: 'Ainda não começou a separar', em_separacao: 'Em separação', a_conferir: 'Separado, falta conferir',
-  aguardando_expedicao: 'Conferido, falta levar à expedição'
+  a_separar: 'Ainda não começou a separar', em_separacao: 'Em separação', a_conferir: 'Separação registrada, falta conferir e descer para a expedição',
+  aguardando_expedicao: 'Ainda não desceu para a expedição (conferência registrada)'
 };
-const CAUSA_CURTA = { a_separar: 'falta separar', em_separacao: 'está em separação', a_conferir: 'falta conferir', aguardando_expedicao: 'falta levar à expedição' };
+const CAUSA_CURTA = { a_separar: 'falta separar', em_separacao: 'está em separação', a_conferir: 'falta conferir e descer para a expedição', aguardando_expedicao: 'ainda não desceu para a expedição' };
 const PESO = { perdeu: 0, urgente: 1, atencao: 2, ok: 3 };
 
 const texto = (v, max) => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max || 60);

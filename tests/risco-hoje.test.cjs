@@ -32,7 +32,7 @@ test('níveis: perdeu, urgente (até 30 min), atenção (até 2 h ou etapa parad
   assert.equal(av('16:05', 'Brasil').situacao, 'atencao', 'Brasil tem até 17h');
   assert.equal(av('17:01', 'Brasil').situacao, 'perdeu');
   const a = av('15:30', 'Retira 02');
-  assert.equal(a.minutos, 30); assert.match(a.texto, /^Faltam 30 min para o corte das 16h/); assert.match(a.aviso, /^Pode não sair hoje: falta conferir\. Corte das 16h \(faltam 30 min\)\.$/);
+  assert.equal(a.minutos, 30); assert.match(a.texto, /^Faltam 30 min para o corte das 16h/); assert.match(a.aviso, /^Pode não sair hoje: falta conferir e descer para a expedição\. Corte das 16h \(faltam 30 min\)\.$/);
   assert.match(av('16:05', 'Retira 02').texto, /^Passou do corte das 16h e ainda não saiu p\/ Expedição$/);
   // etapa parada acima do SLA sobe de "no prazo" para "atenção" mesmo com muito tempo
   const parada = RH.avaliarEtapa({ etapa: 'a_separar', desde: sp('03:00'), transportadora: 'Brasil', agora: sp('08:00') });
@@ -54,7 +54,7 @@ test('lista: só Cambuci não despachado e fora da Saída, escopo de hoje e do d
   const r = RH.calcular({ orders, saidas: new Map([['500007', '2026-12-01T14:00:00.000Z']]), nomeTransportadora: (o) => o.transportadora, agora: sp('16:10') });
   assert.equal(r.diaUtil, true);
   assert.deepEqual(r.itens.map((x) => [x.pedido, x.nivel]), [['500001', 'perdeu'], ['500009', 'perdeu'], ['500002', 'atencao']]);
-  assert.equal(r.itens[0].causa, 'Separado, falta conferir'); assert.equal(r.itens[1].causa, 'Em separação'); assert.equal(r.itens[2].causa, 'Conferido, falta levar à expedição');
+  assert.equal(r.itens[0].causa, 'Separação registrada, falta conferir e descer para a expedição'); assert.equal(r.itens[1].causa, 'Em separação'); assert.equal(r.itens[2].causa, 'Ainda não desceu para a expedição (conferência registrada)');
   assert.equal(r.itens[0].minutos, -10); assert.equal(r.emRisco, 3);
   assert.equal(r.resumo.semRegra, 3); assert.equal(r.resumo.antigos, 1);
   assert.deepEqual(r.semRegra, [{ transportadora: 'TCS', total: 2 }, { transportadora: 'Emergência', total: 1 }]);

@@ -48,9 +48,9 @@
   const ETAPAS = {
     'nao-achado': { passo: 0, texto: 'Não está na base carregada' },
     aberto: { passo: 0, texto: 'Em separação' },
-    separado: { passo: 1, texto: 'Separado, falta conferir' },
-    conferido: { passo: 2, texto: 'Conferido, falta faturar' },
-    faturado: { passo: 3, texto: 'Faturado, falta sair p/ Expedição' },
+    separado: { passo: 1, texto: 'Separação registrada, falta conferir' },
+    conferido: { passo: 2, texto: 'Conferência registrada, falta faturar' },
+    faturado: { passo: 3, texto: 'Faturado, ainda não desceu para a expedição' },
     saida: { passo: 4, texto: 'Na Saída p/ Expedição' },
     despachado: { passo: 5, texto: 'Despachado' }
   };
@@ -71,7 +71,10 @@
   function avaliar(pin, o, saidaIso, agora, opcoes) {
     const rel = relogio(agora || new Date());
     const etapa = etapaDoPedido(o, saidaIso);
-    const base = { pedido: pin ? pin.pedido : numero(o && o.pedido), pin: pin || null, ordem: o || null, etapa, passo: ETAPAS[etapa].passo, saidaIso: saidaIso || '', limite: null, minutos: null, dias: 0, atrasado: false };
+    // REGRA: só a Saída p/ Expedição prova separado/conferido/pronto: a nota fiscal sozinha não (fechamento do mês). Com nota e sem saída, as barras só enchem pelo que os campos do SC9 registram.
+    const semProva = etapa === 'faturado' && !(o && o.pickEnd && o.confEnd);
+    const passo = semProva ? (o && o.pickEnd ? 1 : 0) : ETAPAS[etapa].passo;
+    const base = { pedido: pin ? pin.pedido : numero(o && o.pedido), pin: pin || null, ordem: o || null, etapa, passo, saidaIso: saidaIso || '', limite: null, minutos: null, dias: 0, atrasado: false };
     const atrasado = !!(o && o.status === 'Atrasado');
     const dias = atrasado && o.dayKey && rel ? Math.max(0, diasEntre(o.dayKey, rel.dia)) : 0;
     Object.assign(base, { atrasado, dias });
@@ -94,8 +97,9 @@
       if (m <= 120) return Object.assign(base, { nivel: 'atencao', texto: txt });
       return Object.assign(base, { nivel: atrasado ? 'atrasado' : 'ok', texto: txt });
     }
-    if (atrasado) return Object.assign(base, { nivel: 'atrasado', texto: 'Em atraso há ' + dias + (dias === 1 ? ' dia' : ' dias') + ' · ' + ETAPAS[etapa].texto.toLowerCase() });
-    return Object.assign(base, { nivel: etapa === 'nao-achado' ? 'info' : 'ok', texto: ETAPAS[etapa].texto });
+    const textoEtapa = semProva ? 'Com nota fiscal, mas ainda precisa ser separado, conferido e levado para a expedição' : ETAPAS[etapa].texto;
+    if (atrasado) return Object.assign(base, { nivel: 'atrasado', texto: 'Em atraso há ' + dias + (dias === 1 ? ' dia' : ' dias') + ' · ' + textoEtapa.toLowerCase() });
+    return Object.assign(base, { nivel: etapa === 'nao-achado' ? 'info' : 'ok', texto: textoEtapa });
   }
 
   function ordenar(avaliacoes) {

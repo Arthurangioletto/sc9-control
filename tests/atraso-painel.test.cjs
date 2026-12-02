@@ -54,13 +54,17 @@ test('cartões batem com o resumo existente da página e do Excel', () => {
   assert.equal(por.faturados.tom, 'neutro');
 });
 
-test('aguardando despacho: já tem nota (levar) ou já está na Saída p/ Expedição (despachar)', () => {
+test('aguardando despacho: só quem já está na Saída p/ Expedição (despachar); com nota e sem saída (levar) conta no cartão à parte', () => {
   const d = dados();
   d.saidas = { '6': '2026-11-19T10:00:00.000Z' };
   const p = H.preparar(d);
   const c = P.cartoes(p, '2026-11-19', P.filtroVazio(), new Date('2026-11-19T22:00:00Z'));
   const ag = c.cartoes.find((x) => x.id === 'aguardando');
-  assert.equal(ag.valor, 2); // pedido 3 (etapa D) e pedido 6 (na Saída p/ Expedição)
+  assert.equal(ag.valor, 1); // só o pedido 6 (na Saída p/ Expedição): o 3 tem nota (etapa D), mas a nota não prova que está pronto
+  const sem = c.cartoes.find((x) => x.id === 'com-nota-sem-saida');
+  assert.equal(sem.valor, 1); assert.equal(sem.titulo, 'Com nota, sem saída p/ expedição'); assert.ok(!/aguardando despacho/i.test(sem.titulo + ' ' + (sem.nota || '')));
+  const semLista = H.filtrar(p.porDia.get('2026-11-19').reg.itens, Object.assign({ tipo: '', sit: '', status: '', arm: '', transp: '', busca: '', ocorr: '', ordem: 'dias', desc: true }, sem.filtro), p.entregues, { p, dia: '2026-11-19', agora: new Date('2026-11-19T22:00:00Z') });
+  assert.equal(semLista.length, 1);
   // o filtro do clique devolve exatamente os mesmos pedidos
   const lista = H.filtrar(p.porDia.get('2026-11-19').reg.itens, Object.assign(H.filtrar ? { tipo: '', sit: '', status: '', arm: '', transp: '', busca: '', ocorr: '', ordem: 'dias', desc: true } : {}, ag.filtro), p.entregues, { p, dia: '2026-11-19', agora: new Date('2026-11-19T22:00:00Z') });
   assert.equal(lista.length, ag.valor);

@@ -105,7 +105,7 @@
       if (despachado) { status = 'Resolvida e despachada'; nivel = 'concluido'; acao = 'Nada a fazer.'; }
       else if (ped.codigo === 'nao-achado') { status = 'Resolvida'; nivel = 'ok'; acao = 'Solução registrada. Confira se a nota está certa para acompanhar o pedido.'; }
       else if (ped.codigo === 'na-expedicao') { status = 'Resolvida · falta despachar'; nivel = 'atencao'; acao = 'Resolvida e o pedido já está na expedição: despachar.'; }
-      else { status = 'Resolvida · falta despachar'; nivel = 'atencao'; acao = 'Ocorrência resolvida: liberar o pedido para despacho.'; }
+      else { status = 'Resolvida · sem saída p/ expedição'; nivel = 'atencao'; acao = 'Ocorrência resolvida, mas o pedido ainda não desceu para a expedição: confira o que falta (separar, conferir e levar).'; }
     } else if (despachado) {
       situacao = emAndamento ? 'andamento' : 'aberta';
       status = 'Pedido despachado · fechar a ocorrência'; nivel = 'atencao';
@@ -137,7 +137,7 @@
     return {
       total: lista.length, abertas, andamento, resolvidas: resolvidas.length,
       atrasadas: lista.filter((x) => x.av.nivel === 'urgente').length,
-      faltaDespachar: lista.filter((x) => x.av.status === 'Resolvida · falta despachar').length,
+      faltaDespachar: lista.filter((x) => x.av.status === 'Resolvida · falta despachar' || x.av.status === 'Resolvida · sem saída p/ expedição').length,
       fecharOcorrencia: lista.filter((x) => x.av.status === 'Pedido despachado · fechar a ocorrência').length,
       naoAchadas: lista.filter((x) => x.av.pedido.codigo === 'nao-achado').length,
       mediaDiasParaResolver: tempos.length ? Math.round((tempos.reduce((s, v) => s + v, 0) / tempos.length) * 10) / 10 : null,

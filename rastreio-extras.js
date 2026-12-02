@@ -16,7 +16,7 @@ function mensagemRetirada(r) {
   const p = r && r.pedido;
   if (!r || !r.retirada) return '';
   if (r.retirada.estado === 'pronto') return 'Olá! O seu pedido ' + p + ' já está pronto para retirada. Pode vir buscar; se precisar combinar o horário, me avise.';
-  if (r.retirada.estado === 'aguardando_nota') return 'Olá! O pedido ' + p + ' já está separado e conferido, só aguardando a emissão da nota fiscal para liberar a retirada. Assim que estiver pronto, aviso você.';
+  if (r.retirada.estado === 'aguardando_nota') return 'Olá! O pedido ' + p + ' já está na expedição, só aguardando a emissão da nota fiscal para liberar a retirada. Assim que estiver pronto, aviso você.';
   return '';
 }
 

@@ -55,7 +55,7 @@ const ATIVOS = ['recebida', 'em_analise', 'em_andamento', 'aguardando_aprovacao'
 const FINAIS = ['concluida', 'negada'];
 const PRIORIDADES = ['normal', 'alta', 'urgente'];
 const PESO_PRIORIDADE = { normal: 0, alta: 1, urgente: 2 };
-const ETAPAS = ['nao_separado', 'em_separacao', 'separado', 'conferido', 'faturado', 'despachado', 'nao_achado', 'bloqueado'];
+const ETAPAS = ['nao_separado', 'em_separacao', 'separado', 'conferido', 'na_expedicao', 'faturado', 'despachado', 'nao_achado', 'bloqueado'];
 const ACOES_HIST = ['criado', 'status', 'assumir', 'interno', 'prioridade', 'area', 'pedido_concluido', 'reaberta'];
 // Filiais: a chave é o mesmo nome de armazém que o resto do SC9 usa (ARMAZENS_GERAL em server.js: "Tambore" sem acento).
 // codigo = código da filial no Protheus (Cambuci = 01, Tamboré = 03); BH, CE, DF e RJ o app só conhece pela sigla, então a sigla é o código.
@@ -373,12 +373,27 @@ function novoProtocolo(linhas, agora) {
 const add = (l, h) => { l.historico = l.historico.concat([Object.assign({ texto: '', status: '', prioridade: '', area: '' }, h)]).slice(-MAX_HISTORICO); };
 
 // ---- cancelamento esperto --------------------------------------------------------------------------------------------------------------
+// O pedido já desceu para a expedição (Saída p/ Expedição registrada)? É a única prova de separado, conferido e pronto para despachar.
+function desceuParaExpedicao(r) {
+  return Boolean(r && r.achado && ((r.etapas || []).some((e) => e.cod === 'saida' && e.estado === 'feita') || (r.detalhes && (r.detalhes.saidaEm || r.detalhes.despachadoEm))));
+}
+// Ponto FÍSICO (campos do SC9), ignorando a nota fiscal e a saída: usado só para sugerir o setor de um pedido faturado sem saída.
+function etapaFisicaDoRastreio(r) {
+  if (!r || !r.achado) return '';
+  const feita = (cod) => (r.etapas || []).some((e) => e.cod === cod && e.estado === 'feita');
+  if (feita('conf')) return 'conferido';
+  if (feita('sep')) return 'separado';
+  const sep = (r.etapas || []).find((e) => e.cod === 'sep');
+  return sep && sep.estado === 'atual' && /^Em separa/.test(sep.titulo || '') ? 'em_separacao' : 'nao_separado';
+}
 // Em que ponto está o pedido, a partir do rastreio (rastreio.js montarRastreio). Pedido fora do sistema = nao_achado.
 function etapaDoRastreio(r) {
   if (!r || !r.achado) return r && r.bloqueio ? 'bloqueado' : 'nao_achado'; // bloqueado = está no Protheus, mas com bloqueio de crédito/estoque (não é separado)
   const feita = (cod) => (r.etapas || []).some((e) => e.cod === cod && e.estado === 'feita');
   if (feita('desp') || (r.detalhes && r.detalhes.despachadoEm)) return 'despachado';
   if (feita('fat') && !r.notaAntecipada) return 'faturado'; // nota emitida ANTES de separar/conferir (faturamento do fechamento do mês): vale o ponto físico em que o pedido está
+  // REGRA: só a Saída p/ Expedição prova que o pedido está separado e conferido. 'separado'/'conferido' abaixo = só os campos do SC9 (separação/conferência registradas), nunca a nota.
+  if (desceuParaExpedicao(r)) return 'na_expedicao';
   if (feita('conf')) return 'conferido';
   if (feita('sep')) return 'separado';
   const sep = (r.etapas || []).find((e) => e.cod === 'sep');
@@ -388,8 +403,9 @@ const aTempoDaEtapa = (etapa) => etapa === 'nao_separado' || etapa === 'bloquead
 const AVISO_ETAPA = {
   nao_separado: 'O pedido ainda não começou a ser separado: a logística foi avisada com urgência e deve conseguir parar a tempo.',
   em_separacao: 'O pedido já está em separação: a logística vai avaliar com urgência, mas pode não dar tempo.',
-  separado: 'O pedido já foi separado: a logística vai avaliar; pode não dar tempo.',
-  conferido: 'O pedido já foi separado e conferido: a logística vai avaliar; pode não dar tempo.',
+  separado: 'Há separação registrada: a logística vai avaliar; pode não dar tempo.',
+  conferido: 'Há separação e conferência registradas: a logística vai avaliar; pode não dar tempo.',
+  na_expedicao: 'O pedido já desceu para a expedição: a logística vai avaliar; pode não dar tempo.',
   faturado: 'O pedido já tem nota fiscal emitida: a logística vai avaliar; provavelmente será preciso cancelar a nota.',
   despachado: 'O pedido já foi despachado: não dá mais para parar na logística. A equipe vai avaliar o que pode ser feito.',
   bloqueado: 'O pedido está bloqueado (crédito ou estoque) e por isso não está sendo separado: a logística foi avisada e deve conseguir parar a tempo.',
@@ -705,7 +721,7 @@ function paraCsv(linhas) {
 
 module.exports = {
   MAX_LINHAS, MAX_HISTORICO, LIMITE_POR_DIA, MAX_PEDIDOS_LOTE, DIAS_PARA_LIMPAR, TIPOS, TIPOS_IDS, AREAS, AREAS_ROTULO, STATUS, ATIVOS, FINAIS, PRIORIDADES, ETAPAS, FILIAIS, FILIAIS_INFO, FILIAIS_ROTULO, MAX_ITENS_TRANSFERENCIA,
-  armazemDe, rotuloLocal, textoBusca, normalizarLinha, normalizarLista, limpar, novoProtocolo, aplicar, dadosDoTipo, filialDe, etapaDoRastreio, avisoDaEtapa, aTempoDaEtapa, prioridadeInicial, slaDe, minutos,
+  armazemDe, rotuloLocal, textoBusca, normalizarLinha, normalizarLista, limpar, novoProtocolo, aplicar, dadosDoTipo, filialDe, etapaDoRastreio, etapaFisicaDoRastreio, desceuParaExpedicao, avisoDaEtapa, aTempoDaEtapa, prioridadeInicial, slaDe, minutos,
   historicoPublico, visaoMeu, visaoSemLogin, comLogin, ehDela, ehDonoPorNome, vincularConta, ordenarFila, filtrar, paraCsv, diaSP,
   MAX_MENSAGENS, MAX_MENSAGENS_VENDEDORA, MAX_TEXTO_MENSAGEM, LIMITE_MENSAGENS_DIA, LIMITE_MENSAGENS_DIA_TODAS, LIMITE_MENSAGENS_DIA_SEM_LOGIN, MAX_REABERTURAS, DIAS_PARA_REABRIR, MAX_ANEXOS, LIMITE_ANEXOS_DIA, podeReabrir, podeAcessar, erroParaAnexar,
   listaDePedidos, etapaMaisAdiantada, ETAPAS_RECUSADAS, MOTIVOS_SAIR, MODOS_SAIDA, SUBTIPOS_NF, ACOES_FALTA, MODOS_ERRO

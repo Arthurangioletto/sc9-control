@@ -99,7 +99,7 @@
   const ATIVOS = ['recebida', 'em_analise', 'em_andamento', 'aguardando_aprovacao', 'aguardando_vendedora'];
   const PRIORIDADE = { normal: 'Normal', alta: 'Alta', urgente: 'Urgente' };
   const PESO = { urgente: 2, alta: 1, normal: 0 };
-  const ETAPA = { nao_separado: 'Ainda não separado', em_separacao: 'Em separação', separado: 'Já separado', conferido: 'Já conferido', faturado: 'Já faturado', despachado: 'Já despachado', nao_achado: 'Não encontrado no sistema', bloqueado: 'Bloqueado (crédito/estoque)' };
+  const ETAPA = { nao_separado: 'Ainda não separado', em_separacao: 'Em separação', separado: 'Separação registrada', conferido: 'Separação e conferência registradas', na_expedicao: 'Na expedição', faturado: 'Com nota fiscal', despachado: 'Já despachado', nao_achado: 'Não encontrado no sistema', bloqueado: 'Bloqueado (crédito/estoque)' };
   const ACAO = { criar: 'Solicitação enviada', status: 'Status', assumir: 'Assumiu', interno: 'Comentário interno', prioridade: 'Prioridade', area: 'Área', reaberta: 'Reaberta pela vendedora', pedido_concluido: 'Pedido do lote' };
 
   /* ---------- "Para quando?" (opcional; Prioridade e Solicitar usam o mesmo campo) ---------- */

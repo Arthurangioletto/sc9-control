@@ -130,7 +130,7 @@ test('cancelamento esperto: etapa do pedido no SC9, urgente só se ainda não se
   try {
     const contas = [await novaConta('Ana', 'ana.v'), await novaConta('Bia', 'bia.v'), await novaConta('Cris', 'cris.v')];
     const pedir = (tipo, pedido, token, extra) => call(U('solicitacao'), Object.assign({ tipo, pedido, pedidoPor: 'X', dados: { motivo: 'o cliente desistiu da compra' } }, extra), { token });
-    const esperado = [['400001', 'nao_separado', true, 'urgente', /ainda não começou/], ['400002', 'em_separacao', false, 'alta', /em separação/], ['400003', 'separado', false, 'alta', /já foi separado/], ['400004', 'faturado', false, 'alta', /nota fiscal/]];
+    const esperado = [['400001', 'nao_separado', true, 'urgente', /ainda não começou/], ['400002', 'em_separacao', false, 'alta', /em separação/], ['400003', 'separado', false, 'alta', /Há separação registrada/], ['400004', 'faturado', false, 'alta', /nota fiscal/]];
     const ids = [];
     for (let i = 0; i < esperado.length; i++) {
       const [pedido, etapa, aTempo, , re] = esperado[i];
