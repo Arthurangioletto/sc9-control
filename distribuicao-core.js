@@ -35,7 +35,9 @@
     // Valor de partida (só quando ainda não há histórico para calcular): 800 peças, 350 linhas (meta) e 400 linhas (teto). Com histórico, o padrão é a média do top 3 (ver produtividade()).
     capacidade: { pecas: 800, pecasTeto: 880, linhasMeta: 350, linhasTeto: 400, origem: 'inicial' },
     porSeparador: {},                                              // { "Nome": { pecas, linhasMeta, linhasTeto } }
-    cortes: { retira04: '16:00', retira02: '16:00', retira03: '16:00', brasil: '16:00', sao_paulo: '16:00', outros: '' }, // separação concluída até
+    // Corte = horário até o qual a separação do grupo precisa estar concluída. Decisão do Arthur: SÓ Retira (02, 03 e 04), Brasil e São Paulo têm corte, às 18:00;
+    // os demais grupos ('' = sem corte) não têm urgência por horário e entram na ordem normal de prioridade. O administrador edita hora ou "sem corte" por grupo.
+    cortes: { retira04: '18:00', retira02: '18:00', retira03: '18:00', brasil: '18:00', sao_paulo: '18:00', outros: '' },
     ordemGrupos: GRUPO_IDS.slice(),
     pesoPecas: 0.5,      // peso das peças (o restante é das linhas) na carga relativa
     pesoGrupo: 0.6,      // quanto o equilíbrio por grupo pesa na escolha do separador
@@ -43,6 +45,10 @@
     extras: [],          // separadores cadastrados à mão (quem ainda não tem produção na base)
     ocultos: []          // separadores que o líder tirou da lista
   };
+  // Cortes padrão da primeira versão (16:00 para todos os grupos com corte). Config gravada com EXATAMENTE esses valores e sem 'cortesVersao' nunca foi editada de propósito:
+  // passa ao padrão novo. Qualquer outro valor gravado é escolha do administrador e é mantido.
+  const CORTES_VERSAO = 2;
+  const CORTES_ANTIGOS = { retira04: '16:00', retira02: '16:00', retira03: '16:00', brasil: '16:00', sao_paulo: '16:00', outros: '' };
   const num = (v, min, max, padrao) => { const n = Number(v); return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : padrao; };
   const nomeLimpo = (v) => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
   const horaOk = (v) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(String(v || '')) ? String(v) : null);
@@ -61,12 +67,14 @@
     const porSeparador = {};
     for (const [k, v] of Object.entries(b.porSeparador && typeof b.porSeparador === 'object' ? b.porSeparador : {}).slice(0, 200)) { const n = nomeLimpo(k); if (n) porSeparador[n] = capacidadeValida(v, capacidade); }
     const cortes = {};
-    for (const g of GRUPO_IDS) { const c = b.cortes && Object.prototype.hasOwnProperty.call(b.cortes, g) ? b.cortes[g] : CONFIG_PADRAO.cortes[g]; cortes[g] = c === '' || c == null ? '' : (horaOk(c) || CONFIG_PADRAO.cortes[g]); }
+    const gravados = b.cortes && typeof b.cortes === 'object' ? b.cortes : {};
+    const eraPadraoAntigo = (Number(b.cortesVersao) || 0) < CORTES_VERSAO && GRUPO_IDS.every((g) => (Object.prototype.hasOwnProperty.call(gravados, g) ? gravados[g] : CORTES_ANTIGOS[g]) === CORTES_ANTIGOS[g]);
+    for (const g of GRUPO_IDS) { const c = !eraPadraoAntigo && Object.prototype.hasOwnProperty.call(gravados, g) ? gravados[g] : CONFIG_PADRAO.cortes[g]; cortes[g] = c === '' || c == null ? '' : (horaOk(c) || CONFIG_PADRAO.cortes[g]); }
     let ordem = Array.isArray(b.ordemGrupos) ? b.ordemGrupos.filter((g, i, a) => GRUPO_IDS.includes(g) && a.indexOf(g) === i) : [];
     for (const g of GRUPO_IDS) if (!ordem.includes(g)) ordem.push(g);
     const lista = (v) => (Array.isArray(v) ? v : []).map(nomeLimpo).filter((x, i, a) => x && a.indexOf(x) === i).slice(0, 200);
     return {
-      capacidade, porSeparador, cortes, ordemGrupos: ordem,
+      capacidade, porSeparador, cortes, cortesVersao: CORTES_VERSAO, ordemGrupos: ordem,
       pesoPecas: num(b.pesoPecas, 0, 1, CONFIG_PADRAO.pesoPecas), pesoGrupo: num(b.pesoGrupo, 0, 3, CONFIG_PADRAO.pesoGrupo),
       janelaDias: Math.round(num(b.janelaDias, 5, 120, CONFIG_PADRAO.janelaDias)), extras: lista(b.extras), ocultos: lista(b.ocultos),
       versao: Math.max(0, Math.floor(Number(b.versao) || 0)), atualizadoEm: String(b.atualizadoEm || '').slice(0, 30), atualizadoPor: String(b.atualizadoPor || '').slice(0, 60)

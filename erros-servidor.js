@@ -66,6 +66,8 @@ module.exports = function criar(d) {
   const tem = (s, p) => ehAdmin(s) || (s.perfis || []).includes(p);
   const papeis = (s) => ({
     registrar: tem(s, PERFIL), painel: ehAdmin(s) || (s.perfis || []).includes('ocorrencias'), config: ehAdmin(s),
+    // nome de separador (na conferência, no histórico e no painel) só para a liderança e o administrador: quem apenas confere não vê quem separou
+    verSeparador: ehAdmin(s) || (s.perfis || []).includes('ocorrencias'),
     historico: ehAdmin(s) || (s.perfis || []).some((p) => PERFIS_HISTORICO.includes(p)), descer: tem(s, 'saida')
   });
   async function exigirPapel(req, res, quais) {
@@ -127,6 +129,23 @@ module.exports = function criar(d) {
     const ef = C.efetivo(reg, doc.ajustes);
     return Object.assign({}, ef, { historicoAjustes: ajustesDe(doc, reg.id).map((a) => ({ id: a.id, em: a.em, por: a.por.nome || a.por.usuario, justificativa: a.justificativa, tipo: a.tipo, linhas: a.linhas })), original: reg.resultado });
   };
+
+  /* Tira o nome do separador da resposta de quem só confere (sem o acesso "Ocorrências" e sem ser administrador). O registro gravado continua com o nome:
+   * é o servidor que usa para atribuir o erro; só a resposta à tela é filtrada. */
+  function semNomeDeSeparador(papel, obj) {
+    if (papel.verSeparador || !obj) return obj;
+    const limpaLinhas = (ls) => (Array.isArray(ls) ? ls.map((l) => Object.assign({}, l, { separador: '', sk: '', s: '' })) : ls);
+    const limpaRegistro = (r) => (r ? Object.assign({}, r, { designado: null, linhas: limpaLinhas(r.linhas) }) : r);
+    const o = Object.assign({}, obj);
+    if (o.pedido && typeof o.pedido === 'object') o.pedido = Object.assign({}, o.pedido, { linhas: limpaLinhas(o.pedido.linhas), separadores: [] });
+    if ('designado' in o) o.designado = null;
+    if ('registro' in o) o.registro = limpaRegistro(o.registro);
+    if (Array.isArray(o.separadores)) o.separadores = [];
+    if (Array.isArray(o.linhas)) o.linhas = limpaLinhas(o.linhas);
+    if ('conferenciaErros' in o) o.conferenciaErros = limpaRegistro(o.conferenciaErros);
+    o.separadorOculto = true;
+    return o;
+  }
 
   async function visaoDoPedido(sess, papel, ped) {
     const snap = await d.loadSnapshot();
@@ -277,35 +296,35 @@ module.exports = function criar(d) {
         const a = await exigirPapel(req, res, ['registrar', 'painel', 'historico', 'config']); if (!a) return true;
         await garantirJanela().catch(() => {});
         const cfg = await config();
-        return jsonComEtag(req, res, { usuario: a.s.usuario, nome: a.s.nome, papeis: a.p, hoje: a.p.registrar ? contadoresHoje(a.s.usuario) : null, tipos: C.TIPOS, limites: { obs: C.LIMITES.obs, errosPorLinha: C.LIMITES.errosPorLinha, justificativaMin: C.LIMITES.justificativaMin }, config: { metaPedidos: cfg.metaPedidos, amostraMinima: cfg.amostraMinima } });
+        return jsonComEtag(req, res, { usuario: a.s.usuario, nome: a.s.nome, papeis: a.p, hoje: a.p.registrar ? contadoresHoje(a.s.usuario) : null, tipos: C.TIPOS, limites: { obs: C.LIMITES.obs, errosPorLinha: C.LIMITES.errosPorLinha, justificativaMin: C.LIMITES.justificativaMin }, config: { metaPedidos: cfg.metaPedidos, metaLinhas: cfg.metaLinhas, metaPecasPorMil: cfg.metaPecasPorMil, amostraMinima: cfg.amostraMinima } });
       }
       if (pathname === '/api/erros/pedido' && method === 'GET') {
         const a = await exigirPapel(req, res, ['registrar', 'painel']); if (!a) return true;
         if (limitado(res, 'erros|pedido|' + a.s.usuario, 120, MIN)) return true;
         const ped = C.normalizarPedido(q.get('pedido'));
         if (!ped) return d.sendJson(res, 400, { error: 'Código inválido: leia só o número do pedido.' }), true;
-        return jsonComEtag(req, res, await visaoDoPedido(a.s, a.p, ped));
+        return jsonComEtag(req, res, semNomeDeSeparador(a.p, await visaoDoPedido(a.s, a.p, ped)));
       }
       if (pathname === '/api/erros/historico' && method === 'GET') {
         const a = await exigirPapel(req, res, ['historico']); if (!a) return true;
         if (limitado(res, 'erros|hist|' + a.s.usuario, 60, MIN)) return true;
         const ped = C.normalizarPedido(q.get('pedido'));
         if (!ped) return d.sendJson(res, 400, { error: 'Código inválido: informe o número do pedido.' }), true;
-        return jsonComEtag(req, res, await historico(ped));
+        return jsonComEtag(req, res, semNomeDeSeparador(a.p, await historico(ped)));
       }
       if (pathname === '/api/erros/registrar' && method === 'POST') {
         const a = await exigirPapel(req, res, ['registrar']); if (!a) return true;
         if (limitado(res, 'erros|registrar|' + a.s.usuario, 60, MIN)) return true;
         let corpo; try { corpo = await d.readJsonBody(req); } catch (e) { return d.sendJson(res, 400, { error: e.message }), true; }
         const r = await registrar(a.s, corpo || {});
-        return d.sendJson(res, r.status, r.body), true;
+        return d.sendJson(res, r.status, r.body && r.body.registro ? Object.assign({}, r.body, semNomeDeSeparador(a.p, { registro: r.body.registro })) : r.body), true;
       }
       if (pathname === '/api/erros/ajuste' && method === 'POST') {
         const a = await exigirPapel(req, res, ['registrar']); if (!a) return true;
         if (limitado(res, 'erros|ajuste|' + a.s.usuario, 30, MIN)) return true;
         let corpo; try { corpo = await d.readJsonBody(req); } catch (e) { return d.sendJson(res, 400, { error: e.message }), true; }
         const r = await ajustar(a.s, corpo || {});
-        return d.sendJson(res, r.status, r.body), true;
+        return d.sendJson(res, r.status, r.body && r.body.registro ? Object.assign({}, r.body, semNomeDeSeparador(a.p, { registro: r.body.registro })) : r.body), true;
       }
       if ((pathname === '/api/erros/painel' || pathname === '/api/erros/lista') && method === 'GET') {
         const a = await exigirPapel(req, res, ['painel']); if (!a) return true;
@@ -319,7 +338,7 @@ module.exports = function criar(d) {
       if (pathname === '/api/erros/config' && method === 'GET') {
         const a = await exigirPapel(req, res, ['painel', 'config']); if (!a) return true;
         const cfg = await config();
-        return jsonComEtag(req, res, { config: { metaPedidos: cfg.metaPedidos, faixaAmarela: cfg.faixaAmarela, pesos: cfg.pesos, amostraMinima: cfg.amostraMinima, versao: cfg.versao }, alteracoes: cfg.alteracoes.slice(-30).reverse(), padrao: C.CONFIG_PADRAO, podeEditar: a.p.config });
+        return jsonComEtag(req, res, { config: { metaPedidos: cfg.metaPedidos, metaLinhas: cfg.metaLinhas, metaPecasPorMil: cfg.metaPecasPorMil, faixaAmarela: cfg.faixaAmarela, pesos: cfg.pesos, amostraMinima: cfg.amostraMinima, versao: cfg.versao }, alteracoes: cfg.alteracoes.slice(-30).reverse(), padrao: C.CONFIG_PADRAO, podeEditar: a.p.config });
       }
       if (pathname === '/api/erros/config' && method === 'POST') {
         const a = await exigirPapel(req, res, ['config']); if (!a) return true;
@@ -331,6 +350,8 @@ module.exports = function criar(d) {
           if (corpo.versao != null && Number(corpo.versao) !== antes.versao) return { status: 409, body: { error: 'A configuração foi alterada por outra pessoa. Recarregue a tela e confira os valores.' } };
           const muda = [];
           const pct = (n) => String(n).replace('.', ',');
+          if (antes.metaLinhas !== v.cfg.metaLinhas) muda.push('meta de linhas com erro ' + pct(antes.metaLinhas) + '% → ' + pct(v.cfg.metaLinhas) + '%');
+          if (antes.metaPecasPorMil !== v.cfg.metaPecasPorMil) muda.push('meta de peças divergentes ' + pct(antes.metaPecasPorMil) + ' → ' + pct(v.cfg.metaPecasPorMil) + ' por 1.000');
           if (antes.metaPedidos !== v.cfg.metaPedidos) muda.push('meta de pedidos com erro ' + pct(antes.metaPedidos) + '% → ' + pct(v.cfg.metaPedidos) + '%');
           if (antes.faixaAmarela !== v.cfg.faixaAmarela) muda.push('faixa de atenção ' + pct(antes.faixaAmarela) + '× → ' + pct(v.cfg.faixaAmarela) + '× a meta');
           if (antes.amostraMinima !== v.cfg.amostraMinima) muda.push('amostra mínima ' + antes.amostraMinima + ' → ' + v.cfg.amostraMinima + ' pedidos');
@@ -355,20 +376,8 @@ module.exports = function criar(d) {
         if (limitado(res, 'erros|acessos|' + a.s.usuario, 30, MIN)) return true;
         let corpo; try { corpo = await d.readJsonBody(req); } catch (e) { return d.sendJson(res, 400, { error: e.message }), true; }
         const login = String((corpo && corpo.usuario) || '').trim().toLowerCase(), quer = Boolean(corpo && corpo.conferente);
-        let erro = null;
-        await d.alterarUsuarios(async (users) => {
-          const u = users.find((x) => x.usuario === login);
-          if (!u) { erro = { status: 404, error: 'Usuário não encontrado.' }; return users; }
-          const perfis = Array.isArray(u.perfis) ? u.perfis.slice() : [];
-          if (quer && !perfis.includes(PERFIL)) perfis.push(PERFIL);
-          if (!quer && perfis.includes(PERFIL)) {
-            const resto = perfis.filter((p) => p !== PERFIL);
-            if (!resto.length) { erro = { status: 400, error: 'Esta pessoa só tem o acesso de conferência. Para tirá-lo, desative o acesso dela em "Acessos".' }; return users; }
-            u.perfis = resto; return users;
-          }
-          u.perfis = perfis; return users;
-        });
-        if (erro) return d.sendJson(res, erro.status, { error: erro.error }), true;
+        const r = await d.alterarPerfilQualidade({ login, perfil: PERFIL, quer, por: a.s.nome || a.s.usuario, origem: 'aba Conferência de erros' });
+        if (!r.ok) return d.sendJson(res, r.status, { error: r.error }), true;
         return d.sendJson(res, 200, { ok: true }), true;
       }
       d.sendJson(res, 405, { error: 'método não permitido' });

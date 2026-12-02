@@ -52,8 +52,8 @@ Pedidos: mediana de 3 linhas, 90% até 27 linhas, máximo 150 linhas; um pedido 
 
 | Quem | Como | Pode |
 |---|---|---|
-| Conferente | perfil `conferencia_erros` (o administrador marca em **Metas e acessos** da própria aba) | bipar, marcar erros, concluir, registrar ajuste, ver o histórico do pedido |
-| Líder | acesso "Ocorrências" (o mesmo do painel da logística) ou administrador | painel "Qualidade da separação", pedidos com erro, exportar, ler a configuração |
+| Conferente | perfil `conferencia_erros` (o administrador marca no painel único **Acessos de Distribuição e Conferência**, na aba Metas e acessos ou na aba Capacidade e histórico da Distribuição) | bipar, marcar erros, concluir, registrar ajuste, ver o histórico do pedido (horários e conferente). **Não vê o nome do separador** em nenhuma resposta (conferência, histórico, registro); o servidor guarda o nome no registro, só não o envia |
+| Líder | acesso "Ocorrências" (o mesmo do painel da logística) ou administrador | painel "Qualidade da separação" (com nome de separador), pedidos com erro, exportar, ler a configuração |
 | Administrador | | tudo, inclusive meta/pesos/amostra mínima e quem registra |
 | Perfis internos (`geral`, `saida`, `ocorrencias`, `recebimento`, `despacho`, `exp_planilha`, `conferencia_erros`) | | só o "Histórico do pedido" (separador, conferente e horários) |
 | Vendedora | não tem sessão aqui | nada (401). Nenhuma rota `/api/vendedoras/*` foi alterada; nome de separador/conferente nunca vai a ela |
@@ -82,3 +82,48 @@ Pedidos: mediana de 3 linhas, 90% até 27 linhas, máximo 150 linhas; um pedido 
 **Ligação com a aba Distribuição** (feature paralela, não acoplada): se existir `distribuicao-AAAA-MM-DD.json` (hoje, ontem e anteontem) com o vínculo do pedido, a tela mostra o "Separador designado" e o registro guarda `designado`. Sem o arquivo, nada muda. A atribuição do erro continua sendo o separador **da linha no SC9** (quem separou de fato). Comparar designado × SC9 fica para depois (relatório de divergência).
 
 **Fica para depois**: arquivamento mensal, foto do erro, comparação designado × separador do SC9, nº do item e Qt Conf. Rea (dependem de decisão sobre o parser), alerta automático por tendência.
+
+## 6. Quem acessa (concessão de perfis)
+
+Painel único do administrador, **Acessos de Distribuição e Conferência** (`/api/acessos-qualidade`, `acessos-qualidade.js` e `acessos-qualidade-ui.js`), visível na aba Metas e acessos desta página e na aba Capacidade e histórico da Distribuição. Lista os acessos internos ativos com duas caixas por pessoa, **Distribuição** e **Conferência de erros**, e mostra, só para leitura, quem já vê o painel de qualidade (acesso "Ocorrências", concedido na tela "Acessos" do sistema).
+
+Padrão sugerido (não obrigatório; o administrador decide pessoa a pessoa):
+
+| Papel | Acesso | Por quê |
+|---|---|---|
+| Liderança da expedição e da separação | Distribuição + "Ocorrências" (painel de qualidade com nomes) | decide a divisão do dia e lê a qualidade |
+| Conferentes | Conferência de erros (registrar) | só registram; não veem o nome do separador, o que evita ranking informal e constrangimento |
+| Administrador | tudo | sempre |
+| Vendedora | nenhum | a conta não tem sessão de equipe: toda rota responde 401 |
+
+Segurança: só o administrador concede ou retira (403 para os demais, mesmo para quem já tem os perfis); a concessão é por pessoa e por perfil (não existe "salvar tudo", então uma lista desatualizada não apaga a escolha de outro administrador); só os dois perfis desta tela podem ser alterados aqui; acesso desativado não recebe perfil novo; retirar o último perfil de alguém é recusado (a pessoa precisa ser desativada em "Acessos"; antes, a rota da Distribuição trocava o perfil por outra tela, o que foi corrigido). A tela "Acessos" do bundle continua preservando os dois perfis ao salvar. **Auditoria**: não existia log de acessos; foi criado `acessos-qualidade-auditoria.json` (quem, quando, o quê e a origem; só acrescenta; guarda as últimas 500 linhas), alimentado também pelas rotas antigas de cada aba.
+
+## 7. Metas adotadas
+
+Definidas para o perfil real da operação: pedidos com **muitas linhas** (mediana de 3, média de cerca de 9 e até 150 linhas por pedido, no SC9 de exemplo). Os valores são o padrão versionado em `erros-core.js` (`CONFIG_PADRAO`); o administrador altera todos em Metas e acessos, e cada alteração fica no histórico de versões. Registros antigos nunca são reescritos: a meta só muda a leitura (cor e texto).
+
+| Indicador | Verde (meta) | Amarelo | Vermelho |
+|---|---|---|---|
+| Pedidos com algum erro | até **3,0%** | de 3,0% a 6,0% | acima de 6,0% |
+| Linhas com erro | até **0,5%** (acerto de 99,5%) | de 0,5% a 1,0% | acima de 1,0% |
+| Peças divergentes por 1.000 | até **1,0** (99,9% das peças certas) | de 1,0 a 2,0 | acima de 2,0 |
+| **Índice composto** (situação principal) | erro até **1,42%** (índice de qualidade igual ou acima de **98,58**) | erro de 1,42% a 2,84% (índice de 97,16 a 98,58) | índice abaixo de 97,16 |
+
+* **Limites do semáforo:** verde até a meta; amarelo até **2 vezes** a meta; vermelho acima (`faixaAmarela`, padrão 2, vale para as quatro linhas).
+* **Índice composto:** erro = 0,4 × taxa de pedidos + 0,4 × taxa de linhas + 0,2 × taxa de peças. A meta do índice **não é um número solto**: é a mesma média ponderada das três metas, com os mesmos pesos (0,4 × 3% + 0,4 × 0,5% + 0,2 × 0,1% = 1,42%); se o administrador mudar uma meta ou um peso, a meta do índice acompanha.
+* **Amostra mínima:** menos de **30 pedidos conferidos** = "amostra insuficiente": sem semáforo, sem posição no ranking, com aviso na tela. 30 é o piso para **não mostrar** número solto, não para decidir: com 30 pedidos e nenhum erro, o limite superior do intervalo de Wilson (95%) ainda é de cerca de 11%. Por isso o semáforo só é marcado como **confirmado** quando o intervalo de confiança do índice inteiro fica acima da meta, e a tela sempre mostra o intervalo. Para decisões sobre pessoas, a recomendação é olhar pelo menos 4 semanas e 100 pedidos por separador (recomendação; o sistema só impõe o piso de 30).
+* **Período curto:** com menos de **5 dias com conferência** no período, a tela avisa que o semáforo é apenas indicativo, mesmo que haja 30 pedidos (conferir 40 pedidos em um único dia reflete o turno e o tipo de pedido daquele dia). O período padrão é de 30 dias corridos, o que pede ao menos uma conferência regular por semana.
+
+### Justificativa
+1. **Linhas (0,5%)**: é o ponto de encontro das referências de mercado: 99,5% é a mediana citada na pesquisa WERC/DC Velocity de 2013 (mais de 500 empresas), é o patamar dos "melhores" em guias de 3PL, e 99% é o piso de uma operação bem conduzida; erro de picking acima de 0,5% é tratado como problema de processo. A faixa amarela (até 1,0%) corresponde a esse piso de 99%; acima disso é vermelho.
+2. **Pedidos (3%)**: a taxa por pedido depende do tamanho do pedido. Com erros independentes, a chance de um pedido de L linhas ter ao menos um erro é 1 − (1 − p)^L. Com 99,5% por linha: **1,5%** (3 linhas, a mediana), **3,0%** (6 linhas), **4,4%** (9 linhas, a média) e 12,7% (27 linhas, o percentil 90). Com 99% por linha: 3,0%, 5,9%, 8,7% e 23,8%. A meta de **3%** equivale a 99,5% por linha em pedidos de 6 linhas, e o limite amarelo de **6%** a 99% por linha no mesmo tamanho. A meta anterior (1% de pedidos) só seria cumprida com cerca de 99,9% por linha em pedidos médios, nível de "classe mundial" que nenhuma operação manual com muitas linhas alcança no começo da medição: manteria todos no vermelho e a cor deixaria de informar.
+3. **Peças (1 por 1.000)**: o erro costuma afetar poucas unidades de uma linha com muitas unidades; 99,9% das peças certas é a ponta alta das faixas publicadas para picking com leitura de código de barras. Nenhuma das fontes consultadas traz meta por peça: este valor é uma convenção adotada, a revisar com os dados reais.
+4. **Revisão**: após 4 semanas de conferência regular, comparar o resultado real com as metas e ajustar (por exemplo, apertar a meta de pedidos para 2% se a operação ficar sempre no verde). Primeiras semanas: cobertura da conferência (pedidos conferidos ÷ separados) é mais importante que o semáforo, porque taxa calculada sobre uma parte pequena do total não representa o todo.
+5. **Quem tinha a configuração anterior**: o padrão anterior era 1% de pedidos (sem meta própria de linhas e peças) e o semáforo vinha só dos pedidos. Configuração salva com exatamente esses valores e sem a marca de versão das metas passa ao padrão novo; qualquer outro valor gravado pelo administrador é mantido.
+
+### Fontes (consultadas em 02/12/2026; a unidade de medida nem sempre é informada)
+* Cisco-Eagle, "Order Picking Error Rates: What's Acceptable?": mediana de 99,5% de acurácia na pesquisa WERC/DC Velocity 2013 (mais de 500 empresas); 100% é inalcançável por muito tempo. https://www.cisco-eagle.com/blog/2014/11/05/order-picking-error-rates-whats-acceptable/
+* Extensiv, "10 picking accuracy metrics 3PLs should track in WMS": melhores a 99,5% ou mais, piso de 99% para uma operação bem conduzida; taxa de erro de picking (mispick) acima de 0,5% tratada como problema de processo ou etiquetagem. https://www.extensiv.com/blog/10-picking-accuracy-metrics-3pls-should-track-in-wms
+* Racklify, "Order Accuracy Benchmarks": faixas observadas de 99,5% a 99,9% (e-commerce de uma linha por pedido, com código de barras) e de 99,0% a 99,8% (e-commerce ou omnicanal com várias linhas); a página reforça que a definição de medida muda o número. https://racklify.com/encyclopedia/order-accuracy-benchmarks-what-good-looks-like-for-e-commerce-and-b2b-fulfillment/
+* BEUMER Group, glossário "Order fulfilment accuracy": 96% a 98% é desempenho forte na maioria dos armazéns (medida por pedido); operações líderes buscam 99,5% ou mais. https://www.beumergroup.com/knowledge/wd/glossary-warehouse-distribution/glossary-order-fulfilment-accuracy/
+* Limite desta pesquisa: as fontes são guias de mercado, não normas; o patamar de 99,9% aparece como ponta alta das faixas, não como "classe mundial" definido por uma fonte. A conversão de linha para pedido é cálculo próprio (probabilidade de ao menos um erro entre L linhas independentes), que subestima o erro real quando os erros se agrupam em pedidos difíceis.

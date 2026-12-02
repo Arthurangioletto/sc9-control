@@ -140,14 +140,13 @@ module.exports = function criar(d) {
           const existentes = new Set((await d.carregarUsuarios(false)).map((u) => u.usuario));
           const falta = logins.filter((l) => !existentes.has(l));
           if (falta.length) { d.sendJson(res, 400, { error: 'Usuário inexistente: ' + falta.join(', ') }); return true; }
-          await d.alterarUsuarios(async (users) => {
-            for (const u of users) {
-              const tem = (u.perfis || []).includes(PERFIL), quer = logins.includes(u.usuario);
-              if (quer && !tem) u.perfis = (u.perfis || []).concat(PERFIL);
-              if (!quer && tem) { u.perfis = u.perfis.filter((p) => p !== PERFIL); if (!u.perfis.length) u.perfis = ['controle0201']; }
-            }
-            return users;
-          });
+          // cada concessão/retirada passa pelo mesmo caminho do painel único (valida, preserva as demais telas e grava na auditoria)
+          for (const u of await d.carregarUsuarios(true)) {
+            const tem = (u.perfis || []).includes(PERFIL), quer = logins.includes(u.usuario);
+            if (tem === quer || (quer && u.ativo === false && !tem)) continue;
+            const r = await d.alterarPerfilQualidade({ login: u.usuario, perfil: PERFIL, quer, por: sess.nome || sess.usuario, origem: 'aba Distribuição' });
+            if (!r.ok) { d.sendJson(res, r.status, { error: r.error }); return true; }
+          }
           const lista = (await d.carregarUsuarios(true)).map((u) => ({ usuario: u.usuario, nome: u.nome, ativo: u.ativo !== false, tem: (u.perfis || []).includes(PERFIL) }));
           d.sendJson(res, 200, { ok: true, usuarios: lista }); return true;
         }

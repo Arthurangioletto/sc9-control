@@ -1,6 +1,6 @@
 # Distribuição de pedidos por separador: análise e parecer
 
-Pedido do líder logístico: bipar todos os pedidos do dia, escolher os separadores presentes e dividir os pedidos entre eles, de forma equilibrada (peças, linhas e prioridade), vinculando cada pedido a um separador para responder "com quem está o pedido?". Tudo precisa sair até as 16h. Uso e regras: seção "Distribuição de pedidos por separador" do README.
+Pedido do líder logístico: bipar todos os pedidos do dia, escolher os separadores presentes e dividir os pedidos entre eles, de forma equilibrada (peças, linhas e prioridade), vinculando cada pedido a um separador para responder "com quem está o pedido?". Os grupos com urgência (Retira, Brasil e São Paulo) precisam sair até as 18h. Uso e regras: seção "Distribuição de pedidos por separador" do README.
 
 ## 1. Onde encaixa
 
@@ -21,7 +21,9 @@ A única informação nova é o **vínculo** pedido → separador, gravado em ar
 
 ## 3. Grupos de prioridade e prazo
 
-Ordem de urgência (do Arthur): Retira 04, Retira 02, Retira 03, Brasil, São Paulo; demais ("outros") por último. Prazo de saída padrão: **16:00 para todos**, configurável por grupo. O código existente usa 17:00 para Brasil e São Paulo; o prazo de 16:00 é a leitura do pedido do Arthur e fica como decisão dele.
+Ordem de urgência (do Arthur): Retira 04, Retira 02, Retira 03, Brasil, São Paulo; demais ("outros") por último.
+
+**Corte (decisão do Arthur: "apenas os Retira, Brasil e SP às 18").** Leitura adotada: **somente** Retira (02, 03 e 04), Brasil e São Paulo têm corte de saída, às **18:00**; os demais grupos (inclusive Retira 01 e transportadoras comuns) **não têm corte de horário** na Distribuição: entram depois, na ordem normal de prioridade, sem urgência por horário e sem alerta de "perto do corte". Cada grupo é editável pelo administrador na aba Capacidade e histórico (hora própria ou caixa "Sem corte"), com histórico da alteração. A leitura alternativa ("só estes têm saída às 18h e os outros também têm algum corte") se resolve na mesma tela, sem mudar código. Configuração gravada com os cortes da primeira versão (16:00 para todos, nunca editados) passa ao padrão novo; escolha diferente do administrador é mantida. O corte da Saída p/ Expedição e do painel "Em risco hoje" (16h para Retira 02, 03 e 04; 17h para Brasil e São Paulo) é outro assunto e **não foi alterado**.
 
 ## 4. Algoritmo
 
@@ -41,7 +43,8 @@ Padrão = média do **top 3** de produção diária (peças e linhas separadas),
 - **1.115 peças/dia** (teto 1.227) e **263 linhas/dia** (teto 290) para todos, no padrão. A média de todos os separadores é 410 peças e 104 linhas por dia.
 - O chute inicial (800 peças, 350 linhas) ficou só como valor de partida sem histórico: peças subestimava o topo, linhas superestimava (ninguém passa de 346 linhas/dia).
 - Peças e linhas **não andam juntas** (quem lidera em peças é 7º em linhas): por isso são duas restrições separadas, com ranking e top 3 próprios. O ranking completo está no README e na aba "Capacidade e histórico".
-- Cuidado de leitura: o top 3 mostra o que os melhores fazem, não o que todos conseguem. A média de todos (410 peças) é um terço disso. O padrão de "todos iguais ao top 3" só é razoável com a opção de ajustar a capacidade por pessoa, que existe, e com o acompanhamento do "planejado × feito".
+- **Decisão confirmada pelo Arthur: "top 3 para todos"** (média dos 3 que mais separam, em peças e em linhas) é o padrão de todos os separadores, com o botão "Recalcular pelo histórico". Capacidade individual não é padrão: continua existindo apenas como ajuste manual opcional por pessoa.
+- Cuidado de leitura: o top 3 mostra o que os melhores fazem, não o que todos conseguem. A média de todos (410 peças) é um terço disso. O acompanhamento do "planejado × feito" mostra rápido se o padrão está alto demais.
 
 ## 6. Parecer de viabilidade
 
@@ -50,7 +53,7 @@ Padrão = média do **top 3** de produção diária (peças e linhas separadas),
 Ganhos esperados
 - Responde "com quem está o pedido?" (hoje só se sabe quem separou depois de separado).
 - Tira da cabeça do líder a divisão manual e dá critério igual para todos (peças, linhas e prioridade).
-- Avisa cedo o que não vai fechar até as 16h (carga acima da capacidade, pedido perto do prazo sem separador).
+- Avisa cedo o que não vai fechar até as 18h nos grupos com corte (carga acima da capacidade, pedido perto do prazo sem separador).
 
 Riscos e como foram tratados
 - **Capacidade irreal** gera distribuição injusta: padrão calculado do histórico, ajuste por pessoa, aceite explícito para passar do teto.
@@ -63,11 +66,11 @@ Riscos e como foram tratados
 O que medir nas duas primeiras semanas
 1. % de pedidos do dia com vínculo (meta: perto de 100%).
 2. Planejado × feito por separador: quanto o plano foi seguido e quanto foi remanejado (reatribuições no histórico).
-3. % de pedidos saídos até 16h por grupo, antes e depois.
+3. % de pedidos saídos até 18h por grupo com corte, antes e depois.
 4. Pedidos "não alocados" e quantas vezes o líder aceitou estouro de capacidade (indica capacidade mal calibrada).
 5. Divergência entre a capacidade do padrão e o que cada pessoa realmente fez, para ajustar por pessoa.
 
-Decisões que dependem do Arthur
-1. Prazo de 16:00 para todos os grupos (hoje o código usa 17:00 para Brasil e São Paulo)?
-2. Capacidade final: manter o top 3 para todos ou usar a capacidade própria de cada pessoa?
-3. Quem recebe o perfil `distribuicao` além do administrador?
+Decisões do Arthur (respondidas)
+1. **Corte:** apenas Retira, Brasil e São Paulo, às 18:00; os demais sem corte de horário (seção 3).
+2. **Capacidade:** top 3 para todos, com "Recalcular pelo histórico" (seção 5).
+3. **Quem acessa o perfil `distribuicao`:** proposta implementada e documentada: painel único do administrador, padrão sugerido "liderança da expedição/separação + administrador", vendedora nunca, concessão e retirada na auditoria (ver `docs/erros-separacao-analise.md`, seção 6).

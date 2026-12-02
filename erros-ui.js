@@ -22,6 +22,8 @@
   const SEMAFORO = { verde: ['Dentro da meta', 'verde'], amarelo: ['Atenção', 'amarelo'], vermelho: ['Acima da meta', 'vermelho'], insuficiente: ['Amostra insuficiente', 'cinza'] };
   const TEND = { melhorando: ['Melhorando', 'verde'], piorando: ['Piorando', 'vermelho'], estavel: ['Estável', 'cinza'], sem_base: ['Sem base', 'cinza'] };
   const nomeTipo = (t) => K.TIPO_NOME[t] || t;
+  // Nome de separador só para liderança (acesso "Ocorrências") e administrador: quem apenas confere não o vê (o servidor também não o envia).
+  const veSeparador = () => Boolean(est.eu && est.eu.papeis && est.eu.papeis.verSeparador);
 
   /* ---------- rede ---------- */
   async function api(url, corpo) {
@@ -167,10 +169,10 @@
         h('td', { 'data-rotulo': 'Descrição', class: 'er-desc', text: l.descricao || '—' }),
         h('td', { 'data-rotulo': 'Quantidade', class: 'num', text: int(l.qt) }),
         h('td', { 'data-rotulo': 'Lote' }, l.lote ? h('span', { class: 'er-lote', text: l.lote }) : h('span', { class: 'mudo', text: 'sem lote' })),
-        h('td', { 'data-rotulo': 'Separador', class: 'er-sep', text: l.separador || 'Sem separador' })));
-      if (marcada) rows.push(h('tr', { class: 'er-detalhe' }, h('td', { colspan: '7' }, h('ul', null, erros.map((e) => h('li', { text: nomeTipo(e.tipo) + ' · ' + int(e.qt) + ' pç' + (e.obs ? ' · ' + e.obs : '') }))))));
+        veSeparador() ? h('td', { 'data-rotulo': 'Separador', class: 'er-sep', text: l.separador || 'Sem separador' }) : null));
+      if (marcada) rows.push(h('tr', { class: 'er-detalhe' }, h('td', { colspan: veSeparador() ? '7' : '6' }, h('ul', null, erros.map((e) => h('li', { text: nomeTipo(e.tipo) + ' · ' + int(e.qt) + ' pç' + (e.obs ? ' · ' + e.obs : '') }))))));
     }
-    return h('div', { class: 'tabela-rolagem' }, h('table', { class: 'er-itens', 'aria-label': 'Itens do pedido ' + v.pedido.pedido }, h('thead', null, h('tr', null, ['Erro', 'Linha', 'Produto', 'Descrição', 'Qtd', 'Lote', 'Separador'].map((t, i) => h('th', { scope: 'col', class: i === 1 || i === 4 ? 'num' : null, text: t })))), h('tbody', null, rows)));
+    return h('div', { class: 'tabela-rolagem' }, h('table', { class: 'er-itens', 'aria-label': 'Itens do pedido ' + v.pedido.pedido }, h('thead', null, h('tr', null, ['Erro', 'Linha', 'Produto', 'Descrição', 'Qtd', 'Lote'].concat(veSeparador() ? ['Separador'] : []).map((t, i) => h('th', { scope: 'col', class: i === 1 || i === 4 ? 'num' : null, text: t })))), h('tbody', null, rows)));
   }
   const fato = (rot, val) => h('div', { class: (val || '').length > 34 ? 'largo' : null }, h('span', { text: rot }), h('b', { text: val || '—' }));
   const horaBr = (iso) => (iso ? C.dataHora(iso) : '');
@@ -184,8 +186,8 @@
       h('div', { class: 'er-fatos' },
         fato('Cliente', p.cliente), fato('Armazém', p.armazens.join(', ')), fato('Linhas', String(p.totalLinhas)), fato('Peças', int(p.totalPecas)),
         fato('Conferente no SC9', p.conferentesSC9.join(', ')), fato('Fim do pick', horaBr(p.fimPick) || 'não registrado'),
-        fato('Separador(es)', p.separadores.map((s) => s.nome + (p.separadores.length > 1 ? ' (' + s.linhas + ' linha' + (s.linhas === 1 ? '' : 's') + ')' : '')).join(' · ')),
-        v.designado ? fato('Separador designado (Distribuição)', v.designado.nome) : null,
+        veSeparador() ? fato('Separador(es)', p.separadores.map((s) => s.nome + (p.separadores.length > 1 ? ' (' + s.linhas + ' linha' + (s.linhas === 1 ? '' : 's') + ')' : '')).join(' · ')) : null,
+        veSeparador() && v.designado ? fato('Separador designado (Distribuição)', v.designado.nome) : null,
         fato('Saída p/ Expedição', v.desceu ? horaBr(v.desceu.em) + (v.desceu.por ? ' · ' + v.desceu.por : '') : 'ainda não registrada')),
       v.permissoes.descer ? h('div', null, h('button', { class: 'btn peq', type: 'button', onclick: registrarDescida }, ic('caixaEntrada'), 'Registrar descida para a expedição')) : null);
   }
@@ -216,7 +218,7 @@
 
   /* ---------- histórico do pedido (SC9) ---------- */
   function blocoHistorico(ped, aberto) {
-    const det = h('details', { class: 'er-det' }, h('summary', { text: 'Histórico do pedido no SC9 (separador, conferente e horários)' }));
+    const det = h('details', { class: 'er-det' }, h('summary', { text: veSeparador() ? 'Histórico do pedido no SC9 (separador, conferente e horários)' : 'Histórico do pedido no SC9 (conferente e horários)' }));
     const corpo = h('div', { class: 'er-hist' }, h('p', { class: 'mudo', text: 'Carregando…' }));
     let carregado = false;
     const carregar = async () => {
@@ -234,8 +236,8 @@
     const e = j.etapas.map((x) => h('li', { class: x.estado === 'feita' ? 'feita' : x.estado === 'atual' ? 'atual' : '' }, h('b', { text: x.titulo }), h('span', { text: x.estado === 'feita' ? quando(x) : x.estado === 'atual' ? 'etapa atual' : 'pendente' })));
     if (j.saida) e.push(h('li', { class: 'feita' }, h('b', { text: 'Saída p/ Expedição' }), h('span', { text: C.dataHora(j.saida.em) + (j.saida.por ? ' · ' + j.saida.por : '') })));
     const t = h('div', { class: 'tabela-rolagem' }, h('table', { class: 'er-tabela er-tabela-cartoes', 'aria-label': 'Linhas do pedido e quem as processou' },
-      h('thead', null, h('tr', null, ['Linha', 'Produto', 'Qtd', 'Lote', 'Separador', 'Início do pick', 'Fim do pick', 'Conferente', 'Fim da conferência'].map((x) => h('th', { text: x })))),
-      h('tbody', null, j.linhas.map((l) => h('tr', null, [['Linha', String(l.n)], ['Produto', l.produto + (l.descricao ? ' · ' + l.descricao : '')], ['Qtd', int(l.qt)], ['Lote', l.lote || '—'], ['Separador', l.separador || 'Sem separador'], ['Início do pick', horaBr(l.inicioPick) || '—'], ['Fim do pick', horaBr(l.fimPick) || '—'], ['Conferente', l.conferente || '—'], ['Fim da conferência', horaBr(l.fimConf) || '—']].map(([r, x]) => h('td', { 'data-rotulo': r, text: x })))))));
+      h('thead', null, h('tr', null, ['Linha', 'Produto', 'Qtd', 'Lote'].concat(veSeparador() ? ['Separador'] : [], ['Início do pick', 'Fim do pick', 'Conferente', 'Fim da conferência']).map((x) => h('th', { text: x })))),
+      h('tbody', null, j.linhas.map((l) => h('tr', null, [['Linha', String(l.n)], ['Produto', l.produto + (l.descricao ? ' · ' + l.descricao : '')], ['Qtd', int(l.qt)], ['Lote', l.lote || '—']].concat(veSeparador() ? [['Separador', l.separador || 'Sem separador']] : [], [['Início do pick', horaBr(l.inicioPick) || '—'], ['Fim do pick', horaBr(l.fimPick) || '—'], ['Conferente', l.conferente || '—'], ['Fim da conferência', horaBr(l.fimConf) || '—']]).map(([r, x]) => h('td', { 'data-rotulo': r, text: x })))))));
     const out = [h('p', { class: 'er-nota', text: 'Base SC9 de ' + (j.atualizadoEm ? C.dataHora(j.atualizadoEm) : 'data não informada') + '. Número da linha = ordem em que a linha aparece na base.' }), h('ul', { class: 'er-etapas' }, e), t];
     if (j.conferenciaErros) { const r = j.conferenciaErros; out.push(h('p', { class: 'er-nota', text: 'Conferência de erros: ' + (r.conferente.nome || r.conferente.usuario) + ' em ' + C.dataHora(r.em) + ' · ' + (r.resultado === 'com_erros' ? 'com erros' : 'sem erros') + '.' })); }
     return out;
@@ -321,17 +323,18 @@
     const g = d.geral, sm = SEMAFORO[g.semaforo], cob = g.cobertura;
     const partes = [];
     if (g.amostraPequena) partes.push(h('div', { class: 'aviso', role: 'status' }, ic('alerta'), 'Amostra pequena: ' + g.pedidos + (g.pedidos === 1 ? ' pedido conferido' : ' pedidos conferidos') + ' no período (mínimo de ' + g.amostraMinima + '). Os percentuais abaixo têm margem de erro grande e não entram em ranking nem em semáforo.'));
+    if (!g.amostraPequena && g.periodoCurto) partes.push(h('div', { class: 'aviso', role: 'status' }, ic('alerta'), 'Período curto: só ' + g.diasComConferencia + (g.diasComConferencia === 1 ? ' dia' : ' dias') + ' com conferência (menos de ' + g.periodoCurtoDias + '). O semáforo é apenas indicativo; para avaliar pessoas, use pelo menos 4 semanas de conferência.'));
     if (cob && cob.baixa) partes.push(h('div', { class: 'aviso', role: 'status' }, ic('alerta'), 'Cobertura baixa: só ' + pct(cob.taxa, 0) + ' dos pedidos separados no período foram conferidos nesta aba. Taxas calculadas sobre uma parte pequena podem não representar o todo.'));
     partes.push(h('div', { class: 'er-kpis' },
       kpi('Pedidos conferidos', int(g.pedidos), 'Linhas: ' + int(g.linhas) + ' · peças: ' + int(g.pecas)),
-      kpi('Pedidos com erro', pct(g.taxaPedidos), g.pedidosComErro + ' de ' + g.pedidos + ' ' + faixa(g.icPedidos) + ' · meta ' + dec(g.metaPedidos) + '%', sm[1]),
-      kpi('Linhas com erro', pct(g.taxaLinhas, 2), g.linhasComErro + ' de ' + g.linhas + ' linhas ' + faixa(g.icLinhas)),
-      kpi('Peças divergentes por 1.000', dec(g.pecasPorMil), int(g.pecasDivergentes) + ' de ' + int(g.pecas) + ' peças conferidas'),
+      kpi('Pedidos com erro', pct(g.taxaPedidos), g.pedidosComErro + ' de ' + g.pedidos + ' ' + faixa(g.icPedidos) + ' · meta ' + dec(g.metaPedidos) + '%', SEMAFORO[g.semaforos.pedidos][1]),
+      kpi('Linhas com erro', pct(g.taxaLinhas, 2), g.linhasComErro + ' de ' + g.linhas + ' linhas ' + faixa(g.icLinhas) + ' · meta ' + dec(g.metaLinhas, 2) + '%', SEMAFORO[g.semaforos.linhas][1]),
+      kpi('Peças divergentes por 1.000', dec(g.pecasPorMil), int(g.pecasDivergentes) + ' de ' + int(g.pecas) + ' peças conferidas · meta ' + dec(g.metaPecasPorMil) + ' por 1.000', SEMAFORO[g.semaforos.pecas][1]),
       kpi('Acurácia', pct(g.acuracia, 2), 'Pedidos perfeitos: ' + pct(g.pedidosPerfeitosPct)),
       kpi('Erros por 100 pedidos', dec(g.errosPor100Pedidos), g.erros + ' erros registrados'),
-      kpi('Índice de qualidade', g.indiceQualidade == null ? '—' : dec(g.indiceQualidade, 1), g.icIndice ? '[' + dec(g.icIndice.lo, 1) + '–' + dec(g.icIndice.hi, 1) + '] · pesos ' + d.config.pesos.pedidos + '/' + d.config.pesos.linhas + '/' + d.config.pesos.pecas + ' (pedidos/linhas/peças)' : ''),
+      kpi('Índice de qualidade', g.indiceQualidade == null ? '—' : dec(g.indiceQualidade, 1), g.icIndice ? '[' + dec(g.icIndice.lo, 1) + '–' + dec(g.icIndice.hi, 1) + '] · pesos ' + d.config.pesos.pedidos + '/' + d.config.pesos.linhas + '/' + d.config.pesos.pecas + ' (pedidos/linhas/peças) · meta ' + dec(g.metaIndiceQualidade, 2) : 'Meta ' + dec(g.metaIndiceQualidade, 2), sm[1]),
       kpi('Cobertura da conferência', cob && cob.taxa != null ? pct(cob.taxa, 0) : '—', cob && !cob.semBase ? cob.conferidos + ' conferidos de ' + cob.separados + ' separados no SC9' : 'Sem base SC9 para comparar', cob && cob.baixa ? 'amarelo' : null),
-      h('div', { class: 'er-kpi ' + sm[1] }, h('span', { class: 'rot', text: 'Situação frente à meta' }), h('div', null, C.selo(sm[0], sm[1])), h('small', { text: g.semaforo === 'insuficiente' ? 'Menos de ' + g.amostraMinima + ' pedidos conferidos.' : g.conclusivo ? 'Confirmado: o intervalo inteiro está acima da meta.' : g.semaforo === 'verde' ? 'Taxa de pedidos com erro até a meta.' : 'A margem de erro ainda alcança a meta; acompanhe a tendência.' }))));
+      h('div', { class: 'er-kpi ' + sm[1] }, h('span', { class: 'rot', text: 'Situação frente à meta (índice composto)' }), h('div', null, C.selo(sm[0], sm[1])), h('small', { text: g.semaforo === 'insuficiente' ? 'Menos de ' + g.amostraMinima + ' pedidos conferidos.' : g.conclusivo ? 'Confirmado: o intervalo inteiro está acima da meta.' : g.semaforo === 'verde' ? 'Índice de qualidade igual ou acima de ' + dec(g.metaIndiceQualidade, 2) + ' (meta composta).' : 'A margem de erro ainda alcança a meta; acompanhe a tendência.' }))));
     return h('section', { class: 'card', style: 'display:grid;gap:14px', 'aria-label': 'Resumo do período' }, h('div', { class: 'card-titulo' }, h('h3', { text: 'Resumo · ' + dataBr(d.periodo.de) + ' a ' + dataBr(d.periodo.ate) }), g.tendencia ? C.selo('Tendência (30 dias): ' + TEND[g.tendencia.direcao][0], TEND[g.tendencia.direcao][1]) : null), partes);
   }
   const td = (rot, conteudo, cls) => h('td', { 'data-rotulo': rot, class: cls || null }, conteudo);
@@ -438,16 +441,19 @@
     if (est.cfgErro) partes.push(h('div', { class: 'erro', role: 'alert' }, ic('alerta'), est.cfgErro));
     if (!cfg) return partes;
     const campo = (id, rot, v, extra, dica) => h('div', null, h('label', { class: 'rotulo', for: id, text: rot }), h('input', Object.assign({ id, class: 'entrada', type: 'number', step: 'any', inputmode: 'decimal', value: String(v), disabled: editar ? null : true }, extra || {})), dica ? h('p', { class: 'dica', text: dica }) : null);
-    const form = h('form', { class: 'form', onsubmit: (ev) => { ev.preventDefault(); const g = (id) => root.document.getElementById(id).value; salvarConfig({ metaPedidos: g('c-meta'), faixaAmarela: g('c-faixa'), amostraMinima: g('c-amostra'), pesos: { pedidos: g('c-p1'), linhas: g('c-p2'), pecas: g('c-p3') } }); } },
-      h('div', { class: 'er-filtros' }, campo('c-meta', 'Meta: pedidos com erro (%)', cfg.metaPedidos, { min: '0.01', max: '50' }, 'Padrão 1,0%. Até a meta = verde.'), campo('c-faixa', 'Faixa de atenção (× a meta)', cfg.faixaAmarela, { min: '1', max: '10' }, 'Padrão 2×: entre a meta e o dobro dela = amarelo; acima = vermelho.'), campo('c-amostra', 'Amostra mínima (pedidos)', cfg.amostraMinima, { min: '1', max: '500', step: '1' }, 'Padrão 30. Abaixo disso aparece "amostra insuficiente" e a pessoa fica fora do ranking.')),
+    const form = h('form', { class: 'form', onsubmit: (ev) => { ev.preventDefault(); const g = (id) => root.document.getElementById(id).value; salvarConfig({ metaPedidos: g('c-meta'), metaLinhas: g('c-metal'), metaPecasPorMil: g('c-metac'), faixaAmarela: g('c-faixa'), amostraMinima: g('c-amostra'), pesos: { pedidos: g('c-p1'), linhas: g('c-p2'), pecas: g('c-p3') } }); } },
+      h('div', { class: 'er-filtros' }, campo('c-meta', 'Meta: pedidos com erro (%)', cfg.metaPedidos, { min: '0.01', max: '50' }, 'Padrão 3,0%. Até a meta = verde.'), campo('c-metal', 'Meta: linhas com erro (%)', cfg.metaLinhas, { min: '0.01', max: '50' }, 'Padrão 0,5% (99,5% das linhas certas).'), campo('c-metac', 'Meta: peças divergentes (por 1.000)', cfg.metaPecasPorMil, { min: '0.01', max: '500' }, 'Padrão 1,0 por 1.000 (99,9% das peças certas).'), campo('c-faixa', 'Faixa de atenção (× a meta)', cfg.faixaAmarela, { min: '1', max: '10' }, 'Padrão 2×: entre a meta e o dobro dela = amarelo; acima = vermelho. Vale para as três metas e para o índice composto.'), campo('c-amostra', 'Amostra mínima (pedidos)', cfg.amostraMinima, { min: '1', max: '500', step: '1' }, 'Padrão 30. Abaixo disso aparece "amostra insuficiente" e a pessoa fica fora do ranking.')),
       h('div', null, h('p', { class: 'rotulo', text: 'Pesos do índice de qualidade (em %, são normalizados para somar 100)' }), h('div', { class: 'er-pesos' }, campo('c-p1', 'Taxa de pedidos com erro', cfg.pesos.pedidos), campo('c-p2', 'Taxa de linhas com erro', cfg.pesos.linhas), campo('c-p3', 'Peças divergentes', cfg.pesos.pecas))),
-      editar ? h('div', null, h('button', { class: 'btn primario', type: 'submit', text: 'Salvar configuração' })) : h('p', { class: 'er-nota', text: 'Somente o administrador altera a meta, os pesos e a amostra mínima.' }),
+      editar ? h('div', null, h('button', { class: 'btn primario', type: 'submit', text: 'Salvar configuração' })) : h('p', { class: 'er-nota', text: 'Somente o administrador altera as metas, os pesos e a amostra mínima. A meta do índice composto é a média ponderada das três metas, com os pesos acima.' }),
       est.cfgOk ? h('div', { class: 'ok', role: 'status' }, ic('okCirculo'), est.cfgOk) : null);
-    partes.push(h('section', { class: 'card', 'aria-label': 'Meta e pesos' }, h('div', { class: 'card-titulo' }, h('h3', { text: 'Meta, pesos e amostra mínima' }), C.selo('Versão ' + cfg.versao, 'azul')), form));
+    partes.push(h('section', { class: 'card', 'aria-label': 'Meta e pesos' }, h('div', { class: 'card-titulo' }, h('h3', { text: 'Metas, semáforo, pesos e amostra mínima' }), C.selo('Versão ' + cfg.versao, 'azul')), form));
     if (est.config.alteracoes.length) partes.push(h('section', { class: 'card', 'aria-label': 'Alterações' }, h('h3', { text: 'Histórico de alterações' }), h('ul', { class: 'er-ajustes', style: 'margin-top:10px' }, est.config.alteracoes.map((a) => h('li', null, h('b', { text: 'Versão ' + a.versao + ' · ' + a.por + ' · ' + C.dataBR(a.em) + ' às ' + C.horaBR(a.em) }), a.texto)))));
     if (est.eu.papeis.config) {
+      if (root.SC9AcessosQualidade) partes.push(root.SC9AcessosQualidade.secao());
+      else {
       partes.push(h('section', { class: 'card er-acessos', 'aria-label': 'Quem registra conferências' }, h('h3', { text: 'Quem registra conferências' }), h('p', { class: 'er-nota', text: 'Marque as pessoas que conferem os pedidos e vão bipar nesta aba. Cada uma entra com o próprio usuário do SC9. Quem tem o acesso "Ocorrências" vê o painel de qualidade.' }),
         est.acessos ? est.acessos.map((u) => h('label', { class: 'linha' }, h('input', { type: 'checkbox', checked: u.conferente || null, onchange: (ev) => alternarAcesso(u.usuario, ev.target.checked) }), h('span', null, h('b', { text: u.nome }), h('span', { class: 'mudo peq', text: ' · ' + u.usuario })))) : h('p', { class: 'mudo', text: 'Carregando…' })));
+      }
     }
     return partes;
   }

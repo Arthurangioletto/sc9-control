@@ -76,7 +76,10 @@ test('bipar: itens, lotes e separador de cada linha; avisos de pedido inexistent
     assert.equal((await g('abc')).status, 400);
     const r1 = await g('0345001'); assert.equal(r1.status, 200);
     const v = r1.data; assert.equal(v.estado, 'novo'); assert.equal(v.pedido.pedido, '345001'); assert.equal(v.pedido.totalLinhas, 3); assert.equal(v.pedido.totalPecas, 15);
-    assert.deepEqual(v.pedido.linhas.map((l) => [l.n, l.produto, l.lote, l.separador]), [[1, 'P1', 'L100', 'Sergio Carlos'], [2, 'P2', 'L200', 'Bia Lima'], [3, 'P3', 'L300', '']]);
+    assert.deepEqual(v.pedido.linhas.map((l) => [l.n, l.produto, l.lote, l.separador]), [[1, 'P1', 'L100', ''], [2, 'P2', 'L200', ''], [3, 'P3', 'L300', '']], 'quem só confere não recebe o nome do separador');
+    assert.deepEqual(v.pedido.separadores, []); assert.equal(v.designado, null); assert.equal(v.separadorOculto, true); assert.ok(!/Sergio|Bia Lima/.test(r1.texto), 'o nome não aparece em lugar nenhum da resposta');
+    const vl = (await call('/api/erros/pedido?pedido=0345001', null, { cookie: admin })).data;
+    assert.deepEqual(vl.pedido.linhas.map((l) => l.separador), ['Sergio Carlos', 'Bia Lima', '']); assert.equal(vl.pedido.separadores.length, 3, 'administrador (e a liderança) vê o separador');
     assert.equal(v.pedido.linhas[0].descricao, 'Implante cônico 3,5'); assert.deepEqual(v.pedido.conferentesSC9, ['Carla Avelino']); assert.equal(v.pedido.separado, true);
     assert.ok(v.avisos.some((a) => /ainda não consta como descido/.test(a.texto)), 'aviso de que ainda não desceu'); assert.equal(v.desceu, null); assert.equal(v.permissoes.registrar, true); assert.equal(v.permissoes.descer, false);
     const et = r1.headers.get('etag'); assert.ok(et);
@@ -88,6 +91,10 @@ test('bipar: itens, lotes e separador de cada linha; avisos de pedido inexistent
     const nf = await g('555555'); assert.equal(nf.data.estado, 'nao_achado'); assert.match(nf.data.avisos[0].texto, /não encontrado/); assert.equal(nf.data.permissoes.registrar, false);
     const bq = await g('345099'); assert.equal(bq.data.estado, 'bloqueado'); assert.match(bq.data.avisos[0].texto, /bloqueado/i); assert.equal(bq.data.pedido.linhas, undefined, 'linhas bloqueadas ficam fora');
     assert.equal((await call('/api/erros/registrar', { pedido: '345099', resultado: 'sem_erros', marcacoes: [] }, { cookie: conf })).status, 404, 'não registra pedido bloqueado');
+    // histórico do pedido: o conferente vê conferente e horários, mas não o nome do separador; o administrador vê tudo
+    const hc = await call('/api/erros/historico?pedido=345001', null, { cookie: conf }); assert.equal(hc.status, 200);
+    assert.deepEqual(hc.data.linhas.map((l) => l.separador), ['', '', '']); assert.deepEqual(hc.data.separadores, []); assert.ok(!/Sergio|Bia Lima/.test(hc.texto)); assert.ok(hc.data.linhas[0].fimPick, 'horários continuam');
+    const ha = (await call('/api/erros/historico?pedido=345001', null, { cookie: admin })).data; assert.deepEqual(ha.linhas.map((l) => l.separador), ['Sergio Carlos', 'Bia Lima', '']);
     // administrador (que tem a Saída) pode registrar a descida pelo fluxo existente: o servidor informa
     assert.equal((await call('/api/erros/pedido?pedido=345003', null, { cookie: admin })).data.permissoes.descer, true);
   } finally { await fechar(); }
@@ -108,7 +115,8 @@ test('registro: sem erros, com erros, imutável (409) e ajuste append-only com j
     // o lote, o produto e o separador da linha vêm do SC9 (o que o cliente mandar a mais é ignorado)
     const ok = await reg({ pedido: ' 0345001', resultado: 'com_erros', assinatura: ass, lote: 'FALSO', marcacoes: [M(1, 'qtd_menos', 2, 'faltaram 2'), M(2, 'lote_errado', 1)] });
     assert.equal(ok.status, 200, ok.texto); const r = ok.data.registro;
-    assert.equal(r.resultado, 'com_erros'); assert.equal(r.conferente.usuario, 'conf.carla'); assert.equal(r.linhas[0].l, 'L100'); assert.equal(r.linhas[0].s, 'Sergio Carlos'); assert.equal(r.linhas[1].s, 'Bia Lima'); assert.equal(r.linhas[2].s, '');
+    assert.equal(r.resultado, 'com_erros'); assert.equal(r.conferente.usuario, 'conf.carla'); assert.equal(r.linhas[0].l, 'L100'); assert.equal(r.linhas[0].s, '', 'a resposta ao conferente não traz o separador'); assert.ok(!/Sergio|Bia Lima/.test(ok.texto));
+    const gravado = JSON.parse(fs.readFileSync(path.join(data, 'erros-separacao-' + hojeSP() + '.json'), 'utf8')).registros[0]; assert.deepEqual(gravado.linhas.map((l) => l.s), ['Sergio Carlos', 'Bia Lima', ''], 'o registro gravado guarda o separador da linha (o erro é atribuído a ele)');
     assert.equal(r.linhas[0].erros[0].qt, 2); assert.equal(r.dia, hojeSP()); assert.deepEqual(ok.data.hoje, { conferidos: 1, comErro: 1, erros: 2 });
     // imutável: segunda tentativa (do mesmo conferente ou de outro) devolve o registro existente
     const dup = await reg({ pedido: '345001', resultado: 'sem_erros', marcacoes: [] }, conf2); assert.equal(dup.status, 409); assert.equal(dup.data.codigo, 'ja_conferido'); assert.equal(dup.data.registro.conferente.usuario, 'conf.carla');
@@ -154,11 +162,11 @@ test('painel: ranking com amostra mínima, cobertura, ETag/304, filtros, lista d
     assert.equal((await reg('345001', 'com_erros', [M(1, 'qtd_menos', 3), M(2, 'produto_trocado', 4)])).status, 200); assert.equal((await reg('345003', 'sem_erros')).status, 200);
     const p = await call('/api/erros/painel?de=' + dia + '&ate=' + hojeSP(), null, { cookie: lider }); assert.equal(p.status, 200);
     const d = p.data; assert.equal(d.geral.pedidos, 37); assert.equal(d.geral.pedidosComErro, 2);
-    const ana = d.separadores.find((s) => s.nome === 'Ana Souza'); assert.equal(ana.pedidos, 35); assert.equal(ana.pedidosComErro, 1); assert.equal(ana.posicao, 1); assert.equal(ana.semaforo, 'vermelho', '1 em 35 = 2,9% > 2x a meta');
+    const ana = d.separadores.find((s) => s.nome === 'Ana Souza'); assert.equal(ana.pedidos, 35); assert.equal(ana.pedidosComErro, 1); assert.equal(ana.posicao, 1); assert.equal(ana.semaforos.pedidos, 'verde', '1 em 35 = 2,9%, dentro da meta de 3%'); assert.equal(d.config.metaPedidos, 3);
     assert.equal(d.separadores.find((s) => s.chave === 'sergio carlos').posicao, null, 'amostra insuficiente: fora do ranking');
     assert.ok(d.separadores.some((s) => s.nome === 'Sem separador')); assert.equal(d.conferentes.length, 2);
     assert.equal(d.geral.cobertura.separados, 6, 'pedidos com todas as linhas com fim de pick no SC9 (hoje)'); assert.equal(d.geral.cobertura.conferidos, 2, 'dos 6 separados, 2 já têm conferência (os pedidos antigos não estão na base)');
-    assert.ok(d.tipos.itens.some((t) => t.chave === 'qtd_menos')); assert.equal(d.config.metaPedidos, 1);
+    assert.ok(d.tipos.itens.some((t) => t.chave === 'qtd_menos')); assert.equal(d.config.metaPedidos, 3);
     // ETag: mesma consulta sem mudança = 304; um novo registro muda o corpo
     const url = '/api/erros/painel?de=' + dia + '&ate=' + hojeSP();
     const et = p.headers.get('etag'); assert.equal((await call(url, null, { cookie: lider, headers: { 'If-None-Match': et } })).status, 304);
@@ -184,12 +192,12 @@ test('configuração (versionada, só administrador), acessos de conferência e 
   const { call, admin, equipe, fechar, data } = await subir();
   try {
     const lider = await equipe('lider.x', ['ocorrencias']); await equipe('pessoa.nova', ['saida']);
-    const c0 = (await call('/api/erros/config', null, { cookie: lider })).data; assert.equal(c0.config.metaPedidos, 1); assert.deepEqual(c0.config.pesos, { pedidos: 40, linhas: 40, pecas: 20 }); assert.equal(c0.config.amostraMinima, 30); assert.equal(c0.config.versao, 0); assert.equal(c0.podeEditar, false);
+    const c0 = (await call('/api/erros/config', null, { cookie: lider })).data; assert.equal(c0.config.metaPedidos, 3); assert.equal(c0.config.metaLinhas, 0.5); assert.equal(c0.config.metaPecasPorMil, 1); assert.deepEqual(c0.config.pesos, { pedidos: 40, linhas: 40, pecas: 20 }); assert.equal(c0.config.amostraMinima, 30); assert.equal(c0.config.versao, 0); assert.equal(c0.podeEditar, false);
     assert.equal((await call('/api/erros/config', { metaPedidos: 0, faixaAmarela: 2, amostraMinima: 30, pesos: { pedidos: 40, linhas: 40, pecas: 20 } }, { cookie: admin })).status, 400);
     const novo = { metaPedidos: 1.5, faixaAmarela: 2, amostraMinima: 20, pesos: { pedidos: 50, linhas: 30, pecas: 20 }, versao: 0 };
     const s = await call('/api/erros/config', novo, { cookie: admin }); assert.equal(s.status, 200); assert.equal(s.data.config.versao, 1);
     assert.equal((await call('/api/erros/config', novo, { cookie: admin })).status, 409, 'versão velha: recusa e pede para recarregar');
-    const c1 = (await call('/api/erros/config', null, { cookie: lider })).data; assert.equal(c1.config.metaPedidos, 1.5); assert.equal(c1.config.amostraMinima, 20); assert.match(c1.alteracoes[0].texto, /meta de pedidos com erro 1% → 1,5%/); assert.equal(c1.alteracoes[0].por, 'Administrador');
+    const c1 = (await call('/api/erros/config', null, { cookie: lider })).data; assert.equal(c1.config.metaPedidos, 1.5); assert.equal(c1.config.amostraMinima, 20); assert.match(c1.alteracoes[0].texto, /meta de pedidos com erro 3% → 1,5%/); assert.equal(c1.alteracoes[0].por, 'Administrador');
     assert.equal(JSON.parse(fs.readFileSync(path.join(data, 'erros-separacao-config.json'), 'utf8')).versao, 1);
     // acessos: o administrador concede o perfil de conferência; editar as telas em "Acessos" não o remove
     const ac = (await call('/api/erros/acessos', null, { cookie: admin })).data.usuarios; assert.equal(ac.find((u) => u.usuario === 'pessoa.nova').conferente, false);
