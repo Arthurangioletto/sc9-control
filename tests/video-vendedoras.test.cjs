@@ -31,6 +31,20 @@ test('capitulos.json: campos, nomes seguros, ids únicos, arquivos existem, MP4 
   assert.ok(bytes <= 6 * 1024 * 1024, 'total ' + bytes);
 });
 
+test('versão 4 (#171): "Acompanhar um pedido" e "Retirada e prazo" dizem o que a tela mostra agora, e a lista bate com o roteiro', () => {
+  const roteiro = JSON.parse(ler('videos/fonte/roteiro.json')), porId = Object.fromEntries(manifesto.capitulos.map((c) => [c.id, c]));
+  assert.equal(manifesto.capitulos.length, 9);
+  for (const r of roteiro) { assert.equal(r.versao, 4, r.id); assert.deepEqual(porId[r.id].texto, r.cenas.map((c) => c.texto), 'transcrição = legenda de ' + r.id); assert.match(porId[r.id].arquivo, /-v4\.mp4$/); }
+  const a = porId.acompanhar.texto.join(' '), r = porId['retirada-e-prazo'].texto.join(' ');
+  assert.ok(!/oito etapas/.test(a), 'a tela tem 8 ou 9 etapas');
+  for (const t of ['número do pedido', 'em destaque', 'em ordem', 'verde', 'azul', 'cinza', 'O que significa cada etapa', 'fechamento do mês', 'a nota', 'Recebido', 'separado, conferido e despachado', 'Última atualização', 'Atualizar acompanhamento']) assert.ok(a.includes(t), t);
+  for (const t of ['Pronto para despacho', 'coleta da transportadora', '18h']) assert.ok(r.includes(t), t);
+  // os nomes ditos no vídeo existem na tela
+  const tela = ler('vendedoras.js') + ler('rastreio.js');
+  for (const t of ['Andamento do pedido', 'O que significa cada etapa', 'Última atualização', 'Atualizar acompanhamento', 'Nota fiscal emitida', 'Pronto para despacho']) assert.ok(tela.includes(t), t);
+  assert.match(ler('rastreio.js'), /A nota foi emitida ' \+ quandoFoi/);
+});
+
 test('Range: intervalos válidos, sufixo, fora do arquivo e cabeçalho estranho', () => {
   assert.deepEqual(intervalo('bytes=0-1', 100), { de: 0, ate: 1 });
   assert.deepEqual(intervalo('bytes=10-', 100), { de: 10, ate: 99 });
