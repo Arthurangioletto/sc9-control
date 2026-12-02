@@ -853,6 +853,51 @@ Novo objeto `prioridades-gestao.json` (prazos, responsáveis, últimas 100 alter
 ### O que ficou para depois
 E-mail, WhatsApp e rastreio de transportadora: **não ligados** (nada externo). Para plugar depois: `notificacoes()` em `gestao-servidor.js` já devolve cada evento (tipo, pedido, texto, destinatário lógico); basta um envio por canal autorizado ao gravar o evento em `aplicarGestao`. Próximos passos: tela para consultar o arquivo mensal (hoje só pela API), caixinha nativa do perfil `gestao_setor` na tela "Acessos" quando o `bundle.js` puder ser alterado, relatório CSV dos cinco tempos por setor, horas úteis (depende de o Arthur definir o expediente).
 
+## Distribuição de pedidos por separador (`/distribuicao.html`)
+
+O líder logístico bipa **todos** os pedidos do dia, escolhe quais separadores estão trabalhando e o sistema **divide** os pedidos entre eles, de forma equilibrada, e **vincula** cada pedido a um separador. Assim passa a ser possível responder "com quem está o pedido?". Análise completa e parecer de viabilidade: `docs/distribuicao-analise.md`.
+
+**Onde fica.** Página própria (`/distribuicao.html`), com login próprio, como o Fechamento do dia. Não há aba nova dentro do SC9, porque o `bundle.js` não é alterado (o teste de hash prova que o SC9 não muda). Há atalhos na Expedição (botão "Distribuição"), na Central de prioridades e na tela "Separador do dia".
+
+**Como usar (passo a passo)**
+1. Entrar em `/distribuicao.html`. A aba **Distribuir** abre com o campo de bipagem.
+2. Bipar (ou colar uma lista de) pedidos e apertar **Enter**. Cada pedido aparece com linhas, peças, grupo de prioridade, prazo de saída e o histórico (etapa em que está). Pedidos com problema aparecem com aviso: não encontrado, de outro armazém ou bloqueado (nunca são distribuídos); já separado, já despachado ou já vinculado (só entram se o líder marcar de propósito).
+3. Ao lado ficam todos os separadores, com a capacidade de cada um. Marcar quem está trabalhando hoje.
+4. **Ctrl+Enter** (ou "Distribuir") mostra a **prévia**: pedidos de cada separador, peças, linhas, % da capacidade, horário estimado de término e avisos. Dá para **mover** um pedido de um separador para outro. Nada é gravado ainda.
+5. **Confirmar vínculo** grava tudo de uma vez (ou nada). A aba **Fila de cada separador** mostra a lista de quem recebeu o quê, com copiar, imprimir e CSV, e o botão **Redistribuir os pedidos de X** (quando alguém faltou).
+6. O campo "Com quem está o pedido?" responde pelo número do pedido: separador de hoje, dias anteriores, reatribuições e histórico.
+
+**Como o equilíbrio é feito** (determinístico: mesma entrada, mesmo resultado; um pedido nunca é dividido)
+- Ordem de entrada: prazo de saída, depois prioridade do grupo (Retira 04, Retira 02, Retira 03, Brasil, São Paulo), depois pedidos maiores primeiro.
+- Cada pedido vai para o separador em que a carga relativa fica menor depois de recebê-lo. Carga relativa = média ponderada de peças ÷ capacidade em peças e linhas ÷ capacidade em linhas, mais uma parcela que equilibra os grupos de prioridade (ninguém fica só com Retira 04, por exemplo).
+- **Peças e linhas são duas restrições separadas**, cada uma com sua meta e seu teto. Pedido que não cabe vira "não alocado", com o motivo (`maior_que_capacidade` ou `sem_capacidade`) e uma sugestão (faltam cerca de N separadores, ou passar para o próximo dia útil). Para confirmar acima do teto é preciso marcar o aceite explicitamente.
+- Pedidos que já têm vínculo no dia contam como carga do separador.
+- Prazo de saída: **16:00 para todos os grupos** (configurável por grupo na aba "Capacidade e histórico"). O código existente do painel usa 17:00 para Brasil e São Paulo; aqui foi seguido o que o Arthur pediu (16h). Decisão dele manter ou separar.
+
+**Capacidade padrão, calculada do histórico real (não é chute)**
+- Base: a produção de todos os separadores, em peças e linhas por dia de separação (fim da separação), só armazém Cambuci, só dias úteis com produção, só dias completos (hoje fica de fora). Linhas com bloqueio de crédito/estoque diferente de vazio/10 são descartadas. Janela padrão: **30 dias úteis**.
+- Métrica: **média diária** de cada separador na janela (mínimo de 3 dias trabalhados para entrar no ranking). O ranking é feito separadamente por peças e por linhas.
+- **Padrão para todos = média do top 3** (peças e linhas, cada uma com o seu top 3). **Meta** = essa média; **teto** = **+10%** (documentado também como o melhor dia do top 3, mostrado ao lado para comparação).
+- Cada separador pode ter capacidade própria (**Ajustar**) ou voltar a usar a média dele/dela. O botão **Recalcular pelo histórico** reaplica a regra com a janela escolhida (padrão 30 dias úteis). Sem nenhum histórico, o sistema parte de 800 peças / 350 linhas (teto 400), só até haver dados.
+- O ranking completo (por pessoa) aparece só na aba "Capacidade e histórico", dentro do sistema; ele **não** é registrado aqui porque este repositório é público e o ranking traz nomes e produção de pessoas. Com o SC9 de 30/11/2026 (janela de 30 dias úteis, 21/10 a 30/11, só Cambuci):
+  - **Top 3 por peças:** média **1.115 peças/dia**, teto 1.227.
+  - **Top 3 por linhas:** média **263 linhas/dia**, teto 290.
+  - Média de todos os separadores: 410 peças e 104 linhas por dia.
+  - Diferença para a conferência feita à mão: ela inclui 2.605 peças do armazém "2" em 27/11 (não é Cambuci) e o domingo 29/11, que a regra de dias úteis exclui. Linhas e peças não andam juntas (quem lidera em peças não lidera em linhas), por isso são duas restrições.
+
+**Produtividade extra (leve)**: planejado × efetivamente separado por pessoa (a partir da saída/fim de separação do próprio SC9, sem coleta nova); alerta de carga acima da capacidade; alerta de pedidos perto do prazo sem separador; redistribuição quando alguém falta; horário estimado de término (só quando há ritmo histórico suficiente: mediana de peças e linhas por hora em dias com 2h ou mais e pelo menos 3 desses dias).
+
+**Quem acessa.** Administrador e o novo perfil **`distribuicao`** (mesmo mecanismo do `gestao_setor`). A concessão é feita só pelo administrador, no painel de acesso da própria aba "Capacidade e histórico" (rota `/api/distribuicao/acesso`), porque a tela "Acessos" do `bundle.js` não conhece o perfil novo; ela **preserva** o perfil ao salvar. A vendedora **nunca** vê esta aba nem o nome de separador (as rotas respondem 401/403 e o rastreio público não traz o separador designado).
+
+**Dados e consumo de rede** (preocupação central)
+- Um arquivo por dia no Supabase Storage, `distribuicao-AAAA-MM-DD.json`, mais `distribuicao-config.json`, pelos mesmos `objLoad`/`objSave` (com o cache do #163) e dentro de `comFila`. O histórico só cresce; nada é apagado. Limites: 3.000 vínculos/dia, 12.000 eventos, 400 lotes, 500 pedidos por lote.
+- `GET estado` e `GET config` usam **ETag/304** (chave = dia, versão e hora do snapshot): se nada mudou, a resposta é só o 304. A tela só atualiza a cada 120 s, e só com a aba visível e nas abas Fila e Histórico. A bipagem valida com um POST pequeno (em lote ao colar uma lista); a prévia é calculada no servidor, e o "mover" é recalculado no navegador com o mesmo núcleo (`distribuicao-core.js`), sem ir ao servidor.
+- Nenhum polling agressivo, nenhum arquivo novo do SC9, nada de ler o snapshot inteiro no navegador.
+
+**Arquivos**: `distribuicao-core.js` (regras puras, usado no servidor e no navegador), `distribuicao-store.js` (persistência e limites), `distribuicao-servidor.js` (rotas `/api/distribuicao/*`), `distribuicao.html`, `distribuicao-ui.js`, `distribuicao.css`. Testes: `tests/distribuicao-core.test.cjs` e `tests/distribuicao-servidor.test.cjs`.
+
+**Fica para depois**: aprendizado do ritmo por tipo de pedido (hoje só mediana geral); caixinha do perfil na tela "Acessos" (depende de alterar o `bundle.js`); escolher o grupo de corte por horário real de caminhão; avisos por e-mail/WhatsApp (não há canal ligado).
+
 ## Próximos passos
 
 Revisão de 01/12/2026 (telas das vendedoras e do painel em 390×844 e 1440×900, mais o que as revisões de segurança deixaram para depois). Nada aqui está feito, exceto as linhas marcadas com **Feito** (detalhes na subseção "Feito em 01/12/2026", no fim desta seção). Esforço: **P** (horas), **M** (1 a 2 dias), **G** (mais que isso). Risco é o de mexer.
