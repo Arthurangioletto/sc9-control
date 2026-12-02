@@ -1,4 +1,4 @@
-/* Geral lançado × feito: tudo o que foi lançado (liberado) no SC9 num período contra o que a gente fez (Enviado), em pedidos e em peças.
+/* Geral lançado × expedido: tudo o que foi lançado (liberado) no SC9 num período contra o que foi expedido (Enviado), em pedidos e em peças.
  * Usa a MESMA regra do Consolidado (Cambuci + filiais, sem Implacil; Enviado = está na Entrega no Cambuci / tem nota nas filiais),
  * então os números batem com o Excel que já é apresentado. Só leitura do último SC9 salvo; não grava nada. */
 'use strict';
@@ -40,11 +40,11 @@ function resumo(pedidos) {
 }
 
 
-// ---------- picos: o volume costuma variar muito (semana de 2.000 peças e semana de 30). Média "normal" = sem os picos. ----------
+// ---------- picos: o volume costuma variar muito (semana de 2.000 peças e semana de 30). Média "regular" = excluindo os picos. ----------
 const ordenar = (v) => v.slice().sort((a, b) => a - b);
 function quantil(ord, q) { if (!ord.length) return null; const pos = (ord.length - 1) * q, b = Math.floor(pos), r = pos - b; return ord[b + 1] !== undefined ? ord[b] + r * (ord[b + 1] - ord[b]) : ord[b]; }
 const mediaDe = (v) => (v.length ? v.reduce((s, x) => s + x, 0) / v.length : null);
-// Pico = acima de Q3 + 1,5 × (Q3 − Q1) (regra de Tukey). Com poucos pontos (menos de 5) não dá para separar pico: usa 1,5 × a mediana.
+// Pico = acima de Q3 + 1,5 × (Q3 − Q1) (regra de Tukey). Com poucos pontos (menos de 5) não é possível separar pico: usa 1,5 × a mediana.
 function limitePico(valores) {
   const v = ordenar(valores.filter((x) => x > 0));
   if (v.length < 2) return null;
@@ -56,7 +56,7 @@ const somaDia = (dia, n) => { const d = new Date(dia + 'T00:00:00Z'); d.setUTCDa
 const nz = (x) => (x == null ? null : arred(x, 1));
 
 function analisarPicos(dias, de, ate) {
-  // semanas (segunda a domingo) com o que foi lançado e feito; a primeira e a última podem estar cortadas pelo período
+  // semanas (segunda a domingo) com o que foi lançado e expedido; a primeira e a última podem estar cortadas pelo período
   const mapaSem = new Map();
   for (const d of dias) { const s = segundaDe(d.dia); if (!mapaSem.has(s)) mapaSem.set(s, []); mapaSem.get(s).push(d); }
   const semanas = [...mapaSem.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([seg, lista]) => {
@@ -84,7 +84,7 @@ function analisarPicos(dias, de, ate) {
       semanasNormais: grupo(semNormais), semanasDePico: grupo(semPico)
     },
     normal: {
-      // média por dia e por semana SEM os picos, e a mediana (o valor do meio: não é puxada por pico nenhum)
+      // média por dia e por semana SEM os picos, e a mediana (o valor central: não é afetada por picos)
       porDia: diasNormais.length ? { dias: diasNormais.length, pedidos: nz(mediaDe(diasNormais.map((d) => d.pedidos))), pecas: Math.round(mediaDe(diasNormais.map((d) => d.pecas))), enviados: nz(mediaDe(diasNormais.map((d) => d.enviados))), pecasEnviadas: Math.round(mediaDe(diasNormais.map((d) => d.pecasEnviadas))) } : null,
       medianaDia: dias.length ? { pedidos: nz(quantil(ordenar(dias.map((d) => d.pedidos)), 0.5)), pecas: Math.round(quantil(ordenar(dias.map((d) => d.pecas)), 0.5)), enviados: nz(quantil(ordenar(dias.map((d) => d.enviados)), 0.5)), pecasEnviadas: Math.round(quantil(ordenar(dias.map((d) => d.pecasEnviadas)), 0.5)) } : null,
       porSemana: semNormais.length ? { semanas: semNormais.length, pedidos: Math.round(mediaDe(semNormais.map((s) => s.pedidos))), pecas: Math.round(mediaDe(semNormais.map((s) => s.pecas))), enviados: Math.round(mediaDe(semNormais.map((s) => s.enviados))), pecasEnviadas: Math.round(mediaDe(semNormais.map((s) => s.pecasEnviadas))) } : null

@@ -135,17 +135,17 @@
     lista.push(cartao('faturamento', 'Atraso de faturamento', r ? r.f : null, ra ? ra.f : null, refTxt, false, { filtro: { tipo: 'F' } }));
     const ag = a ? contarAguardando(p, itens, dia, agora) : null;
     const agAnt = ant ? contarAguardando(p, itensAnt, ant.reg.dia, agora) : null;
-    lista.push(cartao('aguardando', 'Aguardando despacho', ag ? ag.n : null, agAnt ? agAnt.n : null, refTxt, false, { filtro: { acao: 'despachar', noDia: true }, nota: 'já desceram para a Saída p/ Expedição e ainda não foram despachados (como estavam naquele dia). A nota fiscal sozinha não conta: só a saída prova que está pronto' }));
+    lista.push(cartao('aguardando', 'Aguardando despacho', ag ? ag.n : null, agAnt ? agAnt.n : null, refTxt, false, { filtro: { acao: 'despachar', noDia: true }, nota: 'Pedidos já encaminhados à Saída p/ Expedição e ainda não despachados (conforme a situação naquele dia). A nota fiscal isolada não é considerada: somente o registro de saída comprova que o pedido está pronto' }));
     const sa = a ? contarSemSaida(p, itens, dia, agora) : null;
     const saAnt = ant ? contarSemSaida(p, itensAnt, ant.reg.dia, agora) : null;
-    lista.push(cartao('com-nota-sem-saida', 'Com nota, sem saída p/ expedição', sa ? sa.n : null, saAnt ? saAnt.n : null, refTxt, false, { filtro: { acao: 'levar', noDia: true }, nota: 'já têm nota fiscal, mas ainda não desceram para a expedição: ainda faltam separar, conferir e levar (a nota não prova que estão prontos)' }));
+    lista.push(cartao('com-nota-sem-saida', 'Com nota, sem saída p/ expedição', sa ? sa.n : null, saAnt ? saAnt.n : null, refTxt, false, { filtro: { acao: 'levar', noDia: true }, nota: 'Pedidos que já possuem nota fiscal, mas ainda não foram encaminhados à expedição: faltam separar, conferir e encaminhar (a nota não comprova que estão prontos)' }));
     lista.push(cartao('despachados', 'Despachados no dia', dp.atual ? dp.atual.pedidos : null, dp.ref ? dp.ref.pedidos : null, dp.refDia, true, { alvo: 'produtividade', semFiltroArmazem: semArm }));
     lista.push(cartao('pecas-despachadas', 'Peças despachadas no dia', dp.atual ? dp.atual.pecas : null, dp.ref ? dp.ref.pecas : null, dp.refDia, true, { alvo: 'produtividade', semFiltroArmazem: semArm }));
     lista.push(cartao('faturados', 'Pedidos faturados no dia', ft ? ft.pedidos : null, ftRef ? ftRef.pedidos : null, refFatDia, true, { alvo: 'produtividade', semFiltroArmazem: ftArm ? false : sem }));
-    lista.push(cartao('valor', 'Valor em atraso (já faturado)', r ? r.valor : null, ra ? ra.valor : null, refTxt, false, { formato: 'brl', filtro: {}, tom: 'neutro', nota: 'soma só os ' + comNota + ' de ' + itens.length + ' pedidos que já têm nota fiscal; sobe quando mais pedidos são faturados' }));
+    lista.push(cartao('valor', 'Valor em atraso (já faturado)', r ? r.valor : null, ra ? ra.valor : null, refTxt, false, { formato: 'brl', filtro: {}, tom: 'neutro', nota: 'Soma apenas os ' + comNota + ' de ' + itens.length + ' pedidos que já possuem nota fiscal; o valor aumenta à medida que mais pedidos são faturados' }));
     const ab = a ? contarAbertas(p, itens, dia, agora) : null;
     const abAnt = ant ? contarAbertas(p, itensAnt, ant.reg.dia, agora) : null;
-    lista.push(cartao('ocorrencias', 'Pedidos com ocorrência aberta', ab, abAnt, refTxt, false, { filtro: { ocorr: 'aberta', noDia: true }, nota: 'pela data de abertura e de solução registradas em cada ocorrência (inclui as em andamento)' }));
+    lista.push(cartao('ocorrencias', 'Pedidos com ocorrência aberta', ab, abAnt, refTxt, false, { filtro: { ocorr: 'aberta', noDia: true }, nota: 'Conforme as datas de abertura e de solução registradas em cada ocorrência (inclui as em andamento)' }));
     return { dia, refDia: refTxt, cartoes: lista, resumo: r };
   }
 

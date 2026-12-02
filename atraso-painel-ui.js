@@ -243,6 +243,7 @@
   /* Celular: último cartão ímpar ocupa a linha; gráficos com rótulo maior; hero compacto */
   @media (max-width:640px) {
     .pn-cards > .pn-card:last-child { grid-column:span 2; }
+    .pn-linha[style*="grid-template-columns"] { grid-template-columns:minmax(84px,104px) minmax(0,1fr) !important; row-gap:3px; } .pn-linha[style*="grid-template-columns"] .num { grid-column:1 / -1; text-align:left; }
     .pn-card.destaque .v { font-size:56px; }
     .pn-hero { padding:22px 20px 20px; } .pn-h1 { font-size:26px; } .pn-frase { font-size:16.5px; }
     .pn-bloco { padding:18px 16px; }
@@ -296,7 +297,7 @@
   function selo(fr) {
     const txt = fr.estado === 'vazio' ? 'Sem posição gravada' : fr.estado === 'em-dia' ? 'Posição em dia' : fr.estado === 'atencao' ? 'Atenção: última posição de ' + ddmm(fr.dia) : 'Desatualizado: última posição de ' + ddmm(fr.dia);
     const hora = fr.atualizadoEm ? new Date(fr.atualizadoEm).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' }) : '';
-    return h('span', { class: 'pn-selo ' + fr.estado, role: 'status', title: 'A posição do dia só é gravada quando o Histórico de Atraso é exportado no SC9.' }, (fr.estado === 'em-dia' ? '● ' : '⚠ ') + txt + (hora ? ' · ' + hora : ''));
+    return h('span', { class: 'pn-selo ' + fr.estado, role: 'status', title: 'A posição do dia é registrada somente quando o Histórico de Atraso é exportado no SC9.' }, (fr.estado === 'em-dia' ? '● ' : '⚠ ') + txt + (hora ? ' · ' + hora : ''));
   }
 
   function sparkline(valores, tomCor) {
@@ -332,7 +333,7 @@
       if (c.alvo) { const el = document.getElementById('pn-' + c.alvo); if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
       T().irParaLista(Object.assign({}, c.filtro, S.arm ? { arm: S.arm } : {}, S.transp ? { transp: S.transp } : {}));
     };
-    return h('button', { type: 'button', class: 'pn-card ' + (c.tom || '') + (c.destaque ? ' destaque' : ''), 'aria-label': rotulo + (c.alvo ? '. Abre o gráfico.' : '. Abre os pedidos.'), title: (c.nota ? c.nota + '. ' : '') + (c.semFiltroArmazem ? 'Despachados e faturados são sempre do total da empresa (o dado não tem armazém). ' : '') + (c.alvo ? 'Clique para ver o gráfico.' : 'Clique para ver os pedidos.'), onclick: aoClicar },
+    return h('button', { type: 'button', class: 'pn-card ' + (c.tom || '') + (c.destaque ? ' destaque' : ''), 'aria-label': rotulo + (c.alvo ? '. Abre o gráfico.' : '. Abre os pedidos.'), title: (c.nota ? c.nota + '. ' : '') + (c.semFiltroArmazem ? 'Despachados e faturados refletem sempre o total da empresa (o dado não é segmentado por armazém). ' : '') + (c.alvo ? 'Clique para ver o gráfico.' : 'Clique para ver os pedidos.'), onclick: aoClicar },
       h('span', { class: 't', text: c.titulo }),
       h('span', { class: 'v' + (c.formato === 'brl' ? ' brl' : ''), text: valor, title: c.formato === 'brl' && c.valor != null ? brl(c.valor) : '' }),
       h('span', { class: 'd' }, chipDelta(c), c.refDia ? h('span', { class: 's', text: 'vs ' + ddmm(c.refDia) }) : null),
@@ -426,14 +427,14 @@
     const dicaDia = (d, i) => () => {
       const f = fxPor.get(d.dia), a = fotoAnt[d.dia], m = mm[i];
       return { titulo: semanaLonga(d.dia) + ', ' + ddmmaaaa(d.dia), linhas: [{ rot: 'Em atraso', val: fmtI(d.foto.tot), forte: true }, { rot: 'Estoque', val: fmtI(d.foto.e), cor: COR.estoque }, { rot: 'Faturamento', val: fmtI(d.foto.f), cor: COR.faturamento }, { rot: '5 dias ou mais', val: fmtI(d.foto.cinco) }, { rot: 'Peças', val: fmtI(d.foto.pecas) }, '-',
-        a ? { rot: 'Vs ' + ddmm(a.dia), val: seta(d.foto.tot - a.foto.tot) } : null, f ? { rot: 'Entraram no atraso', val: '+' + fmtI(f.entraram) } : null, f ? { rot: 'Saíram do atraso', val: '−' + fmtI(f.sairam) } : null, m != null ? { rot: 'Média de 5 dias', val: fmtN(m) } : null].filter(Boolean), rodape: 'Clique para abrir o dia' };
+        a ? { rot: 'Variação vs ' + ddmm(a.dia), val: seta(d.foto.tot - a.foto.tot) } : null, f ? { rot: 'Entraram no atraso', val: '+' + fmtI(f.entraram) } : null, f ? { rot: 'Saíram do atraso', val: '−' + fmtI(f.sairam) } : null, m != null ? { rot: 'Média de 5 dias', val: fmtN(m) } : null].filter(Boolean), rodape: 'Clique para abrir o dia' };
     };
-    const sub = !comFoto.length ? 'Nenhuma posição gravada neste período.' : 'Pico de ' + fmtI(pico.foto.tot) + ' em ' + ddmm(pico.dia) + (hoje && hoje.foto && pico.foto.tot && hoje.foto.tot !== pico.foto.tot ? ' · hoje ' + (Math.abs((hoje.foto.tot - pico.foto.tot) / pico.foto.tot) * 100).toLocaleString('pt-BR', { maximumFractionDigits: 0 }) + '% ' + (hoje.foto.tot < pico.foto.tot ? 'abaixo' : 'acima') + ' do pico' : '');
+    const sub = !comFoto.length ? 'Nenhuma posição registrada neste período.' : 'Máximo do período: ' + fmtI(pico.foto.tot) + ' em ' + ddmm(pico.dia) + (hoje && hoje.foto && pico.foto.tot && hoje.foto.tot !== pico.foto.tot ? ' · hoje ' + (Math.abs((hoje.foto.tot - pico.foto.tot) / pico.foto.tot) * 100).toLocaleString('pt-BR', { maximumFractionDigits: 0 }) + '% ' + (hoje.foto.tot < pico.foto.tot ? 'abaixo' : 'acima') + ' do máximo' : '');
     const corpo = () => {
-      if (!comFoto.length) return h('p', { class: 'pn-vazio', text: 'Sem dados neste período. A posição do dia é gravada quando o Histórico de Atraso é exportado no SC9.' });
+      if (!comFoto.length) return h('p', { class: 'pn-vazio', text: 'Sem dados neste período. A posição do dia é registrada quando o Histórico de Atraso é exportado no SC9.' });
       const g = graficoBase(serieDias, max, (d, i, c) => {
         const grupo = s('g', null);
-        if (!d.foto) { grupo.appendChild(s('rect', { x: c.x0 + 1, y: c.M.t, width: Math.max(1, c.slot - 2), height: c.ih, fill: 'url(#pn-hach)', opacity: d.fimDeSemana ? 0.45 : 0.9 })); grupo.appendChild(s('title', { text: ddmmaaaa(d.dia) + ': sem posição gravada' })); return grupo; }
+        if (!d.foto) { grupo.appendChild(s('rect', { x: c.x0 + 1, y: c.M.t, width: Math.max(1, c.slot - 2), height: c.ih, fill: 'url(#pn-hach)', opacity: d.fimDeSemana ? 0.45 : 0.9 })); grupo.appendChild(s('title', { text: ddmmaaaa(d.dia) + ': sem posição registrada' })); return grupo; }
         const bw = Math.max(2, c.slot * 0.7), x = c.x0 + (c.slot - bw) / 2, ye = c.y(d.foto.e), yt = c.y(d.foto.tot);
         grupo.appendChild(s('rect', { x, y: ye, width: bw, height: Math.max(0, c.base - ye), fill: COR.estoque }));
         if (d.foto.f) grupo.appendChild(s('rect', { x, y: yt, width: bw, height: Math.max(0, ye - yt - 1), fill: COR.faturamento }));
@@ -444,11 +445,11 @@
       }, 'Pedidos em atraso por dia, em estoque e faturamento, com a média móvel de 5 dias. ' + sub, { Ht: TV ? 440 : 290 });
       const pts = []; serieDias.forEach((d, i) => { if (mm[i] != null) pts.push((g.M.l + i * g.slot + g.slot / 2).toFixed(1) + ',' + g.y(mm[i]).toFixed(1)); });
       if (pts.length > 1) g.svg.appendChild(s('polyline', { points: pts.join(' '), fill: 'none', stroke: COR.linha, 'stroke-width': 2, 'stroke-dasharray': '5 4', 'stroke-linejoin': 'round' }));
-      // anotações diretas (sem depender da legenda): pico do período e valor atual da média de 5 dias
+      // anotações diretas (sem depender da legenda): máximo do período e valor atual da média de 5 dias
       const nx = (i) => g.M.l + i * g.slot + g.slot / 2;
       if (pico && comFoto.length > 2) {
         const ip = serieDias.indexOf(pico), px = nx(ip), py = g.y(pico.foto.tot), alto = serieDias.length <= 16 ? 20 : 8, ancora = px < g.M.l + 34 ? 'start' : px > g.W - 40 ? 'end' : 'middle';
-        if (py - alto > 8) g.svg.appendChild(s('text', { x: px, y: py - alto, 'text-anchor': ancora, class: 'forte halo', text: 'pico ' + fmtI(pico.foto.tot) }));
+        if (py - alto > 8) g.svg.appendChild(s('text', { x: px, y: py - alto, 'text-anchor': ancora, class: 'forte halo', text: 'máx. ' + fmtI(pico.foto.tot) }));
       }
       const il = mm.map((v, i) => (v != null ? i : -1)).filter((i) => i >= 0).pop();
       if (il != null && pts.length > 1) {
@@ -456,14 +457,14 @@
         g.svg.appendChild(s('circle', { cx: mx, cy: my, r: 4.5, fill: COR.linha, stroke: '#fff', 'stroke-width': 2 }));
         g.svg.appendChild(s('text', { x: mx - 9, y: my - 9, 'text-anchor': 'end', class: 'halo', style: 'font-weight:700;fill:#14233d', text: 'média ' + fmtN(mm[il]) }));
       }
-      return h('div', null, g.svg, h('div', { class: 'pn-leg' }, h('span', null, h('i', { style: 'background:' + COR.estoque }), 'Estoque'), h('span', null, h('i', { style: 'background:' + COR.faturamento }), 'Faturamento'), h('span', null, h('i', { class: 'linha', style: 'background:' + COR.linha }), 'Média dos últimos 5 dias com posição'), h('span', null, h('i', { style: 'background:repeating-linear-gradient(45deg,#cfd7e4,#cfd7e4 2px,#fff 2px,#fff 4px)' }), 'Dia sem posição gravada (não é zero)')));
+      return h('div', null, g.svg, h('div', { class: 'pn-leg' }, h('span', null, h('i', { style: 'background:' + COR.estoque }), 'Estoque'), h('span', null, h('i', { style: 'background:' + COR.faturamento }), 'Faturamento'), h('span', null, h('i', { class: 'linha', style: 'background:' + COR.linha }), 'Média dos últimos 5 dias com posição'), h('span', null, h('i', { style: 'background:repeating-linear-gradient(45deg,#cfd7e4,#cfd7e4 2px,#fff 2px,#fff 4px)' }), 'Dia sem posição registrada (não equivale a zero)')));
     };
-    const tabela = () => tabelaDe(['Dia', 'Em atraso', 'Estoque', 'Faturamento', 'Peças', '5+ dias', 'Entraram', 'Saíram'], serieDias.filter((d) => d.foto).map((d) => { const f = fx.find((x) => x.dia === d.dia); return [ddmmaaaa(d.dia) + ' ' + d.semana, fmtI(d.foto.tot), fmtI(d.foto.e), fmtI(d.foto.f), fmtI(d.foto.pecas), fmtI(d.foto.cinco), f ? fmtI(f.entraram) : '—', f ? fmtI(f.sairam) : '—']; }));
+    const tabela = () => tabelaDe(['Dia', 'Em atraso', 'Estoque', 'Faturamento', 'Peças', '5 dias ou mais', 'Entraram', 'Saíram'], serieDias.filter((d) => d.foto).map((d) => { const f = fx.find((x) => x.dia === d.dia); return [ddmmaaaa(d.dia) + ' ' + d.semana, fmtI(d.foto.tot), fmtI(d.foto.e), fmtI(d.foto.f), fmtI(d.foto.pecas), fmtI(d.foto.cinco), f ? fmtI(f.entraram) : '—', f ? fmtI(f.sairam) : '—']; }));
     return blocoGrafico('evolucao', 'Evolução dos atrasos', sub, null, corpo, tabela, fluxoGrafico(fx, dia), 'm7');
   }
 
   // Fluxo: entraram (acima, vermelho) e saíram (abaixo, verde); a posição acima/abaixo do zero é o segundo sinal além da cor.
-  // A linha escura é a variação líquida do dia (entraram - saíram): acima de zero = o atraso cresceu; abaixo = diminuiu.
+  // A linha escura é a variação líquida do dia (entraram - saíram): acima de zero = aumento do atraso; abaixo = redução.
   function fluxoGrafico(fx, dia) {
     if (!fx.length) return null;
     const max = Math.max(1, ...fx.map((d) => Math.max(d.entraram, d.sairam)));
@@ -485,20 +486,20 @@
       const liq = d.entraram - d.sairam, rotulo = ddmmaaaa(d.dia) + ': entraram ' + d.entraram + ', saíram ' + d.sairam + ' (saldo ' + (d.saldo > 0 ? '+' : '') + d.saldo + ')';
       const g = s('g', { class: 'ponto', tabindex: 0, role: 'button', 'aria-label': rotulo + '. Clique para abrir o dia.', onclick: () => { if (T().temDia(d.dia)) T().escolherDia(d.dia, false); }, onkeydown: (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); if (T().temDia(d.dia)) T().escolherDia(d.dia, false); } } },
         s('rect', { class: 'fundo', x: M.l + i * slot, y: M.t, width: slot, height: ih, fill: 'transparent' }), s('rect', { class: 'foco', x: M.l + i * slot + 0.5, y: M.t, width: slot - 1, height: ih, fill: 'none' }));
-      svg.appendChild(comDica(g, () => ({ titulo: semanaLonga(d.dia) + ', ' + ddmmaaaa(d.dia), linhas: [{ rot: 'Entraram no atraso', val: '+' + fmtI(d.entraram), cor: '#c63828' }, { rot: 'Saíram do atraso', val: '−' + fmtI(d.sairam), cor: '#1f8a4c' }, '-', { rot: 'Variação líquida', val: seta(liq), forte: true }, { rot: 'Comparado com', val: ddmm(d.ref) }], rodape: (liq > 0 ? 'O atraso cresceu neste dia.' : liq < 0 ? 'O atraso diminuiu neste dia.' : 'O atraso ficou igual.') + ' Clique para abrir o dia.' })));
+      svg.appendChild(comDica(g, () => ({ titulo: semanaLonga(d.dia) + ', ' + ddmmaaaa(d.dia), linhas: [{ rot: 'Entraram no atraso', val: '+' + fmtI(d.entraram), cor: '#c63828' }, { rot: 'Saíram do atraso', val: '−' + fmtI(d.sairam), cor: '#1f8a4c' }, '-', { rot: 'Variação líquida', val: seta(liq), forte: true }, { rot: 'Comparado com', val: ddmm(d.ref) }], rodape: (liq > 0 ? 'Houve aumento do atraso neste dia.' : liq < 0 ? 'Houve redução do atraso neste dia.' : 'O atraso permaneceu estável.') + ' Clique para abrir o dia.' })));
     });
     const totE = fx.reduce((t, d) => t + d.entraram, 0), totS = fx.reduce((t, d) => t + d.sairam, 0), liqT = totE - totS;
-    const resumo = 'No período: entraram ' + fmtI(totE) + ' · saíram ' + fmtI(totS) + ' · ' + (liqT > 0 ? 'o atraso cresceu em ' + fmtI(liqT) : liqT < 0 ? 'o atraso diminuiu em ' + fmtI(-liqT) : 'o atraso ficou igual') + '.';
-    return h('div', { class: 'pn-fluxo', style: 'margin-top:14px' }, h('h3', { text: 'Fluxo do atraso: quem entrou e quem saiu', style: 'font-size:14px;margin-bottom:2px' }), h('p', { class: 'pn-nota', style: 'margin:0 0 4px', text: resumo }), svg,
-      h('div', { class: 'pn-leg' }, h('span', null, h('i', { style: 'background:#c63828' }), '▲ Entraram no atraso (acima)'), h('span', null, h('i', { style: 'background:#1f8a4c' }), '▼ Saíram do atraso (abaixo)'), h('span', null, h('i', { class: 'linha', style: 'background:#14233d' }), 'Variação líquida (acima de 0 = o atraso cresceu)')));
+    const resumo = 'No período: entraram ' + fmtI(totE) + ' · saíram ' + fmtI(totS) + ' · ' + (liqT > 0 ? 'aumento de ' + fmtI(liqT) + (liqT === 1 ? ' pedido' : ' pedidos') + ' em atraso' : liqT < 0 ? 'redução de ' + fmtI(-liqT) + (liqT === -1 ? ' pedido' : ' pedidos') + ' em atraso' : 'atraso estável') + '.';
+    return h('div', { class: 'pn-fluxo', style: 'margin-top:14px' }, h('h3', { text: 'Fluxo do atraso: pedidos que entraram e que saíram', style: 'font-size:14px;margin-bottom:2px' }), h('p', { class: 'pn-nota', style: 'margin:0 0 4px', text: resumo }), svg,
+      h('div', { class: 'pn-leg' }, h('span', null, h('i', { style: 'background:#c63828' }), '▲ Entraram no atraso (acima)'), h('span', null, h('i', { style: 'background:#1f8a4c' }), '▼ Saíram do atraso (abaixo)'), h('span', null, h('i', { class: 'linha', style: 'background:#14233d' }), 'Variação líquida (acima de 0 = aumento do atraso)')));
   }
 
-  // ---------- Geral: o que foi lançado no SC9 × o que a gente fez (sem deixar os picos puxarem a média) ----------
+  // ---------- Geral: o que foi lançado no SC9 × o que foi expedido (sem deixar os picos distorcerem a média) ----------
   function carregarGeral(chave, consulta) {
     S.geral.chave = chave; S.geral.carregando = true; S.geral.erro = '';
     const k = q.get('k');
     root.fetch('/api/atraso-geral?' + consulta + (k ? '&k=' + encodeURIComponent(k) : ''), { cache: 'no-store', credentials: 'same-origin' })
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status === 401 || r.status === 403 ? 'Sem acesso ao geral.' : 'Não consegui calcular o geral agora.'))))
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status === 401 || r.status === 403 ? 'Sem autorização para acessar o relatório geral.' : 'Não foi possível calcular o relatório geral no momento. Tente novamente.'))))
       .then((j) => { if (S.geral.chave === chave) S.geral.dados = j; })
       .catch((e) => { if (S.geral.chave === chave) { S.geral.dados = null; S.geral.erro = e.message; } })
       .then(() => { if (S.geral.chave === chave) { S.geral.carregando = false; T().desenhar(); } });
@@ -506,71 +507,73 @@
   function geralBloco(de, ate, g) {
     const consulta = 'de=' + encodeURIComponent(de || '') + '&ate=' + encodeURIComponent(ate || '') + '&arm=' + encodeURIComponent(g.arm || '') + '&tr=' + encodeURIComponent(g.transp || '');
     if (S.geral.chave !== consulta && !S.geral.carregando) setTimeout(() => carregarGeral(consulta, consulta), 0);
-    const medida = S.gm, ehPecas = medida === 'pecas', un = ehPecas ? 'peças' : 'pedidos', lanW = ehPecas ? 'lançadas' : 'lançados', feiW = ehPecas ? 'feitas' : 'feitos';
+    const medida = S.gm, ehPecas = medida === 'pecas', un = ehPecas ? 'peças' : 'pedidos', lanW = ehPecas ? 'lançadas' : 'lançados', feiW = ehPecas ? 'expedidas' : 'expedidos';
     const d = S.geral.dados;
     const ctl = h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap' },
-      h('div', { class: 'pn-seg', role: 'group', 'aria-label': 'Medir em' }, [['pecas', 'Peças'], ['pedidos', 'Pedidos']].map(([k, t]) => h('button', { type: 'button', 'aria-pressed': medida === k, onclick: () => mudar(() => { S.gm = k; }), text: t }))),
-      h('div', { class: 'pn-seg', role: 'group', 'aria-label': 'Média' }, [['normal', 'Sem os picos'], ['tudo', 'Com tudo']].map(([k, t]) => h('button', { type: 'button', 'aria-pressed': S.gn === k, onclick: () => mudar(() => { S.gn = k; }), text: t }))));
-    const titulo = 'Geral: o que foi lançado no SC9 × o que a gente fez';
-    const sub = 'Lançado = pedidos e peças liberados no SC9 no período. Feito = pedidos que já saíram (Enviado, mesma regra do Consolidado). A média “sem os picos” tira as semanas e os dias fora do normal.';
+      h('div', { class: 'pn-seg', role: 'group', 'aria-label': 'Unidade de medida' }, [['pecas', 'Peças'], ['pedidos', 'Pedidos']].map(([k, t]) => h('button', { type: 'button', 'aria-pressed': medida === k, onclick: () => mudar(() => { S.gm = k; }), text: t }))),
+      h('div', { class: 'pn-seg', role: 'group', 'aria-label': 'Base da média' }, [['normal', 'Excluindo picos'], ['tudo', 'Incluindo picos']].map(([k, t]) => h('button', { type: 'button', 'aria-pressed': S.gn === k, onclick: () => mudar(() => { S.gn = k; }), text: t }))));
+    const titulo = 'Geral: lançado no SC9 × expedido';
+    const sub = 'Lançado: pedidos e peças liberados no SC9 no período. Expedido: pedidos com status Enviado. Enviado: Cambuci = pedido registrado na planilha de Entrega; filiais = pedido com nota fiscal emitida (mesma regra do Consolidado). A comparação refere-se a liberação × envio, não a peças separadas ou conferidas. “Excluindo picos” desconsidera, nas médias, semanas e dias de volume atípico.';
     const corpo = () => {
-      if (S.geral.carregando && !d) return h('p', { class: 'pn-vazio', text: 'Calculando o geral…' });
+      if (S.geral.carregando && !d) return h('p', { class: 'pn-vazio', text: 'Calculando…' });
       if (S.geral.erro && !d) return h('p', { class: 'pn-vazio', text: S.geral.erro });
-      if (!d || d.semBase || !d.total.pedidos) return h('p', { class: 'pn-vazio', text: d && d.semBase ? 'Ainda não há base do SC9 carregada para calcular o geral.' : 'Não há pedidos lançados neste período' + (g.arm || g.transp ? ' com esse filtro.' : '.') });
+      if (!d || d.semBase || !d.total.pedidos) return h('p', { class: 'pn-vazio', text: d && d.semBase ? 'Não há base do SC9 carregada para calcular o relatório geral.' : 'Não há pedidos lançados no período selecionado' + (g.arm || g.transp ? ' para o filtro aplicado.' : '.') });
       const t = d.total, n = d.normal, pc = d.picos;
       const pct = (v) => (v == null ? '—' : fmtN(v) + '%');
       const cartao = (rot, lan, fei, p, aberto, atrasado, fem) => h('div', { class: 'pn-gc' }, h('h3', { text: rot }),
-        h('div', { class: 'par' }, h('b', { text: fmtI(lan) }), h('span', { text: fem ? 'lançadas' : 'lançados' }), h('span', { class: 'seta', 'aria-hidden': 'true', text: '→' }), h('b', { text: fmtI(fei) }), h('span', { text: fem ? 'feitas' : 'feitos' })),
-        h('div', { class: 'barra2', role: 'img', 'aria-label': pct(p) + ' feito' }, h('i', { style: 'width:' + Math.min(100, p || 0).toFixed(1) + '%' })),
-        h('div', { class: 'pct' + (p != null && p < 50 ? ' baixo' : ''), text: pct(p) + ' feito' }),
-        h('small', { text: fmtI(atrasado) + ' em atraso · ' + fmtI(aberto) + ' ainda em processo' }));
+        h('div', { class: 'par' }, h('b', { text: fmtI(lan) }), h('span', { text: fem ? 'lançadas' : 'lançados' }), h('span', { class: 'seta', 'aria-hidden': 'true', text: '→' }), h('b', { text: fmtI(fei) }), h('span', { text: fem ? 'expedidas' : 'expedidos' })),
+        h('div', { class: 'barra2', role: 'img', 'aria-label': pct(p) + ' expedido' }, h('i', { style: 'width:' + Math.min(100, p || 0).toFixed(1) + '%' })),
+        h('div', { class: 'pct' + (p != null && p < 50 ? ' baixo' : ''), text: pct(p) + ' expedido' }),
+        h('small', { text: fmtI(atrasado) + ' em atraso · ' + fmtI(aberto) + (aberto === 1 ? ' pendente' : ' pendentes') }));
       const usaNormal = S.gn === 'normal' && n.porDia;
       const dia = usaNormal ? n.porDia : d.mediaPorDia;
       const med = d.normal.medianaDia;
       const campo = (k) => (ehPecas ? { l: dia.pecas, f: dia.pecasEnviadas }[k] : { l: dia.pedidos, f: dia.enviados }[k]);
       const kpis = h('div', { class: 'pn-kpis' },
-        dia ? h('div', { class: 'pn-kpi principal' }, h('b', { text: fmtI(campo('l')) }), h('span', { text: un + ' ' + lanW + ' por dia, em média' + (usaNormal ? ' (sem os picos)' : ' (com tudo)') })) : null,
-        dia ? h('div', { class: 'pn-kpi' }, h('b', { text: fmtI(campo('f')) }), h('span', { text: un + ' ' + feiW + ' por dia, em média' + (usaNormal ? ' (sem os picos)' : ' (com tudo)') })) : null,
-        med ? h('div', { class: 'pn-kpi' }, h('b', { text: fmtI(ehPecas ? med.pecas : med.pedidos) }), h('span', { text: 'dia típico (mediana): ' + un + ' ' + lanW })) : null,
-        n.porSemana ? h('div', { class: 'pn-kpi' }, h('b', { text: fmtI(ehPecas ? n.porSemana.pecasEnviadas : n.porSemana.enviados) }), h('span', { text: un + ' ' + feiW + ' por semana normal (' + fmtI(n.porSemana.semanas) + ' semanas)' })) : null);
-      // a análise do impacto: o que a gente consegue entregar quando o volume é normal × quando passa do normal
+        dia ? h('div', { class: 'pn-kpi principal' }, h('b', { text: fmtI(campo('l')) }), h('span', { text: 'média diária de ' + un + ' ' + lanW + (usaNormal ? ' (excluindo picos)' : ' (incluindo picos)') })) : null,
+        dia ? h('div', { class: 'pn-kpi' }, h('b', { text: fmtI(campo('f')) }), h('span', { text: 'média diária de ' + un + ' ' + feiW + (usaNormal ? ' (excluindo picos)' : ' (incluindo picos)') })) : null,
+        med ? h('div', { class: 'pn-kpi' }, h('b', { text: fmtI(ehPecas ? med.pecas : med.pedidos) }), h('span', { text: 'mediana diária de ' + un + ' ' + lanW })) : null,
+        n.porSemana ? h('div', { class: 'pn-kpi' }, h('b', { text: fmtI(ehPecas ? n.porSemana.pecasEnviadas : n.porSemana.enviados) }), h('span', { text: 'capacidade de expedição por semana regular, em ' + un + ' (média de ' + fmtI(n.porSemana.semanas) + (n.porSemana.semanas === 1 ? ' semana)' : ' semanas)') })) : null);
+      // a análise do impacto: o que é expedido quando o volume é regular × quando passa do regular
       const sn = pc.semanasNormais, sp = pc.semanasDePico;
       const pN = ehPecas ? sn.pctPecas : sn.pctPedidos, pP = ehPecas ? sp.pctPecas : sp.pctPedidos;
       const limite = pc.limiteSemanaPecas;
+      const capac0 = n.porSemana ? (ehPecas ? n.porSemana.pecasEnviadas : n.porSemana.enviados) : null;
+      const nSem = (q, a, b) => fmtI(q) + ' ' + (q === 1 ? a : b);
       const ins = pc.semanasPico && sn.semanas && pN != null && pP != null
-        ? h('div', { class: 'pn-gins' }, h('b', { text: 'Impacto do volume: ' }), 'nas ', h('b', { text: fmtI(sn.semanas) + ' semanas normais' }), ' a gente fez ', h('b', { text: pct(pN) }), ' do que foi lançado (' + un + '); nas ', h('b', { text: fmtI(sp.semanas) + (sp.semanas === 1 ? ' semana de pico' : ' semanas de pico') }), ' caiu para ', h('b', { text: pct(pP) }), '. ' + (pN > pP ? 'Dá para entregar o que a gente faz no ritmo normal; quando o lançamento passa de ' + fmtI(limite) + ' peças por semana, não dá para entregar tudo.' : 'Nos picos o percentual feito não caiu em relação ao normal.'))
-        : h('div', { class: 'pn-gins' }, h('b', { text: 'Sem picos neste período. ' }), 'O volume lançado ficou dentro do normal' + (limite ? ' (acima de ' + fmtI(limite) + ' peças por semana seria pico).' : '.'));
+        ? h('div', { class: 'pn-gins' }, h('b', { text: 'Impacto do volume: ' }), (sn.semanas === 1 ? 'na semana de volume regular' : 'nas ' + fmtI(sn.semanas) + ' semanas de volume regular') + ', foram expedidos ', h('b', { text: pct(pN) }), ' d' + (ehPecas ? 'as peças liberadas' : 'os pedidos liberados') + '; ' + (sp.semanas === 1 ? 'na semana de pico' : 'nas ' + fmtI(sp.semanas) + ' semanas de pico') + ', ', h('b', { text: pct(pP) }), '. ' + (pN > pP ? (capac0 != null ? 'A capacidade de expedição em semana regular é de ' + fmtI(capac0) + ' ' + un + '; ' : '') + (limite ? 'volume acima de ' + fmtI(limite) + ' peças por semana excede a capacidade.' : 'volume superior ao regular excede a capacidade.') : 'Nas semanas de pico, o percentual expedido não foi inferior ao das semanas de volume regular.'))
+        : h('div', { class: 'pn-gins' }, h('b', { text: 'Sem semanas de pico no período. ' }), 'O volume lançado manteve-se dentro do regular' + (limite ? ' (volume acima de ' + fmtI(limite) + ' peças por semana seria classificado como pico).' : '.'));
       const sems = d.semanas.slice(-26);
       const maxS = Math.max(1, ...sems.map((s) => (ehPecas ? s.pecas : s.pedidos)));
       const capac = n.porSemana ? (ehPecas ? n.porSemana.pecasEnviadas : n.porSemana.enviados) : null;
       const linhas = sems.map((s) => {
         const lan = ehPecas ? s.pecas : s.pedidos, fei = ehPecas ? s.pecasEnviadas : s.enviados, p = ehPecas ? s.pctPecas : s.pctPedidos;
         const rot = ddmm(s.de) + ' a ' + ddmm(s.ate);
-        return h('div', { class: 'pn-sem' + (s.pico ? ' pico' : ''), title: rot + ': ' + fmtI(lan) + ' ' + un + ' ' + lanW + ', ' + fmtI(fei) + ' ' + feiW + ' (' + pct(p) + ')' },
+        return h('div', { class: 'pn-sem' + (s.pico ? ' pico' : ''), title: rot + ': ' + fmtI(lan) + ' ' + un + ' ' + lanW + ', ' + fmtI(fei) + ' ' + feiW + ' (' + pct(p) + ' expedido)' },
           h('span', { class: 'nome' }, rot, s.pico ? h('span', { class: 'selo', text: 'pico' }) : null, s.parcial ? h('small', { style: 'display:block;font-weight:400;color:#5b6a84', text: 'semana incompleta' }) : null),
-          h('div', { class: 'tr' }, h('i', { class: 'l', style: 'width:' + (lan / maxS * 100).toFixed(1) + '%' }), h('i', { class: 'f', style: 'width:' + (fei / maxS * 100).toFixed(1) + '%' }), capac != null ? h('u', { style: 'left:' + Math.min(100, capac / maxS * 100).toFixed(1) + '%', title: 'o que fazemos numa semana normal' }) : null),
-          h('span', { class: 'num' }, h('b', { text: fmtI(fei) + ' de ' + fmtI(lan) }), h('small', { text: pct(p) + ' feito' })));
+          h('div', { class: 'tr' }, h('i', { class: 'l', style: 'width:' + (lan / maxS * 100).toFixed(1) + '%' }), h('i', { class: 'f', style: 'width:' + (fei / maxS * 100).toFixed(1) + '%' }), capac != null ? h('u', { style: 'left:' + Math.min(100, capac / maxS * 100).toFixed(1) + '%', title: 'Capacidade de expedição em semana regular' }) : null),
+          h('span', { class: 'num' }, h('b', { text: fmtI(fei) + ' de ' + fmtI(lan) }), h('small', { text: pct(p) + ' expedido' })));
       });
       return h('div', null,
         h('div', { class: 'pn-gr' }, cartao('Pedidos', t.pedidos, t.enviados, t.pctPedidos, t.pendentes, t.atrasados), cartao('Peças', t.pecas, t.pecasEnviadas, t.pctPecas, t.pecasPendentes, t.pecasAtrasadas, true)),
-        h('p', { class: 'pn-nota', style: 'margin:0 0 8px', text: 'Período: ' + ddmmaaaa(d.de) + ' a ' + ddmmaaaa(d.ate) + ' · ' + fmtI(d.mediaPorDia ? d.mediaPorDia.diasComPedidos : 0) + ' dias com pedidos lançados' + (de && d.base && d.base.de > de ? ' · a base do SC9 carregada começa em ' + ddmmaaaa(d.base.de) : '') + '.' }),
+        h('p', { class: 'pn-nota', style: 'margin:0 0 8px', text: 'Período: ' + ddmmaaaa(d.de) + ' a ' + ddmmaaaa(d.ate) + ' · ' + fmtI(d.mediaPorDia ? d.mediaPorDia.diasComPedidos : 0) + (d.mediaPorDia && d.mediaPorDia.diasComPedidos === 1 ? ' dia com pedidos lançados' : ' dias com pedidos lançados') + (de && d.base && d.base.de > de ? ' · a base do SC9 carregada inicia em ' + ddmmaaaa(d.base.de) : '') + '.' }),
         kpis, ins,
-        h('h3', { text: 'Semana a semana: lançado (claro) × feito (escuro)', style: 'font-size:14px;margin:10px 0 4px' }),
-        h('p', { class: 'pn-nota', style: 'margin:0 0 6px', text: capac != null ? 'A linha vermelha tracejada é o que a gente faz numa semana normal (' + fmtI(capac) + ' ' + un + '). O que passa dela só sai com hora extra ou fica para a semana seguinte. Pedidos recentes ainda em processo contam como “não feitos” até saírem.' : 'Pedidos recentes ainda em processo contam como “não feitos” até saírem.' }),
+        h('h3', { text: 'Semana a semana: lançado (claro) × expedido (escuro)', style: 'font-size:14px;margin:10px 0 4px' }),
+        h('p', { class: 'pn-nota', style: 'margin:0 0 6px', text: capac != null ? 'A linha vermelha tracejada indica a capacidade de expedição em semana regular (' + fmtI(capac) + ' ' + un + '). O volume acima desse nível tende a ser expedido em jornada extraordinária ou transferido para a semana seguinte. Pedidos liberados recentemente e ainda não enviados constam como pendentes até o envio.' : 'Pedidos liberados recentemente e ainda não enviados constam como pendentes até o envio.' }),
         h('div', null, linhas),
-        h('div', { class: 'pn-leg' }, h('span', null, h('i', { style: 'background:#b9cdea' }), 'Lançado'), h('span', null, h('i', { style: 'background:#1c5cab' }), 'Feito'), h('span', null, h('i', { style: 'background:#c75b12' }), 'Semana de pico')));
+        h('div', { class: 'pn-leg' }, h('span', null, h('i', { style: 'background:#b9cdea' }), 'Lançado'), h('span', null, h('i', { style: 'background:#1c5cab' }), 'Expedido'), h('span', null, h('i', { style: 'background:#c75b12' }), 'Semana de pico')));
     };
     const tabela = () => {
       const d2 = S.geral.dados;
-      if (!d2 || !d2.semanas) return h('p', { class: 'pn-vazio', text: 'Sem dados.' });
+      if (!d2 || !d2.semanas) return h('p', { class: 'pn-vazio', text: 'Sem dados disponíveis.' });
       const pct = (v) => (v == null ? '—' : fmtN(v) + '%');
-      return tabelaDe(['Semana', 'Pedidos lançados', 'Pedidos feitos', '% pedidos', 'Peças lançadas', 'Peças feitas', '% peças', 'Pico'], d2.semanas.map((s) => [ddmm(s.de) + ' a ' + ddmm(s.ate) + (s.parcial ? ' (incompleta)' : ''), fmtI(s.pedidos), fmtI(s.enviados), pct(s.pctPedidos), fmtI(s.pecas), fmtI(s.pecasEnviadas), pct(s.pctPecas), s.pico ? 'sim' : '']));
+      return tabelaDe(['Semana', 'Pedidos lançados', 'Pedidos expedidos', '% pedidos expedidos', 'Peças lançadas', 'Peças expedidas', '% peças expedidas', 'Pico'], d2.semanas.map((s) => [ddmm(s.de) + ' a ' + ddmm(s.ate) + (s.parcial ? ' (incompleta)' : ''), fmtI(s.pedidos), fmtI(s.enviados), pct(s.pctPedidos), fmtI(s.pecas), fmtI(s.pecasEnviadas), pct(s.pctPecas), s.pico ? 'Sim' : '—']));
     };
     return blocoGrafico('geral', titulo, sub, ctl, corpo, tabela, null, 'm12');
   }
-  function geralSeguro(de, ate, g) { try { return geralBloco(de, ate, g); } catch (e) { if (root.console) console.error('Geral lançado x feito:', e); return null; } }
+  function geralSeguro(de, ate, g) { try { return geralBloco(de, ate, g); } catch (e) { if (root.console) console.error('Geral lançado x expedido:', e); return null; } }
 
-  // Taxa de atraso no geral: pedidos que entraram em atraso ÷ pedidos despachados, por dia, semana ou mês (soma, não média de porcentagens).
+  // Taxa de atraso sobre o volume despachado: pedidos que entraram em atraso ÷ pedidos despachados, por dia, semana ou mês (soma, não média de porcentagens).
   function taxaBloco(tx, g, ate) {
     const modo = S.taxa;
     const ctl = h('div', { class: 'pn-seg', role: 'group', 'aria-label': 'Agrupar por' }, [['dia', 'Dia'], ['semana', 'Semana'], ['mes', 'Mês']].map(([k, t]) => h('button', { type: 'button', 'aria-pressed': modo === k, onclick: () => mudar(() => { S.taxa = k; }), text: t })));
@@ -578,8 +581,8 @@
     const lista0 = modo === 'dia' ? tx.dias.map((d) => ({ chave: d.dia, rotulo: ddmm(d.dia) + ' ' + d.semana, dias: d.valido ? 1 : 0, volume: d.valido ? d.volume : 0, pecas: d.pecas, entraram: d.valido ? d.entraram : 0, pct: d.pct, mediaEmAtraso: d.emAtraso, emAndamento: d.dia === ate })) : modo === 'mes' ? tx.meses : tx.semanas;
     const lista = lista0.filter((x) => modo === 'dia' ? x.dias > 0 : x.dias > 0).slice(modo === 'dia' ? -30 : modo === 'semana' ? -12 : -24);
     const andamento = (x) => (modo === 'semana' ? ate >= x.chave && ate <= P().somaDias(x.chave, 6) : modo === 'mes' ? ate.slice(0, 7) === x.chave : x.emAndamento);
-    const sub = 'Pedidos que entraram em atraso ÷ pedidos despachados no mesmo período. Dias sem despacho ou sem posição anterior ficam fora da conta.';
-    const vazio = g && g.transp ? 'Com filtro de transportadora não há volume despachado por transportadora; tire o filtro para ver a taxa.' : 'Ainda não há dias com despacho e posição de atraso gravados para calcular a taxa.';
+    const sub = 'Pedidos que entraram em atraso ÷ pedidos despachados no mesmo período. Dias sem despacho ou sem posição anterior ficam fora do cálculo.';
+    const vazio = g && g.transp ? 'O volume despachado não é registrado por transportadora; remova o filtro de transportadora para exibir a taxa.' : 'Não há dias com despacho e posição de atraso registrados para calcular a taxa.';
     const corpo = () => {
       if (!lista.length) return h('p', { class: 'pn-vazio', text: vazio });
       const max = Math.max(0.0001, ...lista.map((x) => x.pct || 0));
@@ -587,18 +590,18 @@
       const comp = ult && ant && ult.pct != null && ant.pct != null ? (Math.abs(ult.pct - ant.pct) < 0.05 ? 'igual ao período anterior' : (ult.pct < ant.pct ? 'abaixo' : 'acima') + ' do período anterior (' + pct(ant.pct) + ')') : '';
       const geral = tx.geral;
       const kpis = h('div', { class: 'pn-kpis' },
-        h('div', { class: 'pn-kpi principal' }, h('b', { text: pct(geral.pct) }), h('span', { text: 'dos pedidos despachados entraram em atraso (tudo o que está gravado)' })),
+        h('div', { class: 'pn-kpi principal' }, h('b', { text: pct(geral.pct) }), h('span', { text: 'dos pedidos despachados entraram em atraso (todo o período registrado)' })),
         h('div', { class: 'pn-kpi' }, h('b', { text: fmtI(geral.entraram) + ' de ' + fmtI(geral.volume) }), h('span', { text: 'pedidos que entraram em atraso ÷ despachados em ' + fmtI(geral.dias) + ' dias' })),
-        geral.mediaVolume != null ? h('div', { class: 'pn-kpi' }, h('b', { text: fmtI(geral.mediaVolume) }), h('span', { text: 'pedidos despachados por dia, em média' })) : null,
+        geral.mediaVolume != null ? h('div', { class: 'pn-kpi' }, h('b', { text: fmtI(geral.mediaVolume) }), h('span', { text: 'média diária de pedidos despachados' })) : null,
         ult && ult.pct != null ? h('div', { class: 'pn-kpi' }, h('b', { text: pct(ult.pct) }), h('span', { text: ult.rotulo + (andamento(ult) ? ' (em andamento)' : '') + (comp ? ' · ' + comp : '') })) : null);
       return h('div', null, kpis, lista.map((x) => h('div', { class: 'pn-linha', style: 'cursor:default;grid-template-columns:130px 1fr 230px', title: x.rotulo + ': ' + fmtI(x.entraram) + ' entraram em atraso de ' + fmtI(x.volume) + ' despachados (' + pct(x.pct) + ')' },
         h('span', { class: 'nome' }, x.rotulo + (andamento(x) ? ' *' : '')),
         h('div', { class: 'pn-trilho' }, h('span', { style: 'width:' + Math.max(1, (x.pct || 0) / max * 100).toFixed(1) + '%;background:' + (x.pct >= 5 ? '#c63828' : COR.estoque) })),
         h('span', { class: 'num' }, h('b', { text: pct(x.pct) }), h('small', { text: fmtI(x.entraram) + ' de ' + fmtI(x.volume) + ' pedidos' + (x.pecas ? ' · ' + fmtI(x.pecas) + ' peças' : '') })))),
-        h('p', { class: 'pn-nota', text: '* período em andamento. Esta tela guarda pedidos e peças; hora-homem e quantidade de separadores ainda não ficam no histórico.' }));
+        h('p', { class: 'pn-nota', text: '* Período em andamento. O histórico registra pedidos e peças; horas trabalhadas e quantidade de separadores ainda não são registradas.' }));
     };
-    const tabela = () => tabelaDe(['Período', 'Despachados', 'Peças', 'Entraram em atraso', 'Taxa', 'Em atraso (média)'], lista.map((x) => [x.rotulo + (andamento(x) ? ' *' : ''), fmtI(x.volume), x.pecas ? fmtI(x.pecas) : null, fmtI(x.entraram), pct(x.pct), x.mediaEmAtraso != null ? fmtI(x.mediaEmAtraso) : null]));
-    return blocoGrafico('taxa', 'Atraso no geral: taxa sobre o volume', sub, ctl, corpo, tabela, null, 'm12');
+    const tabela = () => tabelaDe(['Período', 'Despachados', 'Peças', 'Entraram em atraso', 'Taxa', 'Pedidos em atraso (média)'], lista.map((x) => [x.rotulo + (andamento(x) ? ' *' : ''), fmtI(x.volume), x.pecas ? fmtI(x.pecas) : null, fmtI(x.entraram), pct(x.pct), x.mediaEmAtraso != null ? fmtI(x.mediaEmAtraso) : null]));
+    return blocoGrafico('taxa', 'Taxa de atraso sobre o volume despachado', sub, ctl, corpo, tabela, null, 'm12');
   }
 
   // se o cálculo ou o desenho da taxa falhar, o resto do painel continua aparecendo
@@ -624,7 +627,7 @@
     const kpis = refDia ? h('div', { class: 'pn-kpis' },
       h('div', { class: 'pn-kpi principal' }, h('b', { text: fmtI(refDia.exp[campo]) }), h('span', { text: unidade + ' despachados em ' + ddmm(refDia.dia) })),
       refDia.fat ? h('div', { class: 'pn-kpi' }, h('b', { text: fmtI(refDia.fat[campo]) }), h('span', { text: unidade + ' faturados em ' + ddmm(refDia.dia) })) : null,
-      mediaP != null ? h('div', { class: 'pn-kpi' }, h('b', { text: fmtI(mediaP) }), h('span', { text: 'média de ' + unidade + ' despachados por dia' })) : null) : null;
+      mediaP != null ? h('div', { class: 'pn-kpi' }, h('b', { text: fmtI(mediaP) }), h('span', { text: 'média diária de ' + unidade + ' despachados' })) : null) : null;
     const corpo = () => {
       rotulosBarras.length = 0;
       if (!pr.despachados.dias && !pr.faturados.dias) return h('p', { class: 'pn-vazio', text: 'Sem despachos ou faturamento registrados neste período.' });
@@ -652,7 +655,7 @@
     const tabela = () => tabelaDe(['Dia', 'Pedidos despachados', 'Peças despachadas', 'Pedidos faturados', 'Peças faturadas'], serieDias.filter((d) => d.exp || d.fat).map((d) => [ddmmaaaa(d.dia) + ' ' + d.semana, d.exp ? fmtI(d.exp.pedidos) : null, d.exp ? fmtI(d.exp.pecas) : null, d.fat ? fmtI(d.fat.pedidos) : null, d.fat ? fmtI(d.fat.pecas) : null]));
     const semana = pr.semana.filter((x) => x.n);
     const mx = Math.max(1, ...semana.map((x) => (medida === 'pecas' ? x.pecasDespachadas : x.despachados) || 0));
-    const dow = semana.length ? h('div', { class: 'pn-dow', style: 'margin-top:14px' }, h('h3', { text: 'Média por dia da semana (despachados)', style: 'font-size:14px;margin-bottom:6px' }),
+    const dow = semana.length ? h('div', { class: 'pn-dow', style: 'margin-top:14px' }, h('h3', { text: 'Média de despachos por dia da semana', style: 'font-size:14px;margin-bottom:6px' }),
       semana.map((x) => {
         const v = (medida === 'pecas' ? x.pecasDespachadas : x.despachados) || 0, dif = mediaP ? (v - mediaP) / mediaP * 100 : null;
         return h('div', { class: 'pn-linha', style: 'cursor:default;grid-template-columns:50px 1fr 160px', title: x.semana + ': média de ' + fmtI(v) + ' ' + unidade + ' em ' + x.n + (x.n === 1 ? ' dia' : ' dias') + (dif != null ? ' (' + (dif >= 0 ? '+' : '−') + fmtN(Math.abs(dif)) + '% vs a média geral de ' + fmtI(mediaP) + ')' : '') },
@@ -667,30 +670,30 @@
   function gargalosBloco(gar) {
     const corpo = () => {
       if (!gar) return h('p', { class: 'pn-vazio', text: 'Sem posição gravada neste dia.' });
-      if (!gar.temEtapa) return h('p', { class: 'pn-vazio', text: 'As etapas só existem nas posições gravadas com os dados completos do pedido. Esta posição não tem esse detalhe.' });
+      if (!gar.temEtapa) return h('p', { class: 'pn-vazio', text: 'As etapas estão disponíveis apenas nas posições registradas com os dados completos do pedido; esta posição não contém esse detalhe.' });
       const max = Math.max(1, ...gar.etapas.map((e) => e.qtd));
       return h('div', null, gar.etapas.map((e) => h('button', { type: 'button', class: 'pn-linha', onclick: () => T().irParaLista(Object.assign({ etapa: e.etapa }, S.arm ? { arm: S.arm } : {}, S.transp ? { transp: S.transp } : {})), 'aria-label': e.rotulo + ': ' + e.qtd + ' pedidos, ' + e.cinco + ' com 5 dias ou mais. Abre os pedidos.' },
-        h('span', { class: 'nome' }, e.rotulo.replace(/ \(.*\)/, ''), h('small', { text: e.paradoMedio != null ? 'parado em média ' + fmtN(e.paradoMedio) + ' d' : 'sem hora registrada' })),
+        h('span', { class: 'nome' }, e.rotulo.replace(/ \(.*\)/, ''), h('small', { text: e.paradoMedio != null ? 'tempo médio na etapa: ' + fmtN(e.paradoMedio) + (e.paradoMedio === 1 ? ' dia' : ' dias') : 'sem horário registrado' })),
         h('div', { class: 'pn-trilho' }, h('span', { style: 'width:' + ((e.qtd - e.cinco) / max * 100).toFixed(1) + '%;background:#86b6ef' }), h('span', { style: 'width:' + (e.cinco / max * 100).toFixed(1) + '%;background:#c63828' })),
-        h('span', { class: 'num' }, h('b', { text: (e.etapa === gar.maior ? '⚑ ' : '') + fmtI(e.qtd) + (e.qtd === 1 ? ' pedido' : ' pedidos') }), h('small', { text: fmtN(e.pct) + '% · ' + fmtI(e.pecas) + ' peças' }), e.cinco ? h('small', { text: e.cinco + ' c/ 5+ d (' + fmtN(e.cinco / e.qtd * 100) + '%)' }) : null))),
-        h('div', { class: 'pn-leg' }, h('span', null, h('i', { style: 'background:#86b6ef' }), 'até 4 dias'), h('span', null, h('i', { style: 'background:#c63828' }), '5 dias ou mais'), h('span', { text: '⚑ maior gargalo (mais pedidos com 5+ dias)' })), gar.semEtapa ? h('p', { class: 'pn-nota', text: gar.semEtapa + ' pedidos sem etapa registrada nesta posição.' }) : null);
+        h('span', { class: 'num' }, h('b', { text: (e.etapa === gar.maior ? '⚑ ' : '') + fmtI(e.qtd) + (e.qtd === 1 ? ' pedido' : ' pedidos') }), h('small', { text: fmtN(e.pct) + '% · ' + fmtI(e.pecas) + ' peças' }), e.cinco ? h('small', { text: '5 dias ou mais: ' + e.cinco + ' (' + fmtN(e.cinco / e.qtd * 100) + '%)' }) : null))),
+        h('div', { class: 'pn-leg' }, h('span', null, h('i', { style: 'background:#86b6ef' }), 'até 4 dias'), h('span', null, h('i', { style: 'background:#c63828' }), '5 dias ou mais'), h('span', { text: '⚑ etapa com mais pedidos com 5 dias ou mais' })), gar.semEtapa ? h('p', { class: 'pn-nota', text: gar.semEtapa + ' pedidos sem etapa registrada nesta posição.' }) : null);
     };
-    const tabela = () => (gar ? tabelaDe(['Etapa', 'Pedidos', '%', 'Peças', '5+ dias', 'Parado em média (dias)'], gar.etapas.map((e) => [e.rotulo, fmtI(e.qtd), fmtN(e.pct) + '%', fmtI(e.pecas), fmtI(e.cinco), e.paradoMedio != null ? fmtN(e.paradoMedio) : null])) : h('p', { class: 'pn-vazio', text: 'Sem posição neste dia.' }));
-    return blocoGrafico('gargalos', 'Onde os pedidos estão parados', 'Na ordem do processo. Clique para ver os pedidos.', null, corpo, tabela, null, 'm6');
+    const tabela = () => (gar ? tabelaDe(['Etapa', 'Pedidos', '%', 'Peças', '5 dias ou mais', 'Tempo médio na etapa (dias)'], gar.etapas.map((e) => [e.rotulo, fmtI(e.qtd), fmtN(e.pct) + '%', fmtI(e.pecas), fmtI(e.cinco), e.paradoMedio != null ? fmtN(e.paradoMedio) : null])) : h('p', { class: 'pn-vazio', text: 'Sem posição neste dia.' }));
+    return blocoGrafico('gargalos', 'Pedidos em atraso por etapa', 'Etapas na ordem do processo. Clique para exibir os pedidos.', null, corpo, tabela, null, 'm6');
   }
 
   function armazensBloco(arm) {
     const corpo = () => {
-      if (!arm || !arm.lista.length) return h('p', { class: 'pn-vazio', text: 'Sem pedidos em atraso neste dia.' });
+      if (!arm || !arm.lista.length) return h('p', { class: 'pn-vazio', text: 'Não há pedidos em atraso neste dia.' });
       const max = Math.max(1, ...arm.lista.map((a) => a.tot));
       return h('div', null, arm.lista.map((a) => h('button', { type: 'button', class: 'pn-linha' + (S.arm === a.nome ? ' sel' : ''), onclick: () => mudar(() => { S.arm = S.arm === a.nome ? '' : a.nome; }), 'aria-pressed': S.arm === a.nome, 'aria-label': a.nome + ': ' + a.tot + ' pedidos em atraso, ' + a.cinco + ' com 5 dias ou mais. Clique para filtrar por este armazém.' },
-        h('span', { class: 'nome' }, a.nome, h('small', { text: 'idade média ' + fmtN(a.idadeMedia) + ' d' })),
+        h('span', { class: 'nome' }, a.nome, h('small', { text: 'idade média: ' + fmtN(a.idadeMedia) + (a.idadeMedia === 1 ? ' dia' : ' dias') })),
         h('div', { class: 'pn-trilho' }, h('span', { style: 'width:' + (a.e / max * 100).toFixed(1) + '%;background:' + COR.estoque }), h('span', { style: 'width:' + (a.f / max * 100).toFixed(1) + '%;background:' + COR.faturamento })),
-        h('span', { class: 'num' }, h('b', { text: fmtI(a.tot) + (a.tot === 1 ? ' pedido' : ' pedidos') + (a.pctBase != null ? ' (' + fmtN(a.pctBase) + '% da base)' : '') }), h('small', { text: fmtI(a.pecas) + ' peças' }), h('small', { text: a.cinco + ' c/ 5+ d' + (a.tot ? ' (' + fmtN(a.cinco / a.tot * 100) + '%)' : '') })))),
+        h('span', { class: 'num' }, h('b', { text: fmtI(a.tot) + (a.tot === 1 ? ' pedido' : ' pedidos') + (a.pctBase != null ? ' (' + fmtN(a.pctBase) + '% da base)' : '') }), h('small', { text: fmtI(a.pecas) + ' peças' }), h('small', { text: '5 dias ou mais: ' + a.cinco + (a.tot ? ' (' + fmtN(a.cinco / a.tot * 100) + '%)' : '') })))),
         h('div', { class: 'pn-leg' }, h('span', null, h('i', { style: 'background:' + COR.estoque }), 'Estoque'), h('span', null, h('i', { style: 'background:' + COR.faturamento }), 'Faturamento'), null),
-        h('p', { class: 'pn-nota', text: arm.temBase ? 'Percentual sobre os pedidos da base de cada armazém no dia.' : 'Comparação em números absolutos: a base de cada armazém só é gravada nas exportações novas.' }));
+        h('p', { class: 'pn-nota', text: arm.temBase ? 'Percentual sobre os pedidos da base de cada armazém no dia.' : 'Comparação em números absolutos: a base de cada armazém é registrada apenas nas exportações mais recentes.' }));
     };
-    const tabela = () => (arm ? tabelaDe(['Armazém', 'Em atraso', 'Estoque', 'Faturamento', 'Peças', '5+ dias', 'Idade média (dias)'], arm.lista.map((a) => [a.nome, fmtI(a.tot), fmtI(a.e), fmtI(a.f), fmtI(a.pecas), fmtI(a.cinco), fmtN(a.idadeMedia)])) : h('p', { class: 'pn-vazio', text: 'Sem posição neste dia.' }));
+    const tabela = () => (arm ? tabelaDe(['Armazém', 'Em atraso', 'Estoque', 'Faturamento', 'Peças', '5 dias ou mais', 'Idade média (dias)'], arm.lista.map((a) => [a.nome, fmtI(a.tot), fmtI(a.e), fmtI(a.f), fmtI(a.pecas), fmtI(a.cinco), fmtN(a.idadeMedia)])) : h('p', { class: 'pn-vazio', text: 'Sem posição neste dia.' }));
     return blocoGrafico('armazens', 'Armazéns', 'Clique para filtrar o painel.', null, corpo, tabela, null, 'm6');
   }
 
@@ -704,15 +707,15 @@
         const altura = (f.qtd / max * 100).toFixed(1), antes = dist.antes ? dist.antes.lista[i].qtd : null;
         return comDica(h('div', { class: 'pn-col', role: 'listitem', 'aria-label': f.rotulo + ': ' + f.qtd + ' pedidos (' + fmtN(f.pct) + '%)' + (antes != null ? ', ' + (f.qtd - antes === 0 ? 'igual a' : (f.qtd - antes > 0 ? 'subiu ' : 'caiu ') + Math.abs(f.qtd - antes) + ' em relação a') + ' 7 dias antes' : '') },
           h('span', { class: 'qtd', text: fmtI(f.qtd) }), h('span', { style: 'font-size:11.5px;color:#43506a', text: fmtN(f.pct) + '%' }),
-          antes != null ? h('span', { class: 'pn-chip ' + (f.nivel === 'neutro' ? '' : P().tom(false, f.qtd - antes, antes)), text: f.qtd - antes > 0 ? '▲ +' + (f.qtd - antes) : f.qtd - antes < 0 ? '▼ −' + (antes - f.qtd) : '= igual', title: 'Há 7 dias (' + ddmm(dist.refDia) + ') eram ' + fmtI(antes) }) : null,
+          antes != null ? h('span', { class: 'pn-chip ' + (f.nivel === 'neutro' ? '' : P().tom(false, f.qtd - antes, antes)), text: f.qtd - antes > 0 ? '▲ +' + (f.qtd - antes) : f.qtd - antes < 0 ? '▼ −' + (antes - f.qtd) : '= igual', title: 'Há 7 dias (' + ddmm(dist.refDia) + '): ' + fmtI(antes) }) : null,
           h('div', { style: 'width:100%;height:120px;display:flex;align-items:flex-end;position:relative' }, h('div', { class: 'barra', style: 'height:' + altura + '%;background:' + cor[f.nivel] }), antes ? h('div', { class: 'fantasma', style: 'height:' + (antes / max * 100).toFixed(1) + '%' }) : null),
           h('span', { class: 'lab', text: marca[f.nivel] + f.rotulo })), () => ({ titulo: f.rotulo, linhas: [{ rot: 'Pedidos', val: fmtI(f.qtd), forte: true }, { rot: 'Participação', val: fmtN(f.pct) + '%' }, { rot: 'Peças', val: fmtI(f.pecas) }].concat(antes != null ? ['-', { rot: 'Há 7 dias (' + ddmm(dist.refDia) + ')', val: fmtI(antes) }, { rot: 'Variação', val: seta(f.qtd - antes) }] : []), rodape: f.nivel === 'neutro' ? '' : f.nivel === 'atencao' ? 'Faixa de atenção.' : 'Faixa crítica: 5 dias ou mais.' }));
       })),
-        h('div', { class: 'pn-leg' }, dist.antes ? h('span', null, 'Contorno tracejado: ', h('b', { text: ddmm(dist.refDia) }), ' (' + P().diasEntre(dist.refDia, dist.atualDia || P().somaDias(dist.refDia, 7)) + ' dias antes)') : h('span', { text: 'Ainda não há posição de 7 dias antes para comparar.' })),
-        h('p', { class: 'pn-nota', text: fmtI(dist.cincoAtual) + ' pedidos (' + fmtN(dist.atual.total ? dist.cincoAtual / dist.atual.total * 100 : 0) + '%) com 5 dias ou mais' + (dist.cincoAntes != null ? ' · há 7 dias eram ' + fmtI(dist.cincoAntes) : '') + '.' }));
+        h('div', { class: 'pn-leg' }, dist.antes ? h('span', null, 'Contorno tracejado: ', h('b', { text: ddmm(dist.refDia) }), ' (' + P().diasEntre(dist.refDia, dist.atualDia || P().somaDias(dist.refDia, 7)) + ' dias antes)') : h('span', { text: 'Não há posição de 7 dias antes para comparação.' })),
+        h('p', { class: 'pn-nota', text: fmtI(dist.cincoAtual) + ' pedidos (' + fmtN(dist.atual.total ? dist.cincoAtual / dist.atual.total * 100 : 0) + '%) com 5 dias ou mais' + (dist.cincoAntes != null ? ' · há 7 dias: ' + fmtI(dist.cincoAntes) : '') + '.' }));
     };
     const tabela = () => (dist ? tabelaDe(['Faixa', 'Pedidos', '%', 'Peças', dist.antes ? 'Pedidos há 7 dias' : ''].filter(Boolean), dist.atual.lista.map((f, i) => [f.rotulo, fmtI(f.qtd), fmtN(f.pct) + '%', fmtI(f.pecas)].concat(dist.antes ? [fmtI(dist.antes.lista[i].qtd)] : []))) : h('p', { class: 'pn-vazio', text: 'Sem posição neste dia.' }));
-    return blocoGrafico('distribuicao', 'Há quanto tempo estão atrasados', 'Quanto mais à direita, mais antigo. Chip = variação em 7 dias.', null, corpo, tabela, null, 'm7');
+    return blocoGrafico('distribuicao', 'Pedidos por tempo de atraso', 'Faixas ordenadas do menor para o maior tempo de atraso. Indicador = variação em relação a 7 dias antes.', null, corpo, tabela, null, 'm7');
   }
 
   // ---------- cascata do dia: de quanto era, quem saiu, quem entrou, quanto é ----------
@@ -722,18 +725,18 @@
     if (b) { b.click(); const alvo = document.getElementById('f-busca'); if (alvo && alvo.scrollIntoView) alvo.scrollIntoView({ block: 'center' }); }
   }
   function cascataBloco(c, dia) {
-    const sub = !c ? 'Precisa de uma posição anterior para comparar.' : ddmm(c.refDia) + ' → ' + ddmm(dia) + ': ' + fmtI(c.inicio) + ' → ' + fmtI(c.fim) + (c.saldo === 0 ? ' (igual)' : c.saldo > 0 ? ' (+' + fmtI(c.saldo) + ', piorou)' : ' (−' + fmtI(-c.saldo) + ', melhorou)') + '.';
+    const sub = !c ? 'É necessária uma posição anterior para comparação.' : ddmm(c.refDia) + ' → ' + ddmm(dia) + ': ' + fmtI(c.inicio) + ' → ' + fmtI(c.fim) + (c.saldo === 0 ? ' (igual)' : c.saldo > 0 ? ' (+' + fmtI(c.saldo) + ', piorou)' : ' (−' + fmtI(-c.saldo) + ', melhorou)') + '.';
     const filtros = () => Object.assign({}, S.arm ? { arm: S.arm } : {}, S.transp ? { transp: S.transp } : {});
     const corpo = () => {
-      if (!c) return h('p', { class: 'pn-vazio', text: 'Sem posição anterior para comparar com este dia.' });
+      if (!c) return h('p', { class: 'pn-vazio', text: 'Não há posição anterior para comparação com este dia.' });
       const W = 520, Ht = TV ? 330 : 290, M = { l: 40, r: 8, t: 26, b: 46 }, iw = W - M.l - M.r, ih = Ht - M.t - M.b;
       const apos = c.inicio - c.saiu, topo = Math.max(c.inicio, c.fim, apos + c.entrou), esc = escalaY(topo), y = (v) => M.t + ih - (v / esc.topo) * ih;
       const slot = iw / 4, bw = Math.min(74, slot * 0.62);
       const barras = [
-        { k: 'ini', rot: ddmm(c.refDia), sub: 'posição anterior', de: 0, ate: c.inicio, cor: '#8a94a8', val: fmtI(c.inicio), nivel: c.inicio, aba: null, tip: { titulo: 'Posição de ' + ddmmaaaa(c.refDia), linhas: [{ rot: 'Em atraso', val: fmtI(c.inicio), forte: true }, { rot: '5 dias ou mais', val: fmtI(c.cinco.inicio) }, { rot: 'Peças', val: fmtI(c.pecas.inicio) }], rodape: 'Ponto de partida da comparação.' } },
+        { k: 'ini', rot: ddmm(c.refDia), sub: 'anterior', de: 0, ate: c.inicio, cor: '#8a94a8', val: fmtI(c.inicio), nivel: c.inicio, aba: null, tip: { titulo: 'Posição de ' + ddmmaaaa(c.refDia), linhas: [{ rot: 'Em atraso', val: fmtI(c.inicio), forte: true }, { rot: '5 dias ou mais', val: fmtI(c.cinco.inicio) }, { rot: 'Peças', val: fmtI(c.pecas.inicio) }], rodape: 'Ponto de partida da comparação.' } },
         { k: 'sai', rot: 'Saíram', sub: 'do atraso', de: apos, ate: c.inicio, cor: '#1f8a4c', val: '−' + fmtI(c.saiu), nivel: c.inicio, aba: 'saiu', tip: { titulo: 'Saíram do atraso', linhas: [{ rot: 'Pedidos', val: '−' + fmtI(c.saiu), cor: '#1f8a4c', forte: true }, { rot: 'Estavam com 5 dias ou mais', val: fmtI(c.cinco.saiu) }, { rot: 'Peças', val: fmtI(c.pecas.saiu) }], rodape: 'Clique para ver quem saiu.' } },
         { k: 'ent', rot: 'Entraram', sub: 'no atraso', de: apos, ate: apos + c.entrou, cor: '#c63828', val: '+' + fmtI(c.entrou), nivel: apos + c.entrou, aba: 'novos', tip: { titulo: 'Entraram no atraso', linhas: [{ rot: 'Pedidos', val: '+' + fmtI(c.entrou), cor: '#c63828', forte: true }, { rot: 'Já com 5 dias ou mais', val: fmtI(c.cinco.entrou) }, { rot: 'Peças', val: fmtI(c.pecas.entrou) }], rodape: 'Clique para ver quem entrou.' } },
-        { k: 'fim', rot: ddmm(dia), sub: 'hoje', de: 0, ate: c.fim, cor: COR.estoque, val: fmtI(c.fim), nivel: c.fim, aba: 'atraso', tip: { titulo: 'Posição de ' + ddmmaaaa(dia), linhas: [{ rot: 'Em atraso', val: fmtI(c.fim), forte: true }, { rot: 'Continuam desde ' + ddmm(c.refDia), val: fmtI(c.continuam) }, { rot: '5 dias ou mais', val: fmtI(c.cinco.fim) }, { rot: 'Peças', val: fmtI(c.pecas.fim) }], rodape: 'Clique para ver os pedidos em atraso.' } }
+        { k: 'fim', rot: ddmm(dia), sub: 'atual', de: 0, ate: c.fim, cor: COR.estoque, val: fmtI(c.fim), nivel: c.fim, aba: 'atraso', tip: { titulo: 'Posição de ' + ddmmaaaa(dia), linhas: [{ rot: 'Em atraso', val: fmtI(c.fim), forte: true }, { rot: 'Continuam desde ' + ddmm(c.refDia), val: fmtI(c.continuam) }, { rot: '5 dias ou mais', val: fmtI(c.cinco.fim) }, { rot: 'Peças', val: fmtI(c.pecas.fim) }], rodape: 'Clique para ver os pedidos em atraso.' } }
       ];
       const svg = s('svg', { class: 'pn-svg', viewBox: '0 0 ' + W + ' ' + Ht, role: 'img', 'aria-label': 'Cascata do dia: ' + fmtI(c.inicio) + ' pedidos em atraso em ' + ddmm(c.refDia) + ', menos ' + fmtI(c.saiu) + ' que saíram, mais ' + fmtI(c.entrou) + ' que entraram, igual a ' + fmtI(c.fim) + ' em ' + ddmm(dia) + '.' });
       for (const t of esc.ticks) { svg.appendChild(s('line', { x1: M.l, x2: W - M.r, y1: y(t), y2: y(t), stroke: COR.grade })); svg.appendChild(s('text', { x: M.l - 6, y: y(t) + 4, 'text-anchor': 'end', text: fmtI(t) })); }
@@ -749,10 +752,10 @@
         svg.appendChild(s('text', { x: x + bw / 2, y: Ht - 9, 'text-anchor': 'middle', text: b.sub }));
       });
       [c.inicio, apos, apos + c.entrou].forEach((nv, i) => { const x1 = M.l + i * slot + (slot + bw) / 2, x2 = M.l + (i + 1) * slot + (slot - bw) / 2; svg.appendChild(s('line', { x1, x2, y1: y(nv), y2: y(nv), stroke: '#9aa6b8', 'stroke-width': 1.2, 'stroke-dasharray': '3 3' })); });
-      return h('div', null, svg, h('div', { class: 'pn-leg' }, h('span', null, h('i', { style: 'background:#8a94a8' }), 'Posição anterior'), h('span', null, h('i', { style: 'background:#1f8a4c' }), '▼ Saíram'), h('span', null, h('i', { style: 'background:#c63828' }), '▲ Entraram'), h('span', null, h('i', { style: 'background:' + COR.estoque }), 'Hoje')),
-        h('p', { class: 'pn-nota', text: fmtI(c.continuam) + ' continuam em atraso desde ' + ddmm(c.refDia) + ' · com 5 dias ou mais: ' + fmtI(c.cinco.inicio) + ' → ' + fmtI(c.cinco.fim) + (c.bate ? '' : ' · atenção: a conta não fecha (dados incompletos)') + '.' }));
+      return h('div', null, svg, h('div', { class: 'pn-leg' }, h('span', null, h('i', { style: 'background:#8a94a8' }), 'Posição anterior'), h('span', null, h('i', { style: 'background:#1f8a4c' }), '▼ Saíram'), h('span', null, h('i', { style: 'background:#c63828' }), '▲ Entraram'), h('span', null, h('i', { style: 'background:' + COR.estoque }), 'Posição atual')),
+        h('p', { class: 'pn-nota', text: fmtI(c.continuam) + ' continuam em atraso desde ' + ddmm(c.refDia) + ' · com 5 dias ou mais: ' + fmtI(c.cinco.inicio) + ' → ' + fmtI(c.cinco.fim) + (c.bate ? '' : ' · atenção: a conciliação não fecha (dados incompletos)') + '.' }));
     };
-    const tabela = () => (c ? tabelaDe(['Etapa da cascata', 'Pedidos', 'Peças', '5 dias ou mais'], [['Em atraso em ' + ddmm(c.refDia), fmtI(c.inicio), fmtI(c.pecas.inicio), fmtI(c.cinco.inicio)], ['Saíram do atraso', '−' + fmtI(c.saiu), fmtI(c.pecas.saiu), fmtI(c.cinco.saiu)], ['Entraram no atraso', '+' + fmtI(c.entrou), fmtI(c.pecas.entrou), fmtI(c.cinco.entrou)], ['Em atraso em ' + ddmm(dia), fmtI(c.fim), fmtI(c.pecas.fim), fmtI(c.cinco.fim)]]) : h('p', { class: 'pn-vazio', text: 'Sem posição anterior neste dia.' }));
+    const tabela = () => (c ? tabelaDe(['Etapa da cascata', 'Pedidos', 'Peças', '5 dias ou mais'], [['Em atraso em ' + ddmm(c.refDia), fmtI(c.inicio), fmtI(c.pecas.inicio), fmtI(c.cinco.inicio)], ['Saíram do atraso', '−' + fmtI(c.saiu), fmtI(c.pecas.saiu), fmtI(c.cinco.saiu)], ['Entraram no atraso', '+' + fmtI(c.entrou), fmtI(c.pecas.entrou), fmtI(c.cinco.entrou)], ['Em atraso em ' + ddmm(dia), fmtI(c.fim), fmtI(c.pecas.fim), fmtI(c.cinco.fim)]]) : h('p', { class: 'pn-vazio', text: 'Não há posição anterior neste dia.' }));
     return blocoGrafico('cascata', 'O que mudou desde a posição anterior', sub, null, corpo, tabela, null, 'm5');
   }
 
@@ -760,7 +763,7 @@
   function calorBloco(m, modo) {
     const ctl = h('div', { class: 'pn-seg', role: 'group', 'aria-label': 'Colunas do mapa' }, [['faixa', 'Dias de atraso'], ['etapa', 'Etapa']].map(([k, t]) => h('button', { type: 'button', 'aria-pressed': modo === k, onclick: () => mudar(() => { S.calor = k; }), text: t })));
     const corpo = () => {
-      if (!m || !m.linhas.length) return h('p', { class: 'pn-vazio', text: 'Sem pedidos em atraso neste dia.' });
+      if (!m || !m.linhas.length) return h('p', { class: 'pn-vazio', text: 'Não há pedidos em atraso neste dia.' });
       const maxCol = m.colunas.map((_, j) => Math.max(1, ...m.linhas.map((l) => l.celulas[j].pct)));
       const mix = (t) => { const a = [238, 243, 251], b = [28, 92, 171]; return 'rgb(' + a.map((v, i) => Math.round(v + (b[i] - v) * t)).join(',') + ')'; };
       const marca = { f3: '⚠ ', f5: '● ', f8: '● ', f15: '● ' };
@@ -776,19 +779,19 @@
         m.colunas.map((col, j) => h('td', null, celula(l, col, j))),
         h('td', { class: 'fim', style: 'text-align:center' }, h('span', { class: 'pn-chip ' + (todos ? '' : l.pctCinco - m.total.pctCinco > 5 ? 'ruim' : l.pctCinco - m.total.pctCinco < -5 ? 'bom' : ''), title: l.cinco + ' pedidos com 5 dias ou mais' + (todos ? '' : ' (média geral ' + fmtN(m.total.pctCinco) + '%)'), text: (todos ? '' : l.pctCinco - m.total.pctCinco > 5 ? '▲ ' : l.pctCinco - m.total.pctCinco < -5 ? '▼ ' : '') + fmtN(l.pctCinco) + '%' })));
       return h('div', null,
-        h('table', { class: 'pn-calor' }, h('thead', null, h('tr', null, h('th', { text: 'Armazém' }), m.colunas.map((col) => h('th', { class: col.de >= 5 ? 'crit' : '', text: (marca[col.id] || '') + col.rotulo })), h('th', { class: 'fim', text: 'c/ 5+ dias' }))), h('tbody', null, m.linhas.map((l) => linha(l, false)), m.linhas.length > 1 ? linha(m.total, true) : null)),
-        h('div', { class: 'pn-leg' }, h('span', null, 'Cor: menos', h('i', { class: 'pn-escala' }), 'mais (em cada coluna, o armazém com maior proporção fica mais escuro)'), h('span', { text: '▲ / ▼ c/ 5+ dias: mais de 5 pontos acima / abaixo da média geral (' + fmtN(m.total.pctCinco) + '%)' })),
-        m.semClasse ? h('p', { class: 'pn-nota', text: m.semClasse + ' pedidos sem etapa registrada nesta posição ficaram de fora.' }) : null);
+        h('table', { class: 'pn-calor' }, h('thead', null, h('tr', null, h('th', { text: 'Armazém' }), m.colunas.map((col) => h('th', { class: col.de >= 5 ? 'crit' : '', text: (marca[col.id] || '') + col.rotulo })), h('th', { class: 'fim', text: '5 dias ou mais' }))), h('tbody', null, m.linhas.map((l) => linha(l, false)), m.linhas.length > 1 ? linha(m.total, true) : null)),
+        h('div', { class: 'pn-leg' }, h('span', null, 'Cor: menor', h('i', { class: 'pn-escala' }), 'maior proporção (comparação dentro de cada coluna)'), h('span', { text: '▲ / ▼ 5 dias ou mais: mais de 5 pontos percentuais acima / abaixo da média geral (' + fmtN(m.total.pctCinco) + '%)' })),
+        m.semClasse ? h('p', { class: 'pn-nota', text: m.semClasse + ' pedidos sem etapa registrada nesta posição foram desconsiderados.' }) : null);
     };
-    const tabela = () => (m ? tabelaDe(['Armazém'].concat(m.colunas.map((c) => c.rotulo), ['Total', '% c/ 5+ dias']), m.linhas.concat(m.linhas.length > 1 ? [m.total] : []).map((l) => [l.nome].concat(l.celulas.map((x) => fmtI(x.qtd) + ' (' + fmtN(x.pct) + '%)'), [fmtI(l.tot), fmtN(l.pctCinco) + '%']))) : h('p', { class: 'pn-vazio', text: 'Sem posição neste dia.' }));
-    return blocoGrafico('calor', 'Onde está o atraso mais velho', 'Armazéns do mais crítico (maior parte com 5+ dias) ao menos crítico. Clique numa célula para abrir os pedidos.', ctl, corpo, tabela, null, 'm7');
+    const tabela = () => (m ? tabelaDe(['Armazém'].concat(m.colunas.map((c) => c.rotulo), ['Total', '% com 5 dias ou mais']), m.linhas.concat(m.linhas.length > 1 ? [m.total] : []).map((l) => [l.nome].concat(l.celulas.map((x) => fmtI(x.qtd) + ' (' + fmtN(x.pct) + '%)'), [fmtI(l.tot), fmtN(l.pctCinco) + '%']))) : h('p', { class: 'pn-vazio', text: 'Sem posição neste dia.' }));
+    return blocoGrafico('calor', 'Atrasos mais antigos por armazém', 'Armazéns ordenados do mais crítico (maior proporção com 5 dias ou mais) ao menos crítico. Clique em uma célula para exibir os pedidos.', ctl, corpo, tabela, null, 'm7');
   }
 
   // ---------- Pareto de transportadoras ----------
   function paretoBloco(t) {
-    const sub = !t || !t.lista.length ? 'Sem pedidos em atraso neste dia.' : t.qtd > 3 ? 'As 3 maiores concentram ' + fmtN(t.lista[Math.min(2, t.lista.length - 1)].acum) + '% dos ' + fmtI(t.total) + ' pedidos em atraso.' : fmtI(t.total) + ' pedidos em atraso, por transportadora cadastrada no pedido.';
+    const sub = !t || !t.lista.length ? 'Não há pedidos em atraso neste dia.' : t.qtd > 3 ? 'As 3 maiores concentram ' + fmtN(t.lista[Math.min(2, t.lista.length - 1)].acum) + '% dos ' + fmtI(t.total) + ' pedidos em atraso.' : fmtI(t.total) + ' pedidos em atraso, por transportadora cadastrada no pedido.';
     const corpo = () => {
-      if (!t || !t.lista.length) return h('p', { class: 'pn-vazio', text: 'Sem pedidos em atraso neste dia.' });
+      if (!t || !t.lista.length) return h('p', { class: 'pn-vazio', text: 'Não há pedidos em atraso neste dia.' });
       const W = 520, Ht = TV ? 360 : 300, M = { l: 40, r: 40, t: 22, b: 52 }, iw = W - M.l - M.r, ih = Ht - M.t - M.b;
       const y = (v) => M.t + ih - (v / t.total) * ih, yp = (pct) => y(pct / 100 * t.total), slot = iw / t.lista.length, bw = Math.min(46, slot * 0.62);
       const esc = escalaY(t.total), svg = s('svg', { class: 'pn-svg', viewBox: '0 0 ' + W + ' ' + Ht, role: 'img', 'aria-label': 'Pareto das transportadoras: pedidos em atraso por transportadora e percentual acumulado.' });
@@ -806,13 +809,13 @@
           s('rect', { class: 'foco', x: bx - 3, y: yTop - 3, width: bw + 6, height: y(0) - yTop + 6, fill: 'none', rx: 5 }),
           s('rect', { x: M.l + i * slot, y: M.t, width: slot, height: ih, fill: 'transparent' }));
         svg.appendChild(g);
-        comDica(g, () => ({ titulo: x.nome, linhas: [{ rot: 'Pedidos em atraso', val: fmtI(x.tot), forte: true }, { rot: 'Participação', val: fmtN(x.pct) + '%' }, { rot: 'Acumulado', val: fmtN(x.acum) + '%' }, '-', { rot: 'Com 5 dias ou mais', val: fmtI(x.cinco) + ' (' + fmtN(x.pctCinco) + '%)', cor: '#c63828' }, { rot: 'Peças', val: fmtI(x.pecas) }, { rot: 'Idade média', val: fmtN(x.idadeMedia) + ' d' }], rodape: x.filtravel ? (S.transp === x.nome ? 'Filtro ativo. Clique para limpar.' : 'Clique para filtrar o painel.') : 'Várias transportadoras juntas.' }));
+        comDica(g, () => ({ titulo: x.nome, linhas: [{ rot: 'Pedidos em atraso', val: fmtI(x.tot), forte: true }, { rot: 'Participação', val: fmtN(x.pct) + '%' }, { rot: 'Acumulado', val: fmtN(x.acum) + '%' }, '-', { rot: 'Com 5 dias ou mais', val: fmtI(x.cinco) + ' (' + fmtN(x.pctCinco) + '%)', cor: '#c63828' }, { rot: 'Peças', val: fmtI(x.pecas) }, { rot: 'Idade média', val: fmtN(x.idadeMedia) + (x.idadeMedia === 1 ? ' dia' : ' dias') }], rodape: x.filtravel ? (S.transp === x.nome ? 'Filtro ativo. Clique para limpar.' : 'Clique para filtrar o painel.') : 'Agrupamento de várias transportadoras.' }));
         const pedacos = String(x.nome).split(' '), l1 = [], l2 = []; let acc = '';
         pedacos.forEach((w) => { if ((acc + ' ' + w).trim().length <= 11 || !acc) { acc = (acc + ' ' + w).trim(); l1.push(w); } else l2.push(w); });
         const cort = (v) => (v.length > 12 ? v.slice(0, 11) + '…' : v);
         svg.appendChild(s('text', { x: cx, y: Ht - M.b + 16, 'text-anchor': 'middle', style: 'font-weight:700;fill:#14233d', text: cort(l1.join(' ')) }));
         if (l2.length) svg.appendChild(s('text', { x: cx, y: Ht - M.b + 29, 'text-anchor': 'middle', style: 'font-weight:700;fill:#14233d', text: cort(l2.join(' ')) }));
-        svg.appendChild(s('text', { x: cx, y: Ht - 6, 'text-anchor': 'middle', text: x.cinco ? x.cinco + ' c/ 5+ d' : '' }));
+        svg.appendChild(s('text', { x: cx, y: Ht - 6, 'text-anchor': 'middle', text: x.cinco ? x.cinco + ' (5+)' : '' }));
         const perto = Math.abs(yDot - yTop) < 16;
         svg.appendChild(s('text', { x: cx, y: yTop - (perto ? 16 : 6), 'text-anchor': 'middle', class: 'forte', text: fmtI(x.tot) }));
       });
@@ -821,9 +824,9 @@
         svg.appendChild(s('circle', { cx: c[0], cy: c[1], r: 4, fill: '#14233d', stroke: '#fff', 'stroke-width': 2 }));
         if (i > 0 && i < pts.length - 1 || pts.length === 1) svg.appendChild(s('text', { x: c[0] - 7, y: c[1] - 8, 'text-anchor': 'end', class: 'halo', style: 'font-weight:700;fill:#14233d', text: fmtN(t.lista[i].acum) + '%' }));
       });
-      return h('div', null, svg, h('div', { class: 'pn-leg' }, h('span', null, h('i', { style: 'background:#86b6ef' }), 'Pedidos em atraso'), h('span', null, h('i', { class: 'linha', style: 'background:#14233d' }), '% acumulado (eixo da direita)'), h('span', null, h('i', { class: 'linha', style: 'background:#5f6c84' }), '80% do total'), h('span', { text: 'Parte vermelha = 5+ dias · clique numa barra para filtrar.' })), S.transp ? h('p', { class: 'pn-nota', text: 'Filtro ativo: ' + S.transp + '. Clique na barra de novo para limpar.' }) : null);
+      return h('div', null, svg, h('div', { class: 'pn-leg' }, h('span', null, h('i', { style: 'background:#86b6ef' }), 'Pedidos em atraso'), h('span', null, h('i', { class: 'linha', style: 'background:#14233d' }), '% acumulado (eixo da direita)'), h('span', null, h('i', { class: 'linha', style: 'background:#5f6c84' }), '80% do total'), h('span', { text: 'Parte vermelha (5+) = pedidos com 5 dias ou mais de atraso · clique em uma barra para filtrar.' })), S.transp ? h('p', { class: 'pn-nota', text: 'Filtro ativo: ' + S.transp + '. Clique na barra de novo para limpar.' }) : null);
     };
-    const tabela = () => (t ? tabelaDe(['Transportadora', 'Em atraso', '% do total', '% acumulado', '5+ dias', 'Peças', 'Idade média (dias)'], t.lista.map((x) => [x.nome, fmtI(x.tot), fmtN(x.pct) + '%', fmtN(x.acum) + '%', fmtI(x.cinco), fmtI(x.pecas), fmtN(x.idadeMedia)])) : h('p', { class: 'pn-vazio', text: 'Sem posição neste dia.' }));
+    const tabela = () => (t ? tabelaDe(['Transportadora', 'Em atraso', '% do total', '% acumulado', '5 dias ou mais', 'Peças', 'Idade média (dias)'], t.lista.map((x) => [x.nome, fmtI(x.tot), fmtN(x.pct) + '%', fmtN(x.acum) + '%', fmtI(x.cinco), fmtI(x.pecas), fmtN(x.idadeMedia)])) : h('p', { class: 'pn-vazio', text: 'Sem posição neste dia.' }));
     return blocoGrafico('pareto', 'Transportadoras com mais pedidos em atraso', sub, null, corpo, tabela, null, 'm5');
   }
 
@@ -841,9 +844,9 @@
     return h('section', { class: 'pn-bloco', id: 'pn-prioridades', 'aria-label': 'Prioridades e ocorrências' },
       h('h2', { text: 'Prioridades e ocorrências' }), h('p', { class: 'sub', text: 'O que fazer agora e as ocorrências abertas há mais tempo.' }),
       h('div', { class: 'pn-prio-grid' },
-        h('div', null, pr.grupos.length ? pr.grupos.map((gr) => h('div', { class: 'pn-prio-item' + (gr.cod === 'ocorrencia' || gr.cod === 'fechar' ? ' crit' : '') }, h('b', { text: fmtI(gr.qtd) }), h('span', null, gr.titulo, h('small', { text: fmtI(gr.pecas) + ' peças' + (gr.antigos ? ' · ' + gr.antigos + ' com 5+ dias' : '') })))) : h('p', { class: 'pn-vazio', text: 'Nada pendente nesta posição.' }),
-          pr.semOcorrencia.qtd ? h('div', { class: 'pn-prio-item crit' }, h('b', { text: fmtI(pr.semOcorrencia.qtd) }), h('span', null, 'atrasados há 5+ dias sem motivo registrado', h('small', { text: 'a expedição precisa informar na aba Ocorrências' }))) : null),
-        h('div', null, h('h3', { text: abertas.length + (abertas.length === 1 ? ' ocorrência aberta' : ' ocorrências abertas'), style: 'font-size:15px;margin-bottom:4px' }), abertas.slice(0, 6).map((x) => h('div', { class: 'pn-prio-item' + (x.o.av.dias >= 3 ? ' crit' : '') }, h('b', { text: fmtI(x.o.av.dias) + 'd' }), h('span', null, 'Pedido ' + x.it[0] + ' · ' + x.it[1], h('small', { text: (x.o.oc.detalhes || 'sem detalhes').slice(0, 90) + ' · ' + (x.o.oc.responsavel || 'sem responsável') })))), !abertas.length ? h('p', { class: 'pn-vazio', text: 'Nenhuma ocorrência aberta.' }) : null)));
+        h('div', null, pr.grupos.length ? pr.grupos.map((gr) => h('div', { class: 'pn-prio-item' + (gr.cod === 'ocorrencia' || gr.cod === 'fechar' ? ' crit' : '') }, h('b', { text: fmtI(gr.qtd) }), h('span', null, gr.titulo, h('small', { text: fmtI(gr.pecas) + ' peças' + (gr.antigos ? ' · ' + gr.antigos + ' com 5 dias ou mais' : '') })))) : h('p', { class: 'pn-vazio', text: 'Nada pendente nesta posição.' }),
+          pr.semOcorrencia.qtd ? h('div', { class: 'pn-prio-item crit' }, h('b', { text: fmtI(pr.semOcorrencia.qtd) }), h('span', null, 'atrasados há 5 dias ou mais sem ocorrência registrada', h('small', { text: 'a expedição deve informar o motivo na aba Ocorrências' }))) : null),
+        h('div', null, h('h3', { text: abertas.length + (abertas.length === 1 ? ' ocorrência aberta' : ' ocorrências abertas'), style: 'font-size:15px;margin-bottom:4px' }), abertas.slice(0, 6).map((x) => h('div', { class: 'pn-prio-item' + (x.o.av.dias >= 3 ? ' crit' : '') }, h('b', { text: fmtI(x.o.av.dias) + ' dias' }), h('span', null, 'Pedido ' + x.it[0] + ' · ' + x.it[1], h('small', { text: (x.o.oc.detalhes || 'sem detalhes').slice(0, 90) + ' · ' + (x.o.oc.responsavel || 'sem responsável') })))), !abertas.length ? h('p', { class: 'pn-vazio', text: 'Nenhuma ocorrência aberta.' }) : null)));
   }
 
   // Só aparece na impressão: os pedidos mais críticos (a lista completa continua no CSV da página).
@@ -866,7 +869,7 @@
     return h('div', { class: 'pn-barra', role: 'toolbar', 'aria-label': 'Período e filtros' },
       h('div', { class: 'grupo-c' },
         h('label', null, 'Período', h('select', { 'aria-label': 'Período', onchange: (ev) => mudar(() => { S.per = ev.target.value; if (S.per === 'custom' && !S.de) { const d = T().estado.dia; S.ate = d; S.de = P().somaDias(d, -29); } }) }, periodos.map(([v, t]) => h('option', { value: v, selected: v === S.per, text: t })))),
-        S.per === 'todos' ? h('span', { class: 'pn-nota', style: 'align-self:center', text: P().primeiroDia(p) ? 'Média de tudo o que está gravado: de ' + ddmmaaaa(P().primeiroDia(p)) + ' até o dia escolhido.' : 'Ainda não há dias gravados.' }) : null,
+        S.per === 'todos' ? h('span', { class: 'pn-nota', style: 'align-self:center', text: P().primeiroDia(p) ? 'Média de todo o período registrado: de ' + ddmmaaaa(P().primeiroDia(p)) + ' até o dia selecionado.' : 'Não há dias registrados.' }) : null,
         S.per === 'custom' ? [h('label', null, 'De', h('input', { type: 'date', value: S.de, max: S.ate || undefined, onchange: (ev) => mudar(() => { S.de = ev.target.value; }) })), h('label', null, 'Até', h('input', { type: 'date', value: S.ate, min: S.de || undefined, onchange: (ev) => mudar(() => { S.ate = ev.target.value; }) }))] : null,
         sel('Armazém', S.arm, ops.armazens, (v) => { S.arm = v; }, 'Todos'),
         sel('Transportadora', S.transp, ops.transportadoras, (v) => { S.transp = v; }, 'Todas'),
@@ -910,7 +913,7 @@
     // com filtro, a frase e o selo falam do que está filtrado (iguais ao cartão), e dizem o total da empresa à parte
     const frase = a ? (filtroAtivo && cAt && cAt.valor != null
       ? fmtI(cAt.valor) + (cAt.valor === 1 ? ' pedido em atraso' : ' pedidos em atraso') + ' (' + filtroTxt0 + ')' + (cAt.delta ? ', ' + (cAt.delta > 0 ? '+' : '−') + fmtI(Math.abs(cAt.delta)) + ' vs ' + ddmm(cAt.refDia) : (cAt.refDia ? ', igual a ' + ddmm(cAt.refDia) : '')) + '. Total da empresa neste dia: ' + fmtI(a.resumo.tot) + '.'
-      : root.SC9AtrasoHistoricoXlsx.frase(a)) : (dia ? 'Sem posição de atraso neste dia (só há dados de despacho).' : 'Ainda não há posição de atraso gravada.');
+      : root.SC9AtrasoHistoricoXlsx.frase(a)) : (dia ? 'Sem posição de atraso neste dia (há apenas dados de despacho).' : 'Não há posição de atraso registrada.');
     const tomVer = cAt && cAt.delta != null && cAt.ref != null ? (cAt.tom === 'bom' ? 'bom' : cAt.tom === 'ruim' ? 'ruim' : cAt.tom === 'atencao' ? (cAt.delta > 0 ? 'atencao' : 'bom') : '') : '';
     const refVer = cAt && cAt.refDia ? cAt.refDia : (a && a.cmp ? a.cmp.ant.dia : '');
     const comFoto = dias.filter((d) => d.foto).length;
@@ -925,9 +928,9 @@
           selo(fr)),
         h('p', { class: 'pn-frase', text: frase }),
         h('div', { class: 'pn-hero-meta' },
-          cAt && cAt.ref != null && refVer ? h('span', { class: 'pn-veredito-chip ' + tomVer }, tomVer === 'bom' ? '▼ Melhorou' : tomVer === 'ruim' ? '▲ Piorou' : tomVer === 'atencao' ? '▲ Subiu um pouco' : '= Estável', ' vs ' + ddmm(refVer)) : null,
-          h('span', { text: 'Período: ' + ddmm(de) + ' a ' + ddmm(ate || de) + (filtroTxt ? ' · ' + filtroTxt : '') + ' · ' + dias.filter((d) => d.foto && ehUtil(d.dia)).length + ' de ' + dias.filter((d) => ehUtil(d.dia)).length + ' dias úteis com posição gravada' + (p.analises.length < 3 ? ' (o histórico está começando)' : '') })));
-    const aviso = fr.estado === 'desatualizado' || fr.estado === 'atencao' ? h('p', { class: 'pn-aviso', role: 'status', text: 'A última posição gravada é de ' + ddmmaaaa(fr.dia) + ' (' + fr.diasUteis + (fr.diasUteis === 1 ? ' dia útil' : ' dias úteis') + ' atrás). Os números são dessa posição; exporte o Histórico de Atraso no SC9 para atualizar.' }) : null;
+          cAt && cAt.ref != null && refVer ? h('span', { class: 'pn-veredito-chip ' + tomVer }, tomVer === 'bom' ? '▼ Melhorou' : tomVer === 'ruim' ? '▲ Piorou' : tomVer === 'atencao' ? '▲ Aumento leve' : '= Estável', ' vs ' + ddmm(refVer)) : null,
+          h('span', { text: 'Período: ' + ddmm(de) + ' a ' + ddmm(ate || de) + (filtroTxt ? ' · ' + filtroTxt : '') + ' · ' + dias.filter((d) => d.foto && ehUtil(d.dia)).length + ' de ' + dias.filter((d) => ehUtil(d.dia)).length + ' dias úteis com posição registrada' + (p.analises.length < 3 ? ' (histórico em formação)' : '') })));
+    const aviso = fr.estado === 'desatualizado' || fr.estado === 'atencao' ? h('p', { class: 'pn-aviso', role: 'status', text: 'A última posição registrada é de ' + ddmmaaaa(fr.dia) + ' (' + fr.diasUteis + (fr.diasUteis === 1 ? ' dia útil' : ' dias úteis') + ' atrás). Os números refletem essa posição; exporte o Histórico de Atraso no SC9 para atualizar.' }) : null;
     const cartoesEl = cs ? h('div', { class: 'pn-cards' }, topo.map((c) => cartao(c, dias))) : null;
     const maisEl = cs ? h('details', { class: 'pn-mais', open: S.mais, ontoggle: (ev) => { S.mais = ev.target.open; } }, h('summary', { text: 'Mais indicadores' }), h('div', { class: 'pn-cards' }, mais.map((c) => cartao(c, dias)))) : null;
     if (TV) {
@@ -943,7 +946,7 @@
         slide(3, h('div', { class: 'pn-par' }, distribuicaoBloco(P().distribuicao(p, dia, g)), cascataBloco(P().cascata(p, dia, g), dia))),
         slide(4, h('div', { class: 'pn-par' }, calorBloco(P().mapaCalor(p, dia, g, S.calor), S.calor), paretoBloco(P().transportadoras(p, dia, g, 8)))),
         slide(5, h('div', { class: 'pn-par' }, prioridadesBloco(p, a, g, agora))),
-        h('div', { class: 'pn-tv-rodape' }, pontos, h('span', null, 'Troca sozinha a cada 20 s · setas ← → mudam a tela · ', h('a', { href: urlSairTv(), style: 'color:#cfe0ff', text: 'Sair (Esc)' }))));
+        h('div', { class: 'pn-tv-rodape' }, pontos, h('span', null, 'Alternância automática a cada 20 s · use as setas ← → para trocar de tela · ', h('a', { href: urlSairTv(), style: 'color:#cfe0ff', text: 'Sair (Esc)' }))));
     }
     return h('div', { class: 'pn', id: 'pn-raiz' },
       hero, barra(p, fr), aviso, geralSeguro(de, ate || de, g), cartoesEl, maisEl,

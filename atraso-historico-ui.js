@@ -35,8 +35,8 @@
       setGerando(true); setErro('');
       try {
         const r = await X().baixar({ orders: props.orders, agora: props.agora, sc5: props.sc5, entrega: props.entrega, faturamento: props.faturamento, valores: props.valores, mes: atual ? atual.id : undefined });
-        if (!r.salvo) setErro('Baixei o Excel, mas não consegui gravar a foto de hoje no servidor.');
-      } catch (e) { setErro(e.message || 'Não consegui gerar o histórico de atraso.'); }
+        if (!r.salvo) setErro('O Excel foi baixado, mas não foi possível registrar a posição de hoje no servidor.');
+      } catch (e) { setErro(e.message || 'Não foi possível gerar o histórico de atraso.'); }
       finally { setGerando(false); }
     };
 
@@ -47,12 +47,12 @@
       try {
         const r = await fetch('/api/atraso-historico-link', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-SC9-App': '1' }, body: JSON.stringify({ acao }) });
         const j = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(j.error || 'não consegui mudar o link');
+        if (!r.ok) throw new Error(j.error || 'não foi possível alterar o link');
         setLink(j.token || null);
-      } catch (e) { setErro(e.message || 'Não consegui mudar o link.'); }
+      } catch (e) { setErro(e.message || 'Não foi possível alterar o link.'); }
     };
     const copiar = async () => {
-      try { await root.navigator.clipboard.writeText(urlDoLink); setCopiado(true); } catch (e) { setErro('Não consegui copiar sozinho. Selecione o endereço e copie.'); }
+      try { await root.navigator.clipboard.writeText(urlDoLink); setCopiado(true); } catch (e) { setErro('Não foi possível copiar automaticamente. Selecione o endereço e copie.'); }
     };
     const miniBtn = { padding: '6px 10px', fontSize: 12, fontWeight: 700, borderRadius: 8, border: '1px solid ' + cor.border, background: cor.panel, color: cor.ink, cursor: 'pointer' };
 
@@ -65,7 +65,7 @@
       }, 'Histórico de Atraso'),
       aberto && h('div', { role: 'dialog', 'aria-label': 'Exportar histórico de atraso', style: { position: 'absolute', [lado]: 0, top: '100%', marginTop: 6, zIndex: 60, width: 320, maxWidth: 'calc(100vw - 32px)', padding: 14, borderRadius: 12, background: cor.panel, border: '1px solid ' + cor.border, boxShadow: '0 12px 32px rgba(20,35,61,.18)', color: cor.ink } },
         h('div', { style: { fontSize: 13, fontWeight: 700, marginBottom: 4 } }, 'Histórico de Atraso'),
-        h('div', { style: { fontSize: 11, color: cor.mute, marginBottom: 10 } }, 'Uma aba por dia com os pedidos em atraso (estoque e faturamento), peças, transportadora e o comparativo com o dia anterior. Ao baixar, a foto de hoje é gravada; os dias anteriores ficam guardados.'),
+        h('div', { style: { fontSize: 11, color: cor.mute, marginBottom: 10 } }, 'Uma aba por dia com os pedidos em atraso (estoque e faturamento), peças, transportadora e o comparativo com o dia anterior. Ao baixar, a posição de hoje é registrada; os dias anteriores permanecem registrados.'),
         h('select', { value: atual ? atual.id : '', onChange: ev => { setEscolha(ev.target.value); setErro(''); }, 'aria-label': 'Mês', style: { width: '100%', padding: '7px 8px', fontSize: 13, borderRadius: 8, border: '1px solid ' + cor.border, background: cor.soft, color: cor.ink } },
           meses.map(m => h('option', { key: m.id, value: m.id }, m.label + (m.dias ? ' · ' + m.dias + (m.dias === 1 ? ' dia gravado' : ' dias gravados') : '')))),
         h('button', { type: 'button', onClick: baixar, disabled: gerando, style: { marginTop: 12, width: '100%', padding: '8px 12px', fontSize: 13, fontWeight: 700, borderRadius: 8, border: 'none', cursor: gerando ? 'not-allowed' : 'pointer', background: cor.accent, color: '#fff', opacity: gerando ? .5 : 1 } }, gerando ? 'Gerando…' : 'Baixar Excel'),
