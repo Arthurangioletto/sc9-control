@@ -64,7 +64,7 @@ test('etapa do pedido a partir do rastreio e avisos em português', () => {
   assert.equal(S.etapaDoRastreio(r([e('sep', 'feita'), e('conf', 'feita'), e('fat', 'feita')])), 'faturado');
   assert.equal(S.etapaDoRastreio(r([e('desp', 'feita')])), 'despachado');
   for (const et of S.ETAPAS) assert.ok(S.avisoDaEtapa(et).length > 20, 'aviso para ' + et);
-  assert.match(S.avisoDaEtapa('separado'), /já foi separado/);
+  assert.match(S.avisoDaEtapa('separado'), /Há separação registrada/);
 });
 
 test('transferência: itens, origem, destino, tipo (entre filiais / entre armazéns), saldos e sinal acima do saldo', () => {

@@ -23,13 +23,13 @@ test('etapas: nomes novos na tela da vendedora, mesmos códigos e mesma ordem', 
   assert.deepEqual(r.etapas.map((e) => e.cod), ['liberado', 'sep', 'conf', 'fat', 'saida', 'desp']);
   assert.equal(por(r, 'liberado').titulo, 'Pedido recebido');
   assert.equal(por(r, 'fat').titulo, 'Aguardando faturamento');
-  assert.match(r.resumo.texto, /está aguardando a emissão da nota fiscal\./);
+  assert.match(r.resumo.texto, /Separação e conferência registradas, mas o pedido ainda não desceu para a expedição\. Falta emitir a nota fiscal\./);
   r = R.montarRastreio(snap([linha({ nf: '885234', pickEnd: '2026-11-18T15:00:00.000Z', confEnd: '2026-11-19T11:00:00.000Z' })], { faturamento: [['885234', '2026-11-20T18:00:00.000Z']] }), '355386', { agora: AGORA });
   assert.equal(por(r, 'fat').titulo, 'Faturado');
   const todos = JSON.stringify(r);
   for (const velho of ['Pedido liberado', 'Faturado (nota fiscal)', 'Aguardando nota fiscal']) assert.ok(!todos.includes(velho), velho);
   // a mensagem para a cliente e a etapa do store seguem pelo código, não pelo título
-  assert.match(R.mensagemParaCliente(R.montarRastreio(s, '355386', { agora: AGORA })), /aguarda a emissão da nota fiscal/);
+  assert.match(R.mensagemParaCliente(R.montarRastreio(s, '355386', { agora: AGORA })), /em preparação no estoque e ainda não foi levado para a expedição/);
   assert.equal(require('../solicitacoes-store.js').etapaDoRastreio(R.montarRastreio(s, '355386', { agora: AGORA })), 'conferido');
 });
 

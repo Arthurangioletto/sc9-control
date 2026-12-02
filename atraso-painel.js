@@ -3,7 +3,7 @@
  * Definições adotadas (todas em um lugar só, para a diretoria ler sempre a mesma regra):
  *  - em atraso: o que está na foto do dia (Atrasado + Em processo do tipo faturamento), como no Excel e na página atual;
  *  - 5+ dias: dias de atraso >= 5 (mesma regra que a página já pinta de vermelho);
- *  - aguardando despacho: pedido da foto cuja próxima ação é "levar para a expedição" (já tem nota) ou "despachar" (já está na Saída p/ Expedição);
+ *  - aguardando despacho: pedido da foto cuja próxima ação é "despachar" (já está na Saída p/ Expedição: só a saída prova que está pronto); "com nota, sem saída" (ação "levar") conta à parte, porque a nota não prova separação nem conferência;
  *  - ocorrência aberta: ocorrência sem solução entre os pedidos da foto (sem histórico: o SC9 só guarda o estado atual das ocorrências);
  *  - valor em atraso: só pedidos já faturados (o valor vem da nota fiscal). */
 (function (root) {
@@ -75,8 +75,13 @@
     let n = 0, pecas = 0;
     for (const it of itens) {
       const cod = H().avaliarPedidoNoDia(p, it, dia, agora).acao.cod; // como o pedido estava NAQUELE dia
-      if (cod === 'levar' || cod === 'despachar') { n++; pecas += it[3]; }
+      if (cod === 'despachar') { n++; pecas += it[3]; } // só a saída registrada prova que está pronto para despachar
     }
+    return { n, pecas };
+  }
+  function contarSemSaida(p, itens, dia, agora) {
+    let n = 0, pecas = 0;
+    for (const it of itens) { if (H().avaliarPedidoNoDia(p, it, dia, agora).acao.cod === 'levar') { n++; pecas += it[3]; } }
     return { n, pecas };
   }
   function contarAbertas(p, itens, dia, agora) {
@@ -130,7 +135,10 @@
     lista.push(cartao('faturamento', 'Atraso de faturamento', r ? r.f : null, ra ? ra.f : null, refTxt, false, { filtro: { tipo: 'F' } }));
     const ag = a ? contarAguardando(p, itens, dia, agora) : null;
     const agAnt = ant ? contarAguardando(p, itensAnt, ant.reg.dia, agora) : null;
-    lista.push(cartao('aguardando', 'Aguardando despacho', ag ? ag.n : null, agAnt ? agAnt.n : null, refTxt, false, { filtro: { acao: 'levar,despachar', noDia: true }, nota: 'já têm nota ou já estão na Saída p/ Expedição (como estavam naquele dia)' }));
+    lista.push(cartao('aguardando', 'Aguardando despacho', ag ? ag.n : null, agAnt ? agAnt.n : null, refTxt, false, { filtro: { acao: 'despachar', noDia: true }, nota: 'já desceram para a Saída p/ Expedição e ainda não foram despachados (como estavam naquele dia). A nota fiscal sozinha não conta: só a saída prova que está pronto' }));
+    const sa = a ? contarSemSaida(p, itens, dia, agora) : null;
+    const saAnt = ant ? contarSemSaida(p, itensAnt, ant.reg.dia, agora) : null;
+    lista.push(cartao('com-nota-sem-saida', 'Com nota, sem saída p/ expedição', sa ? sa.n : null, saAnt ? saAnt.n : null, refTxt, false, { filtro: { acao: 'levar', noDia: true }, nota: 'já têm nota fiscal, mas ainda não desceram para a expedição: ainda faltam separar, conferir e levar (a nota não prova que estão prontos)' }));
     lista.push(cartao('despachados', 'Despachados no dia', dp.atual ? dp.atual.pedidos : null, dp.ref ? dp.ref.pedidos : null, dp.refDia, true, { alvo: 'produtividade', semFiltroArmazem: semArm }));
     lista.push(cartao('pecas-despachadas', 'Peças despachadas no dia', dp.atual ? dp.atual.pecas : null, dp.ref ? dp.ref.pecas : null, dp.refDia, true, { alvo: 'produtividade', semFiltroArmazem: semArm }));
     lista.push(cartao('faturados', 'Pedidos faturados no dia', ft ? ft.pedidos : null, ftRef ? ftRef.pedidos : null, refFatDia, true, { alvo: 'produtividade', semFiltroArmazem: ftArm ? false : sem }));

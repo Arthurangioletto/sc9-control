@@ -12,7 +12,7 @@ test('mensagem para a cliente: uma frase por situação, sem nome de funcionári
   const base = { pickEnd: '2026-11-18T15:00:00.000Z', confEnd: '2026-11-19T11:00:00.000Z' };
   // atrasado, aguardando nota
   let r = R.montarRastreio(snap([linha(base)]), '355386', { agora: AGORA });
-  assert.match(r.mensagemCliente, /^Olá! Sobre o pedido 355386: ele já foi separado e conferido e aguarda a emissão da nota fiscal\. Sei que passou do prazo/);
+  assert.match(r.mensagemCliente, /^Olá! Sobre o pedido 355386: ele está em preparação no estoque e ainda não foi levado para a expedição\. Sei que passou do prazo/);
   // em andamento (recém-liberado, em separação)
   r = R.montarRastreio(snap([linha({ dtLiberacaoHora: '2026-11-24T12:10:00.000Z', pickStart: '2026-11-24T13:00:00.000Z', separador: '', conferente: '' })]), '355386', { agora: AGORA });
   assert.match(r.mensagemCliente, /^Olá! O pedido 355386 está sendo separado no estoque agora\. Assim que ele sair do estoque, aviso você\.$/);

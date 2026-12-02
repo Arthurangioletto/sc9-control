@@ -51,7 +51,7 @@ test('status: aberta, atrasada, em andamento, resolvida e o que falta no pedido'
   assert.equal(a.nivel, 'urgente', 'em andamento há muito tempo também cobra');
   // resolvida com a data
   a = av(oc({ solucao: 'Resolvido', dataSolucao: '2026-11-18' }), pedido());
-  assert.deepEqual([a.situacao, a.status, a.nivel, a.dias], ['resolvida', 'Resolvida · falta despachar', 'atencao', 2], 'os dias contam até a solução');
+  assert.deepEqual([a.situacao, a.status, a.nivel, a.dias], ['resolvida', 'Resolvida · sem saída p/ expedição', 'atencao', 2], 'os dias contam até a solução');
   assert.equal(a.pedido.texto, 'Pedido ainda não saiu (liberado há 4 dias)');
   a = av(oc({ solucao: 'Resolvido', dataSolucao: '2026-11-18' }), pedido(), '2026-11-19T12:00:00Z');
   assert.deepEqual([a.status, a.acao], ['Resolvida · falta despachar', 'Resolvida e o pedido já está na expedição: despachar.']);

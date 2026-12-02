@@ -53,7 +53,7 @@ test('Excel do histórico: resumo do mês + uma aba por dia, com peças, transpo
   const todas = []; d4.eachRow(row => todas.push([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].map(c => row.getCell(c).value)));
   const a1 = todas.find(l => l[0] === 'A1'), a5 = todas.find(l => l[0] === 'A5');
   assert.deepEqual([a1[5], a1[6], a1[7], a1[12]], [5, 'TCS', 'Faturamento', 'Passou de Estoque p/ Faturamento']);
-  assert.deepEqual([a1[1], a1[9], a1[10], a1[11]], ['FUNDACAO EXEMPLO', 'Despacho (já tem nota)', '884285', 1234.5], 'cliente, etapa, nota e valor');
+  assert.deepEqual([a1[1], a1[9], a1[10], a1[11]], ['FUNDACAO EXEMPLO', 'Com nota (falta expedição e despacho)', '884285', 1234.5], 'cliente, etapa, nota e valor');
   assert.deepEqual([a5[1], a5[5], a5[12]], ['-', 4, 'Novo (não estava em 03/11)'], 'sem dados do cliente aparece como traço');
   const saiu = []; d4.eachRow(row => { if (['A3', 'A4'].includes(row.getCell(18).value)) saiu.push([row.getCell(18).value, row.getCell(21).value, row.getCell(22).value]); });
   assert.deepEqual(saiu, [['A4', 1, 'TCS'], ['A3', 8, 'Brasil']], 'saíram do atraso, com peças e transportadora');

@@ -230,7 +230,7 @@
           kpi(res.abertas, 'Abertas', res.abertas ? 'atencao' : 'ok', 'Ainda sem solução registrada'),
           kpi(res.andamento, 'Em andamento', 'andamento', 'Tem retorno escrito, mas sem data de solução'),
           kpi(res.atrasadas, 'Há 3 dias ou mais', res.atrasadas ? 'urgente' : 'ok', 'Sem resolver há 3 dias ou mais'),
-          kpi(res.faltaDespachar, 'Resolvidas, falta despachar', res.faltaDespachar ? 'atencao' : 'ok', 'Já resolvidas, mas o pedido ainda não foi despachado'),
+          kpi(res.faltaDespachar, 'Resolvidas, sem despacho', res.faltaDespachar ? 'atencao' : 'ok', 'Já resolvidas, mas o pedido ainda não foi despachado (na Saída p/ Expedição: falta despachar; sem saída: ainda não desceu para a expedição)'),
           kpi(res.resolvidas, 'Resolvidas', 'concluido', res.mediaDiasParaResolver != null ? 'Média de ' + res.mediaDiasParaResolver + ' dias para resolver' : ''),
           res.naoAchadas ? kpi(res.naoAchadas, 'Nota não achada na base', 'atencao', 'Confira o número da nota ou se o SC9 já foi atualizado') : null),
 

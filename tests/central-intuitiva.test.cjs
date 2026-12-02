@@ -21,10 +21,10 @@ test('linha do tempo: cada fase do pedido marca o passo certo e a mensagem amiga
   const t = (o, extra, atual, msg) => { const r = rastrear(o, extra), a = r.linhaDoTempo.find((e) => e.estado === 'atual'); assert.equal(a && a.cod, atual, JSON.stringify(o)); assert.equal(r.situacaoAmiga.texto, msg); return r; };
   t({}, null, 'aguard_sep', 'O pedido foi liberado e está aguardando a equipe começar a separar.');
   t({ pickStart: '2026-12-01T11:00:00Z' }, null, 'em_sep', 'A equipe está separando os produtos no estoque.');
-  t({ pickStart: '2026-12-01T11:00:00Z', pickEnd: '2026-12-01T12:00:00Z' }, null, 'aguard_conf', 'O pedido já foi separado e está aguardando a conferência.');
-  t({ pickStart: '2026-12-01T11:00:00Z', pickEnd: '2026-12-01T12:00:00Z', confStart: '2026-12-01T12:10:00Z' }, null, 'em_conf', 'O pedido está sendo conferido.');
-  t({ pickStart: '2026-12-01T11:00:00Z', pickEnd: '2026-12-01T12:00:00Z', confStart: '2026-12-01T12:10:00Z', confEnd: '2026-12-01T12:30:00Z' }, null, 'aguard_fat', 'O pedido foi separado e conferido e está aguardando a emissão da nota fiscal.');
-  const fat = t({ pickEnd: '2026-12-01T12:00:00Z', confEnd: '2026-12-01T12:30:00Z', nf: '555' }, { faturamento: [['555', '2026-12-01T13:00:00Z']] }, 'na_exp', 'O pedido está separado, conferido e com nota fiscal emitida. Falta descer para a expedição.');
+  t({ pickStart: '2026-12-01T11:00:00Z', pickEnd: '2026-12-01T12:00:00Z' }, null, 'aguard_conf', 'Separação registrada, mas o pedido ainda não desceu para a expedição. Aguardando a conferência.');
+  t({ pickStart: '2026-12-01T11:00:00Z', pickEnd: '2026-12-01T12:00:00Z', confStart: '2026-12-01T12:10:00Z' }, null, 'em_conf', 'O pedido está sendo conferido e ainda não desceu para a expedição.');
+  t({ pickStart: '2026-12-01T11:00:00Z', pickEnd: '2026-12-01T12:00:00Z', confStart: '2026-12-01T12:10:00Z', confEnd: '2026-12-01T12:30:00Z' }, null, 'aguard_fat', 'Separação e conferência registradas, mas o pedido ainda não desceu para a expedição. Falta emitir a nota fiscal.');
+  const fat = t({ pickEnd: '2026-12-01T12:00:00Z', confEnd: '2026-12-01T12:30:00Z', nf: '555' }, { faturamento: [['555', '2026-12-01T13:00:00Z']] }, 'na_exp', 'A nota fiscal já foi emitida. Separação e conferência registradas, mas o pedido ainda não desceu para a expedição.');
   assert.equal(fat.linhaDoTempo.find((e) => e.cod === 'faturado').quando, '2026-12-01T13:00:00.000Z');
   const fim = rastrear({ pickEnd: '2026-12-01T12:00:00Z', confEnd: '2026-12-01T12:30:00Z', nf: '555', status: 'Enviado' }, { faturamento: [['555', '2026-12-01T13:00:00Z']], entregaInfo: [['00123456', { data: '2026-12-01T14:00:00Z' }]] });
   assert.equal(fim.linhaDoTempo.every((e) => e.estado === 'feita'), true); assert.equal(fim.situacaoAmiga.texto, 'Pedido despachado!');

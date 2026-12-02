@@ -20,7 +20,7 @@
 
   // ---------- cálculo (puro) ----------
   const extra = (it) => (it && it[8]) || {};
-  const ETAPA = { S: 'Separação', C: 'Conferência', F: 'Faturamento (falta a nota)', D: 'Despacho (já tem nota)' };
+  const ETAPA = { S: 'Separação', C: 'Conferência', F: 'Faturamento (falta a nota)', D: 'Com nota (falta expedição e despacho)' };
   const brl = (n) => Number(n || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
   // há quanto tempo o pedido está parado na etapa em que está (a partir do último passo concluído até a hora da foto)
   function paradoDesde(it) {
@@ -151,15 +151,15 @@
     if (aberta) return { cod: 'ocorrencia', texto: ocor.av.acao };
     let r;
     if (st.tipo === 'exp') r = ['despachar', 'Já está na Saída p/ Expedição: conferir a nota e despachar.'];
-    else if (x.e === 'D') r = ['levar', 'Já tem nota fiscal: levar para a Saída p/ Expedição e despachar.'];
-    else if (x.e === 'F' || (!x.e && it[4] === 'F')) r = ['faturar', 'Separado e conferido: faturar (emitir a nota fiscal).'];
-    else if (x.e === 'C') r = ['conferir', 'Separado: falta conferir.'];
+    else if (x.e === 'D') r = ['levar', 'Tem nota fiscal, mas ainda não desceu para a Saída p/ Expedição: separar, conferir e levar para a expedição (só a saída prova que está pronto).'];
+    else if (x.e === 'F' || (!x.e && it[4] === 'F')) r = ['faturar', 'Separação e conferência registradas, mas ainda sem nota fiscal: faturar (emitir a nota) e descer para a expedição.'];
+    else if (x.e === 'C') r = ['conferir', 'Separação registrada: falta conferir e descer para a expedição.'];
     else r = ['separar', 'Ainda em separação: separar e conferir.'];
     return { cod: r[0], texto: (ocor ? 'Ocorrência resolvida. ' : '') + r[1] + (it[6] >= 5 ? ' Atrasado há ' + fmtN(it[6]) + ' dias: prioridade.' : '') };
   }
   const TITULO_ACAO = {
     ocorrencia: 'com ocorrência aberta: resolver o problema', fechar: 'despachados com ocorrência aberta: fechar a ocorrência', despachar: 'na Saída p/ Expedição: falta despachar',
-    levar: 'já têm nota fiscal: levar para a expedição e despachar', faturar: 'separados e conferidos: falta faturar (nota fiscal)', conferir: 'separados: falta conferir', separar: 'ainda em separação'
+    levar: 'com nota fiscal, mas ainda sem saída: separar, conferir e levar para a expedição', faturar: 'separação e conferência registradas: falta faturar (nota fiscal)', conferir: 'separação registrada: falta conferir', separar: 'ainda em separação'
   };
   const TITULO_ACAO_MAIUSCULO = Object.fromEntries(Object.entries(TITULO_ACAO).map(([c, t]) => [c, t.charAt(0).toUpperCase() + t.slice(1)]));
   const ORDEM_ACAO = ['ocorrencia', 'fechar', 'despachar', 'levar', 'faturar', 'conferir', 'separar'];
@@ -242,11 +242,11 @@
   // Vocabulário da página, em linguagem simples (aparece em "Como ler esta página").
   const GLOSSARIO = [
     ['Em atraso', 'pedido ainda não despachado que passou do prazo ("Atrasado"), ou já conferido e esperando só a nota ("Em processo"). A foto do dia lista todos.'],
-    ['Estoque', 'atraso que não está só esperando a nota: o pedido ainda está em separação ou conferência, ou já tem nota e falta despachar.'],
-    ['Faturamento', 'pedido que já saiu do estoque e só espera a nota fiscal: separado e conferido sem nota, ou já registrado na Saída p/ Expedição (o SC9 ainda marcava como estoque).'],
+    ['Estoque', 'atraso que não está só esperando a nota: o pedido ainda está em separação ou conferência, ou já tem nota mas ainda não saiu (falta a expedição e o despacho).'],
+    ['Faturamento', 'pedido que só espera a nota fiscal: separação e conferência registradas e sem nota, ou já registrado na Saída p/ Expedição (o SC9 ainda marcava como estoque).'],
     ['Atrasado / Em processo', '"Atrasado" já passou do prazo; "Em processo" ainda está no prazo, mas já conferido esperando a nota.'],
     ['Dias de atraso', 'dias desde a liberação do pedido. Número vermelho = 5 dias ou mais.'],
-    ['Etapa em que parou', 'Separação, Conferência, Faturamento (falta a nota) ou Despacho (já tem nota, falta sair).'],
+    ['Etapa em que parou', 'Separação, Conferência, Faturamento (falta a nota) ou Com nota (a nota não prova separação nem conferência: só a saída para a expedição prova que está pronto; falta a expedição e o despacho).'],
     ['Status do pedido', 'Despachado (está na planilha de Entrega), Saída p/ expedição (saiu do estoque, falta despachar) ou Em atraso.'],
     ['Ocorrência (expedição)', 'problema que a expedição registrou na aba Ocorrências do SC9 (endereço, cadastro...). A página liga a ocorrência ao pedido pela nota fiscal. Aberta = sem solução; Em andamento = tem retorno, falta a data da solução; Resolvida = solução registrada. Vermelho = aberta há 3 dias ou mais.'],
     ['O que fazer', 'próximo passo sugerido, calculado sozinho pela etapa do pedido, pela ocorrência e pelos dias de atraso. "O que fazer agora" agrupa os pedidos da foto por esse passo.'],
@@ -497,7 +497,7 @@
     if (r) {
       kpis.append(
         cartaoKpi('Em atraso', fmtN(r.tot), pct(r.tot, r.total) + ' dos ' + fmtN(r.total) + ' pedidos', ra ? h('span', { class: 'ks' }, seta(r.tot, ra.tot, true), refTxt) : null, 'atraso', 'Pedidos em atraso na foto deste dia (estoque + faturamento).'),
-        cartaoKpi('Atraso de estoque', fmtN(r.e), pct(r.e, r.total) + ' · ' + fmtN(r.ep) + ' peças', ra ? h('span', { class: 'ks' }, seta(r.e, ra.e, true), refTxt) : null, '', 'Atrasados que não estão só esperando a nota: em separação/conferência, ou com nota e sem despacho.'),
+        cartaoKpi('Atraso de estoque', fmtN(r.e), pct(r.e, r.total) + ' · ' + fmtN(r.ep) + ' peças', ra ? h('span', { class: 'ks' }, seta(r.e, ra.e, true), refTxt) : null, '', 'Atrasados que não estão só esperando a nota: em separação/conferência, ou com nota e ainda sem saída/despacho.'),
         cartaoKpi('Atraso de faturamento', fmtN(r.f), pct(r.f, r.total) + ' · ' + fmtN(r.fp) + ' peças', ra ? h('span', { class: 'ks' }, seta(r.f, ra.f, true), refTxt) : null, '', 'Pedidos que já saíram do estoque e esperam a nota fiscal (inclui os que o SC9 marcava como estoque mas já estão na Saída p/ Expedição).'),
         cartaoKpi('Valor em atraso', somaValor(a.reg.itens) ? brl(somaValor(a.reg.itens)) : '—', somaValor(a.reg.itens) ? 'só pedidos já faturados (valor da nota)' : 'sem nota fiscal ainda', null, '', 'Soma do valor das notas dos pedidos em atraso que já têm nota fiscal.'),
         cartaoKpi('Peças em atraso', fmtN(r.pecas), 'estoque + faturamento', ra ? h('span', { class: 'ks' }, seta(r.pecas, ra.pecas, true), refTxt) : null, '', 'Soma das peças dos pedidos em atraso.'));
@@ -688,7 +688,7 @@
       h('p', { class: 'mudo peq', text: aba.dica + ' Clique em um pedido para ver todos os dados dele.' }),
       h('div', { class: 'filtros' },
         h('label', { class: 'campo busca' }, h('span', { text: 'Buscar pedido, cliente, nota ou transportadora' }), h('input', { type: 'search', id: 'f-busca', value: f.busca, placeholder: 'Pedido, cliente ou nota fiscal…', oninput: (ev) => { f.busca = ev.target.value; estado.limite = 100; const pos = ev.target.selectionStart; desenhar(); const novo = document.querySelector('.filtros input[type=search]'); if (novo) { novo.focus(); novo.setSelectionRange(pos, pos); } } })),
-        sel('etapa', 'Etapa em que parou', ['S', 'C', 'F', 'D'], { S: 'Separação', C: 'Conferência', F: 'Faturamento (falta a nota)', D: 'Despacho (tem nota)' }), sel('status', 'Status do pedido', ['desp', 'nao'], { desp: 'Despachados', nao: 'Sem despacho registrado' }), sel('tipo', 'Tipo', ['E', 'F'], TIPO), sel('sit', 'Situação', ['A', 'P'], SIT), sel('arm', 'Armazém', opcoes(aba.itens, 1)), sel('transp', 'Transportadora', opcoes(aba.itens, 7)),
+        sel('etapa', 'Etapa em que parou', ['S', 'C', 'F', 'D'], { S: 'Separação', C: 'Conferência', F: 'Faturamento (falta a nota)', D: 'Com nota (falta expedição e despacho)' }), sel('status', 'Status do pedido', ['desp', 'nao'], { desp: 'Despachados', nao: 'Sem despacho registrado' }), sel('tipo', 'Tipo', ['E', 'F'], TIPO), sel('sit', 'Situação', ['A', 'P'], SIT), sel('arm', 'Armazém', opcoes(aba.itens, 1)), sel('transp', 'Transportadora', opcoes(aba.itens, 7)),
         sel('acao', 'O que fazer', ORDEM_ACAO, TITULO_ACAO_MAIUSCULO), sel('ocorr', 'Ocorrência', ['aberta', 'com', 'sem', 'sem5'], { aberta: 'Com ocorrência aberta', com: 'Com ocorrência registrada', sem: 'Sem ocorrência', sem5: 'Sem ocorrência e 5+ dias de atraso' }),
         h('button', { class: 'btn', id: 'f-limpar', onclick: () => { estado.filtro = FILTRO_VAZIO(); desenhar(); }, text: 'Limpar filtros' }),
         h('button', { class: 'btn', disabled: !lista.length, onclick: () => baixarCsv(lista, aba.nome, aba.id), text: 'Baixar lista (CSV)' })),
@@ -732,7 +732,7 @@
         campo('Fim da separação', hora(extra(it).pe)), campo('Fim da conferência', hora(extra(it).ce)), campo('Faturado em', hora(extra(it).fa)),
         campo('Parado nessa etapa há', paradoDesde(it) && a.reg.atualizadoEm ? duracao(paradoDesde(it), a.reg.atualizadoEm) || '—' : '—'), campo('Liberado em', it[2] ? ddmmaaaa(it[2]) + ' (' + semana(it[2], 'short').replace('.', '') + ')' : '—'),
         campo('Peças', fmtN(it[3])), campo('Dias de atraso', fmtN(it[6])),
-        campo('Tipo de atraso', it[10] ? 'Faturamento (reclassificado): o SC9 marcava estoque, mas o pedido está na Saída p/ Expedição; falta a nota fiscal' : it[4] === 'F' ? 'Faturamento: já conferido, falta a nota fiscal' : 'Estoque: ainda em separação/conferência, ou já tem nota e falta despachar'),
+        campo('Tipo de atraso', it[10] ? 'Faturamento (reclassificado): o SC9 marcava estoque, mas o pedido está na Saída p/ Expedição; falta a nota fiscal' : it[4] === 'F' ? 'Faturamento: conferência registrada, falta a nota fiscal' : 'Estoque: ainda em separação/conferência, ou já tem nota mas ainda não saiu (falta a expedição e o despacho)'),
         campo('Situação', it[5] === 'A' ? 'Atrasado: passou do prazo' : 'Em processo: andando dentro do atraso'),
         campo('Status do pedido', st.tipo === 'exp' ? 'Está na Saída p/ Expedição (' + st.texto.replace('Saída p/ expedição em ', '') + '); ainda sem despacho na planilha de Entrega' : st.tipo === 'desp' ? 'Despachado em ' + ddmmaaaa(st.em) + (aba.id !== 'saiu' && st.em > a.reg.dia ? ' (estava em atraso nesta foto)' : '') : st.tipo === 'saiu' ? 'Saiu do atraso; não há despacho registrado na planilha de Entrega' : 'Em atraso; sem despacho registrado'),
         campo('O que fazer', v.acao.texto),

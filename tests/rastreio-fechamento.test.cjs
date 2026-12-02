@@ -26,7 +26,7 @@ test('pedido normal (nota depois da conferência): ordem de sempre, sem horário
   assert.equal(espera.inicio, '2026-11-28T13:00:00.000Z', 'a espera começa quando a conferência termina'); assert.equal(espera.quando, '2026-11-28T15:00:00.000Z', '...e termina na nota');
   assert.equal(nota.quando, '2026-11-28T15:00:00.000Z'); assert.equal(nota.inicio, undefined, 'a nota é um ponto no tempo: o horário aparece uma vez só');
   assert.equal(nota.titulo, 'Nota fiscal emitida'); assert.equal(nota.nota, '');
-  assert.equal(r.situacaoAmiga.texto, 'O pedido está separado, conferido e com nota fiscal emitida. Falta descer para a expedição.');
+  assert.equal(r.situacaoAmiga.texto, 'A nota fiscal já foi emitida. Separação e conferência registradas, mas o pedido ainda não desceu para a expedição.');
   // a ordem cronológica vale também para o resto: separação antes da conferência, conferência antes da nota
   const horarios = r.linhaDoTempo.filter((e) => e.estado === 'feita' && e.quando).map((e) => e.quando);
   assert.deepEqual(horarios, horarios.slice().sort());
@@ -62,10 +62,10 @@ test('nota antes da separação e SEM saída para a expedição: a nota não ded
   assert.equal(passo(r, 'em_sep').estado, 'feita');
   assert.equal(passo(r, 'aguard_conf').estado, 'atual'); assert.equal(passo(r, 'em_conf').estado, 'pendente'); assert.equal(passo(r, 'na_exp').estado, 'pendente');
   assert.equal(r.resumo.nivel, 'andamento');
-  assert.equal(r.situacaoAmiga.texto, 'A nota fiscal já foi emitida (faturamento do fechamento do mês), mas o pedido já foi separado e está aguardando a conferência.');
+  assert.equal(r.situacaoAmiga.texto, 'A nota fiscal já foi emitida (faturamento do fechamento do mês). Separação registrada, mas o pedido ainda não desceu para a expedição.');
   assert.equal(r.resumo.texto, r.situacaoAmiga.texto);
   assert.equal(r.etapas.find((e) => e.cod === 'conf').estado, 'atual'); assert.equal(r.etapas.find((e) => e.cod === 'fat').estado, 'feita');
-  assert.match(r.mensagemCliente, /já foi separado e aguarda a conferência final, e a nota fiscal já foi emitida\./);
+  assert.match(r.mensagemCliente, /está em preparação no estoque e ainda não foi levado para a expedição, e a nota fiscal já foi emitida\./);
   assert.ok(!/faturad|pronto/i.test(r.mensagemCliente));
   // para o cancelamento vale o ponto físico (não "faturado")
   assert.equal(SS.etapaDoRastreio(r), 'separado');
@@ -74,12 +74,12 @@ test('nota antes da separação e SEM saída para a expedição: a nota não ded
 test('nota antes de tudo (nada iniciado): textos para quem não conhece o processo', () => {
   const r = rastrear(linha({ nf: '8001' }), NOTA_30);
   assert.equal(estados(r), 'recebido:feita faturado:feita aguard_sep:atual em_sep:pendente aguard_conf:pendente em_conf:pendente na_exp:pendente despachado:pendente');
-  assert.equal(passo(r, 'faturado').nota, 'A nota foi emitida antes da separação (faturamento do fechamento do mês). O pedido ainda precisa ser separado, conferido e despachado.');
-  assert.equal(r.situacaoAmiga.texto, 'A nota fiscal já foi emitida (faturamento do fechamento do mês), mas o pedido ainda está aguardando a separação.');
+  assert.equal(passo(r, 'faturado').nota, 'A nota foi emitida antes da separação (faturamento do fechamento do mês). O pedido ainda precisa ser separado, conferido e levado para a expedição.');
+  assert.equal(r.situacaoAmiga.texto, 'A nota fiscal já foi emitida (faturamento do fechamento do mês), mas o pedido ainda precisa ser separado, conferido e levado para a expedição.');
   assert.equal(r.mensagemCliente, 'Olá! O pedido 369026 está na fila de separação no estoque, e a nota fiscal já foi emitida. Assim que ele sair do estoque, aviso você.');
   assert.equal(SS.etapaDoRastreio(r), 'nao_separado');
   const em = rastrear(linha({ nf: '8001', pickStart: SEP.pickStart }), NOTA_30);
-  assert.equal(em.situacaoAmiga.texto, 'A nota fiscal já foi emitida (faturamento do fechamento do mês), mas o pedido ainda está sendo separado.');
+  assert.equal(em.situacaoAmiga.texto, 'A nota fiscal já foi emitida (faturamento do fechamento do mês), mas o pedido ainda está sendo separado e ainda precisa ser conferido e levado para a expedição.');
   assert.match(em.mensagemCliente, /^Olá! O pedido 369026 está sendo separado no estoque agora, e a nota fiscal já foi emitida\./);
   // toda etapa tem uma explicação curta de uma linha
   assert.ok(r.linhaDoTempo.every((e) => typeof e.explicacao === 'string' && e.explicacao.length > 10 && e.explicacao.length < 100), 'explicação por etapa');
@@ -98,7 +98,7 @@ test('várias notas: ordena pela primeira emissão e avisa "N notas"; só uma no
 test('nota sem horário: não inventa hora nem diz "antes da separação"; com o pedido já conferido segue a ordem normal', () => {
   const r = rastrear(linha({ nf: '8001' }));
   assert.equal(passo(r, 'faturado').estado, 'feita'); assert.equal(passo(r, 'faturado').quando, ''); assert.equal(passo(r, 'faturado').inferida, true);
-  assert.equal(passo(r, 'faturado').nota, 'A nota fiscal já foi emitida (horário não registrado), mas o pedido ainda precisa ser separado, conferido e despachado.');
+  assert.equal(passo(r, 'faturado').nota, 'A nota fiscal já foi emitida (horário não registrado), mas o pedido ainda precisa ser separado, conferido e levado para a expedição.');
   assert.ok(!/antes da separação/.test(JSON.stringify(r.linhaDoTempo)));
   const conf = rastrear(linha({ nf: '8001', pickEnd: SEP.pickEnd, confEnd: '2026-12-01T12:00:00.000Z' }));
   assert.deepEqual(cods(conf).slice(4, 8), ['em_conf', 'aguard_fat', 'faturado', 'na_exp']);
@@ -136,7 +136,7 @@ test('nota emitida no meio da separação ou saída antes da nota: a nota entra 
 test('outra filial: sem "Na expedição" (a saída só é registrada em Cambuci) e sem prometer coleta', () => {
   const r = rastrear(linha({ armazem: 'BH', nf: '8001', pickEnd: SEP.pickEnd, confEnd: '2026-12-01T12:00:00.000Z' }), { faturamento: [['8001', '2026-12-01T13:00:00.000Z']] });
   assert.ok(!cods(r).includes('na_exp')); assert.equal(r.etapas.length, 6);
-  assert.equal(r.situacaoAmiga.texto, 'O pedido está separado, conferido e com nota fiscal emitida. O despacho desta filial não é registrado aqui: confirme com a expedição.');
+  assert.equal(r.situacaoAmiga.texto, 'A nota fiscal já foi emitida. A separação, a conferência e o despacho desta filial não são registrados aqui: confirme com a expedição.');
   assert.equal(passo(r, 'despachado').aguardando, 'Despacho não registrado aqui');
 });
 

@@ -49,7 +49,8 @@ module.exports = function criar(d) {
     const snap = await d.loadSnapshot().catch(() => null), saida = new Map();
     for (const l of linhas) {
       const r = Rastreio.montarRastreio(snap, l.pedido, { agora: new Date() });
-      saida.set(l.id, G.sugerirSetor(SS.etapaDoRastreio(r)));
+      const etapa = SS.etapaDoRastreio(r);
+      saida.set(l.id, G.sugerirSetor(etapa, { semSaida: etapa === 'faturado' && !SS.desceuParaExpedicao(r), fisica: SS.etapaFisicaDoRastreio(r) }));
     }
     return saida;
   }

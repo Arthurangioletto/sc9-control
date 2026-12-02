@@ -23,15 +23,16 @@ const dados = () => ({
 const filtroDoClique = (f) => Object.assign({ tipo: '', sit: '', status: '', arm: '', transp: '', busca: '', acao: '', ocorr: '', ordem: 'dias', desc: true }, f);
 const contaNaLista = (p, dia, card) => H.filtrar(p.porDia.get(dia).reg.itens, filtroDoClique(card.filtro), p.entregues, { p, dia, agora: new Date('2026-11-25T12:00:00Z') }).length;
 
-test('aguardando despacho conta o pedido como ele estava NAQUELE dia: despacho que veio depois não apaga o número do dia antigo', () => {
+test('com nota e sem saída (antes "aguardando despacho") conta o pedido como ele estava NAQUELE dia: despacho que veio depois não apaga o número do dia antigo', () => {
   const d = dados();
   d.entregues = { '3': '2026-11-18', '4': '2026-11-18' }; // despachados DEPOIS da foto de 16/11
   const p = H.preparar(d);
   const agora = new Date('2026-11-25T12:00:00Z');
-  const c16 = P.cartoes(p, '2026-11-16', P.filtroVazio(), agora).cartoes.find((x) => x.id === 'aguardando');
-  assert.equal(c16.valor, 2, 'em 16/11 os pedidos 3 e 4 (já com nota) ainda aguardavam despacho');
+  const c16 = P.cartoes(p, '2026-11-16', P.filtroVazio(), agora).cartoes.find((x) => x.id === 'com-nota-sem-saida');
+  assert.equal(c16.valor, 2, 'em 16/11 os pedidos 3 e 4 (já com nota, sem saída) ainda não tinham descido para a expedição');
+  assert.equal(P.cartoes(p, '2026-11-16', P.filtroVazio(), agora).cartoes.find((x) => x.id === 'aguardando').valor, 0, 'a nota sozinha não conta como aguardando despacho: só a saída registrada');
   assert.equal(contaNaLista(p, '2026-11-16', c16), 2, 'o clique no cartão abre a mesma contagem');
-  const c19 = P.cartoes(p, '2026-11-19', P.filtroVazio(), agora).cartoes.find((x) => x.id === 'aguardando');
+  const c19 = P.cartoes(p, '2026-11-19', P.filtroVazio(), agora).cartoes.find((x) => x.id === 'com-nota-sem-saida');
   assert.equal(c19.valor, 0, 'em 19/11 o pedido 3 já tinha sido despachado (18/11)');
   assert.equal(c19.ref, 2, 'a comparação com o dia anterior usa a situação de 16/11, não a de hoje');
   assert.equal(contaNaLista(p, '2026-11-19', c19), 0);

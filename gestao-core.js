@@ -52,14 +52,23 @@
   const SUGESTAO = {
     nao_separado: ['separacao', 'Pedido aguardando o início da separação.'],
     em_separacao: ['separacao', 'Pedido em separação.'],
-    separado: ['conferencia', 'Pedido separado, aguardando conferência.'],
-    conferido: ['faturamento', 'Pedido conferido, aguardando faturamento.'],
-    faturado: ['expedicao', 'Pedido faturado, aguardando despacho ou coleta.'],
+    separado: ['conferencia', 'Separação registrada, aguardando conferência.'],
+    conferido: ['faturamento', 'Separação e conferência registradas, aguardando faturamento (o pedido ainda não desceu para a expedição).'],
+    na_expedicao: ['expedicao', 'Pedido na expedição (saída registrada), aguardando nota, despacho ou coleta.'],
+    faturado: ['expedicao', 'Pedido faturado: confira se já desceu para a expedição (a nota sozinha não prova que está pronto).'],
     despachado: ['coordenacao', 'Pedido já despachado: situação fora do normal, depende de decisão superior.'],
     bloqueado: ['coordenacao', 'Pedido bloqueado (crédito ou estoque): depende de decisão superior.'],
     nao_achado: ['', 'O pedido não está na carga do SC9: não há etapa para sugerir um setor.']
   };
-  function sugerirSetor(etapa) {
+  // opcoes.semSaida + opcoes.fisica: pedido com nota fiscal, mas SEM saída p/ expedição: a nota não prova que está pronto, então a sugestão segue o ponto físico (campos do SC9), nunca "Expedição só porque tem nota".
+  function sugerirSetor(etapa, opcoes) {
+    if (etapa === 'faturado' && opcoes && opcoes.semSaida) {
+      // ponto físico (campos do SC9) de um pedido que já tem nota: nada de "aguardando faturamento"
+      const COM_NOTA = { nao_separado: SUGESTAO.nao_separado, em_separacao: SUGESTAO.em_separacao, separado: SUGESTAO.separado, conferido: ['expedicao', 'Separação e conferência registradas.'] };
+      const f = COM_NOTA[opcoes.fisica] || null;
+      const pre = 'Já tem nota fiscal, mas ainda não desceu para a expedição (a nota não prova que está pronto). ';
+      return f ? { setor: f[0], motivo: pre + f[1], etapa } : { setor: '', motivo: pre + 'Veja o andamento no rastreio antes de encaminhar.', etapa };
+    }
     const s = SUGESTAO[etapa];
     return s ? { setor: s[0], motivo: s[1], etapa } : { setor: '', motivo: 'Sem etapa conhecida para sugerir um setor.', etapa: etapa || '' };
   }
