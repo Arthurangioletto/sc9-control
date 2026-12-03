@@ -117,6 +117,7 @@ test('lista impressa: folha única, Nº contínuo 01, 02, 03..., grupos na ordem
   assert.deepEqual(todos(raiz, (n) => n.className === 'lista-grupo-cont').map((n) => n.textContent), ['12 pedidos · 12 volumes', '3 pedidos · 3 volumes', '2 pedidos · 2 volumes']);
   assert.equal(todos(raiz, (n) => n.className === 'lista-grupo-ass').length, 3, 'assinatura compacta ao fim de cada grupo');
   assert.equal(todos(raiz, (n) => /(^| )lista-assin( |$)/.test(n.className)).length, 1, 'e um bloco único de "entregue por" no fim');
+  assert.match(raiz.textContent, /Entregue por \(expedição\)[\s\S]*Recebido por \(transportadora\)[\s\S]*Data e hora/, 'o bloco final também tem "Recebido por" (assinatura geral)');
   const txt = raiz.textContent;
   assert.match(txt, /Total do dia 25\/11\/2026: 40 pedidos · 77 volumes · 5 aguardando nota/);
   assert.match(txt, /Nesta lista: 17 pedidos · 17 volumes/); assert.match(txt, /Brasil: 12 {2}· {2}Retira 04: 3 {2}· {2}TCS: 2/);
