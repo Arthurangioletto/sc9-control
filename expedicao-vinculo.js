@@ -629,7 +629,13 @@ function planilhaDoDia(o) {
     pedidos: linhas.length, volumes: Math.round(linhas.reduce((s, r) => s + (r.volumes || 0), 0) * 100) / 100, aguardandoNota: linhas.filter((r) => r.aguardandoNota).length,
     trocadas: linhas.filter((r) => r.trocada).length, impressos: linhas.filter((r) => r.impressoEm).length
   };
-  return { dia, hoje: o.hoje || null, geradoEm: o.geradoEm || null, baseEntregaEm: o.baseEntregaEm || null, linhas, transportadoras, totais, truncado };
+  // contagem total do dia: TODOS os pedidos do dia, sem filtro de busca, situação ou transportadora (e sem o corte de MAX_PLANILHA)
+  const porT = new Map();
+  for (const r of todas) { const k = chaveTransp(r.transportadora); if (!porT.has(k)) porT.set(k, { nome: nomeTransp(r.transportadora), pedidos: 0, volumes: 0, impressos: 0 }); const g = porT.get(k); g.pedidos++; g.volumes += r.volumes || 0; if (r.impressoEm) g.impressos++; }
+  const impressosDia = todas.filter((r) => r.impressoEm).length;
+  const totalDia = { dia, pedidos: todas.length, volumes: Math.round(todas.reduce((s, r) => s + (r.volumes || 0), 0) * 100) / 100, aguardandoNota: todas.filter((r) => r.aguardandoNota).length, impressos: impressosDia, naoImpressos: todas.length - impressosDia, trocadas: todas.filter((r) => r.trocada).length,
+    porTransportadora: [...porT.values()].map((g) => ({ ...g, volumes: Math.round(g.volumes * 100) / 100 })).sort((a, b) => Transp.comparar(a.nome, b.nome)) }; // ordem fixa (Retira 02, 03, 04, Brasil, São Paulo, TCS, demais)
+  return { dia, hoje: o.hoje || null, geradoEm: o.geradoEm || null, baseEntregaEm: o.baseEntregaEm || null, linhas, transportadoras, totais, totalDia, truncado };
 }
 
 // ---------- Lista de saída (para a transportadora assinar) ----------
@@ -639,9 +645,14 @@ function gerarListaId(agora, sufixo) {
   const d = FMT_HORA_SP.format(agora).replace(/\D/g, '');
   return 'L-' + d.slice(0, 8) + '-' + d.slice(8, 14) + '-' + String(sufixo || '0000').toLowerCase().replace(/[^a-z0-9]/g, '').padEnd(4, '0').slice(0, 4);
 }
+// ORDEM das transportadoras na lista: a da seleção. Com `transportadoras` vale a ordem do próprio array (o cliente manda as escolhidas na ordem em que foram escolhidas;
+// "todas" chega na ordem fixa de transportadoras.js). Com `ids` o cliente pode mandar `ordem` (nomes na ordem de seleção); o que não estiver nela vem depois, na ordem fixa.
+// Dentro de cada transportadora a ordem é a da planilha (hora do bipe). `totalDia` (da planilha SEM filtro) só é repassado para o cabeçalho da impressão.
 // linhas = linhas da planilha do dia (SEM filtro). Seleção: ids (todos precisam ser do dia) OU transportadoras. Devolve { lista, selecionadas:[{id,transportadora}] } ou { erro }.
 function montarLista(o) {
   const { dia, linhas, ids, transportadoras } = o;
+  const ordemIn = o.ordem;
+  if (ordemIn !== undefined && ordemIn !== null && (!Array.isArray(ordemIn) || ordemIn.length > 30 || !ordemIn.every((t) => typeof t === 'string' && t.length <= 60 && !CONTROLE_RE.test(t)))) return { erro: 'Ordem das transportadoras inválida.' };
   const agora = o.agora instanceof Date ? o.agora : new Date();
   const temIds = ids !== undefined && ids !== null, temT = transportadoras !== undefined && transportadoras !== null;
   if (temIds === temT) return { erro: 'Informe os pedidos (ids) OU as transportadoras da lista.' };
@@ -670,11 +681,13 @@ function montarLista(o) {
     g.totalPedidos++; g.totalVolumes += l.volumes || 0;
     g.linhas.push({ id: l.id, pedido: l.pedido, nf: l.nf, aguardandoNota: l.aguardandoNota, cliente: l.cliente, volumes: l.volumes, observacao: l.observacao });
   }
-  const lista = [...grupos.values()].sort((a, b) => Transp.comparar(a.transportadora, b.transportadora));
+  const pedida = (temT ? transportadoras : (ordemIn || [])).map((n) => chaveTransp(n)), noPedido = (g) => pedida.indexOf(chaveTransp(g.transportadora));
+  const lista = [...grupos.values()].sort((a, b) => { const x = noPedido(a), y = noPedido(b); if (x >= 0 && y >= 0) return x - y; if (x >= 0) return -1; if (y >= 0) return 1; return Transp.comparar(a.transportadora, b.transportadora); });
+  const porSelecao = lista.some((g) => noPedido(g) >= 0) && pedida.length > 0 && !(temT && transportadoras.length === lista.length && lista.every((g, i) => i === 0 || Transp.comparar(lista[i - 1].transportadora, g.transportadora) <= 0));
   for (const g of lista) g.totalVolumes = Math.round(g.totalVolumes * 100) / 100;
   const listaId = o.listaId || gerarListaId(agora, o.sufixo);
   return {
-    lista: { listaId, geradoEm: agora.toISOString(), geradoPor: o.geradoPor || '', dia, escopo: temIds ? { tipo: 'marcados', pedidos: sel.length } : { tipo: 'transportadoras', nomes: lista.map((g) => g.transportadora) }, totalPedidos: sel.length, totalVolumes: Math.round(lista.reduce((s, g) => s + g.totalVolumes, 0) * 100) / 100, grupos: lista },
+    lista: { listaId, geradoEm: agora.toISOString(), geradoPor: o.geradoPor || '', dia, escopo: temIds ? { tipo: 'marcados', pedidos: sel.length } : { tipo: 'transportadoras', nomes: lista.map((g) => g.transportadora) }, ordem: porSelecao ? 'selecao' : 'padrao', totalDia: o.totalDia || null, totalPedidos: sel.length, totalVolumes: Math.round(lista.reduce((s, g) => s + g.totalVolumes, 0) * 100) / 100, grupos: lista },
     selecionadas: sel.map((l) => ({ id: l.id, transportadora: nomeTransp(l.transportadora) }))
   };
 }

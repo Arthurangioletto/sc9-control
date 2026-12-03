@@ -52,7 +52,7 @@ test('a tela usa só as rotas do contrato da spec v2 (e as da v1)', () => {
   for (const rota of ['/api/expedicao/acesso', '/api/expedicao/planilha', '/api/expedicao/observacao', '/api/expedicao/transportadora', '/api/expedicao/lista', '/api/expedicao/entregas', '/api/expedicao/pod', '/api/expedicao/painel', '/api/expedicao/pedidos', '/api/expedicao/exportar', '/api/expedicao/rastreio', '/api/expedicao/importar-entrega', '/api/recebimento/bipar', '/api/recebimento/atualizar']) assert.ok(UI.includes(rota), rota);
   assert.match(UI, /fotoConfere/); assert.match(UI, /podHistorico/);
   // lista: por ids (seleção) ou por transportadoras (sem seleção), sempre com o dia
-  assert.match(UI, /\{ dia: pl\.dia, ids: linhas\.map\(\(l\) => l\.id\) \}/);
+  assert.match(UI, /\{ dia: pl\.dia, ids: linhas\.map\(\(l\) => l\.id\), ordem: lista\.map\(\(g\) => g\.nome\) \}/);
   assert.match(UI, /\{ dia: pl\.dia, transportadoras: lista\.map\(\(g\) => g\.nome\) \}/);
   // troca em lote: ids com {id, dia}; um só pedido usa {id, dia, para, motivo}
   assert.match(UI, /ids: sel\.map\(\(l\) => \(\{ id: l\.id, dia: pl\.dia \}\)\)/);
@@ -102,7 +102,7 @@ function documentoFalso() {
 }
 const todos = (no, f, acc = []) => { if (f(no)) acc.push(no); for (const c of no.children || []) todos(c, f, acc); return acc; };
 
-test('impressão: uma folha por transportadora, com título, nº da lista, totais, assinaturas e "aguardando nota"', () => {
+test('impressão: UMA folha só para todas as transportadoras, com título, nº da lista, totais, assinaturas e "aguardando nota"', () => {
   global.document = documentoFalso();
   delete require.cache[require.resolve(path.join(RAIZ, 'expedicao-lista.js'))];
   const L = require(path.join(RAIZ, 'expedicao-lista.js'));
@@ -110,23 +110,25 @@ test('impressão: uma folha por transportadora, com título, nº da lista, totai
     { transportadora: 'Brasil', totalPedidos: 2, totalVolumes: 5, linhas: [{ pedido: '482387', nf: '', aguardandoNota: true, cliente: 'Casa do Parafuso', volumes: 3, observacao: 'Frágil' }, { pedido: '482392', nf: '90892', aguardandoNota: false, cliente: 'Elétrica Central', volumes: 2, observacao: '' }] },
     { transportadora: 'TCE', totalPedidos: 1, totalVolumes: 0, linhas: [{ pedido: '482400', nf: '90900', cliente: 'Tintas Colorado', volumes: null, observacao: '' }] }] };
   const raiz = L.montar(dados);
-  const folhas = todos(raiz, (n) => n.className === 'lista-folha');
-  assert.equal(folhas.length, 2, 'uma folha por transportadora');
+  const folhas = todos(raiz, (n) => /(^| )lista-folha( |$)/.test(n.className));
+  assert.equal(folhas.length, 1, 'uma folha só, sem separar por transportadora');
   const txt = raiz.textContent;
-  for (const t of ['Lista de saída para a transportadora', 'L-20261125-091500-a1b2', 'Carlos Menezes', 'quarta-feira, 25/11/2026', 'Brasil', 'TCE', 'aguardando nota', '90892', 'Entregue por (expedição)', 'Recebido por (transportadora)', 'Data e hora', 'Assinatura / OK', '2 pedidos · 5 volumes', 'Observação', 'Nota fiscal', 'Vol.']) assert.ok(txt.includes(t), 'falta: ' + t);
+  for (const t of ['Lista de saída para as transportadoras', 'L-20261125-091500-a1b2', 'Carlos Menezes', 'quarta-feira, 25/11/2026', 'Brasil', 'TCE', 'aguardando nota', '90892', 'Entregue por (expedição)', 'Recebido por (Brasil)', 'Recebido por (TCE)', 'Data e hora', 'Assinatura / OK', '2 pedidos · 5 volumes', 'Observação', 'Nota fiscal', 'Vol.']) assert.ok(txt.includes(t), 'falta: ' + t);
   const ths = todos(folhas[0], (n) => n.tag === 'th').map((n) => n.textContent);
   assert.deepEqual(ths, ['Nº', 'Pedido', 'Nota fiscal', 'Cliente', 'Vol.', 'Observação', 'Assinatura / OK']);
-  assert.equal(todos(folhas[0], (n) => n.tag === 'tbody')[0].children.length, 2);
+  const corpos = todos(folhas[0], (n) => n.tag === 'tbody');
+  assert.equal(corpos.length, 2, 'um bloco por transportadora, na mesma tabela'); assert.equal(todos(folhas[0], (n) => n.tag === 'table').length, 1);
+  assert.equal(corpos[0].children.length, 4, 'cabeçalho do grupo + 2 pedidos + linha de "recebido por"');
   assert.throws(() => L.montar({ grupos: [] }), /vazia/);
   assert.equal(L.nomeDocumento(dados, dados.grupos[0]), 'Lista de saida - brasil - 2026-11-25');
   assert.deepEqual(L.totaisGrupo(dados.grupos[1]), { pedidos: 1, volumes: 0, semNota: 0 });
   delete global.document;
 });
 
-test('impressão: CSS de A4 próprio, uma folha por página, cabeçalho repetido, só a lista aparece', () => {
+test('impressão: CSS de A4 próprio, folha contínua (sem quebra entre transportadoras), cabeçalho repetido, só a lista aparece', () => {
   const imp = CSS.slice(CSS.indexOf('LISTA DE SAÍDA PARA A TRANSPORTADORA'));
   assert.match(imp, /@media print/); assert.match(imp, /@page \{ size: A4 portrait/);
-  assert.match(imp, /\.lista-folha \{ page-break-after: always; break-after: page; \}/);
+  assert.doesNotMatch(imp, /\.lista-folha \{ page-break-after: always/); assert.match(imp, /\.lista-folha \{ page-break-after: auto; break-after: auto; \}/); assert.match(imp, /\.lista-grupo-ass/);
   assert.match(imp, /thead \{ display: table-header-group; \}/); assert.match(imp, /break-inside: avoid/);
   assert.match(imp, /body\.imprimindo-lista > \*:not\(\.lista-impressao\) \{ display: none !important; \}/);
   assert.match(imp, /\.lista-impressao \{ display: none; \}/); // na tela a lista fica escondida
