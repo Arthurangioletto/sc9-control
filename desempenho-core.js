@@ -37,7 +37,7 @@ const FORMULA = [
   'Média por dia trabalhado = total da janela ÷ dias em que a pessoa separou.',
   'Referência = média das 3 pessoas que mais separam (mínimo de ' + MIN_DIAS_RANKING + ' dias trabalhados), uma referência para pedidos, outra para linhas e outra para peças (as mesmas de peças e linhas da capacidade da Distribuição).',
   'Componente = média diária da pessoa ÷ referência (1,00 = no nível do top 3). Índice de produtividade = 100 × média dos três componentes (pedidos, linhas e peças, pesos iguais).',
-  'Índice de desempenho = (100% − peso da qualidade) × produtividade + peso da qualidade × índice de qualidade da medição de erros (100 = nenhum erro). Só combina com amostra suficiente (mínimo da medição; recomendado ' + AMOSTRA_RECOMENDADA + ' pedidos conferidos); senão, vale só a produtividade.'
+  'Índice de desempenho = (100% − peso da qualidade) × produtividade + peso da qualidade × índice de qualidade da medição de erros (100 = nenhum erro; calculado sobre a MÉDIA DAS TAXAS DIÁRIAS de erro: cada dia em que a pessoa separou pesa igual, e o erro conta no dia em que ela separou). Só combina com amostra suficiente (mínimo da medição; recomendado ' + AMOSTRA_RECOMENDADA + ' pedidos conferidos); senão, vale só a produtividade.'
 ];
 
 /* Produção por separador e dia a partir de snapshot.items (memoizada por base carregada e janela). */
@@ -97,9 +97,9 @@ function calcular(snapshot, opcoes) {
     for (const m of METRICAS) { comp[m] = referencia.disponivel && referencia[m] > 0 ? r2(p._med[m] / referencia[m]) : null; if (comp[m] == null) ok = false; }
     p.componentes = comp;
     p.indiceProdutividade = ok ? r1(100 * media(METRICAS.map((m) => p._med[m] / referencia[m]))) : null;
-    const qs = qualPorNome.get(p.chave) || null, n = qs ? qs.pedidos : 0;
+    const qs = qualPorNome.get(p.chave) || null, n = qs ? (qs.pedidosConsiderados != null ? qs.pedidosConsiderados : qs.pedidos) : 0;
     const amostra = !qs || n === 0 ? 'sem_dados' : n < minAmostra ? 'insuficiente' : n < AMOSTRA_RECOMENDADA ? 'pequena' : 'ok';
-    p.qualidade = { pedidosConferidos: n, pedidosComErro: qs ? qs.pedidosComErro : 0, indiceQualidade: qs && qs.indiceQualidade != null && (amostra === 'pequena' || amostra === 'ok') ? r1(qs.indiceQualidade) : null, taxaPedidos: qs ? qs.taxaPedidos : null, semaforo: qs ? qs.semaforo : null, amostra };
+    p.qualidade = { regra: 'media_diaria', diasConsiderados: qs && qs.diasConsiderados != null ? qs.diasConsiderados : null, diasBaixaAmostra: qs && qs.diasBaixaAmostra != null ? qs.diasBaixaAmostra : null, medianaTaxaPedidos: qs ? qs.medianaTaxaPedidos : null, piorDia: qs ? qs.piorDia || null : null, totalPeriodo: qs ? qs.total || null : null, porDia: qs && Array.isArray(qs.porDia) ? qs.porDia : [], pedidosConferidos: n, pedidosComErro: qs ? qs.pedidosComErro : 0, indiceQualidade: qs && qs.indiceQualidade != null && (amostra === 'pequena' || amostra === 'ok') ? r1(qs.indiceQualidade) : null, taxaPedidos: qs ? qs.taxaPedidos : null, semaforo: qs ? qs.semaforo : null, amostra };
     const usaQualidade = p.indiceProdutividade != null && (amostra === 'pequena' || amostra === 'ok') && p.qualidade.indiceQualidade != null;
     p.indiceDesempenho = p.indiceProdutividade == null ? null : r1(usaQualidade ? (1 - pq) * p.indiceProdutividade + pq * p.qualidade.indiceQualidade : p.indiceProdutividade);
     p.base = p.indiceProdutividade == null ? 'sem_referencia' : usaQualidade ? 'produtividade_e_qualidade' : 'so_produtividade';

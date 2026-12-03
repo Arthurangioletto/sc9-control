@@ -163,7 +163,7 @@ module.exports = function criar(d) {
       if (bq) avisos.push({ nivel: 'aviso', texto: 'Este pedido tem outras linhas bloqueadas no Protheus (crédito/estoque). Elas não aparecem aqui e o pedido fica fora das contas de medição.' });
       if (!p.separado) avisos.push({ nivel: 'aviso', texto: 'O SC9 ainda não registra o fim do pick de ' + (p.linhas.every((l) => !l.fimPick) ? 'nenhuma linha' : 'todas as linhas') + ' deste pedido. Ele pode não ter sido separado, ou a carga do SC9 está desatualizada.' });
       if (!saida) avisos.push({ nivel: 'info', texto: 'Este pedido ainda não consta como descido para a expedição (Saída p/ Expedição).' });
-      if (jaCon) { estado = 'ja_conferido'; avisos.push({ nivel: 'aviso', texto: 'Pedido já conferido. O registro original não pode ser alterado: use o ajuste, com justificativa.' }); }
+      if (jaCon) { estado = 'ja_conferido'; avisos.push({ nivel: 'aviso', texto: 'Este pedido já tem erro registrado. O registro original não muda. Achou mais erros (outro lote, outro tipo, outra pessoa)? Use "Acrescentar mais erros a este pedido"; para corrigir um erro já registrado, use o ajuste com justificativa.' }); }
     }
     const designado = estado === 'novo' || estado === 'ja_conferido' ? await designadoDe(ped) : null;
     return {
@@ -199,7 +199,7 @@ module.exports = function criar(d) {
     return d.comFila('erros-separacao', async () => {
       await garantirJanela();
       const antes = await acharRegistro(ped);
-      if (antes) return { status: 409, body: { error: 'Este pedido já foi conferido. O registro original não pode ser alterado: use o ajuste.', codigo: 'ja_conferido', registro: registroVisivel(antes.doc, antes.registro) } };
+      if (antes) return { status: 409, body: { error: 'Este pedido já tem erro registrado e o registro original não muda. Para lançar mais erros, use "Acrescentar mais erros a este pedido" (ou o ajuste, para corrigir).', codigo: 'ja_conferido', registro: registroVisivel(antes.doc, antes.registro) } };
       const agora = new Date(), dia = C.diaSP(agora);
       const atual = normalizarDia(await d.objLoadParaGravar(objDia(dia)), dia);
       if (atual.registros.length >= C.LIMITES.registrosDia) return { status: 409, body: { error: 'Limite de ' + C.LIMITES.registrosDia + ' conferências por dia atingido.' } };
@@ -230,6 +230,7 @@ module.exports = function criar(d) {
       const atualEf = C.efetivo(reg, doc0.ajustes);
       const v = C.validarAjuste(atualEf, corpo); if (v.erro) return { status: 400, body: { error: v.erro } };
       const aj = { id: 'aj_' + ped + '_' + Date.now().toString(36) + '_' + crypto.randomBytes(3).toString('hex'), registro: reg.id, pedido: ped, em: new Date().toISOString(), por: { usuario: C.texto(sess.usuario, 40), nome: C.texto(sess.nome || sess.usuario, 60) }, justificativa: v.justificativa, tipo: v.tipo, linhas: v.linhas };
+      if (v.acrescimo) aj.acrescimo = true;
       const novo = Object.assign({}, doc0, { versao: doc0.versao + 1, ajustes: doc0.ajustes.concat([aj]) });
       await d.objSave(objDia(achado.dia), novo);
       guardarDia(achado.dia, novo);
@@ -248,7 +249,7 @@ module.exports = function criar(d) {
     if (de > ate) de = ate;
     if (C.diasEntre(de, ate) > C.LIMITES.diasPainel) de = C.somaDias(ate, -C.LIMITES.diasPainel);
     const sep = consulta.get('separador');
-    return { de, ate, armazem: C.texto(consulta.get('armazem'), 20), sk: sep == null || sep === '' || sep === '*' ? null : sep === '__sem__' ? '' : C.texto(sep, 80), conferente: C.texto(consulta.get('conferente'), 80) };
+    return { de, ate, armazem: C.texto(consulta.get('armazem'), 20), sk: sep == null || sep === '' || sep === '*' ? null : sep === '__sem__' ? '' : C.texto(sep, 80), conferente: C.texto(consulta.get('conferente'), 80), ignorarBaixa: consulta.get('ignorarBaixa') === '1' };
   }
   async function registrosEfetivos(de, ate) {
     const idx = await carregarIndice();
@@ -262,7 +263,7 @@ module.exports = function criar(d) {
     const inicio = C.somaDias(filtros.ate, -59) < filtros.de ? C.somaDias(filtros.ate, -59) : filtros.de;
     // os lançamentos são lidos até HOJE e a partir de 3 dias antes: o erro pode ser lançado um pouco antes ou depois de o SC9 refletir a conferência
     const { registros, assinatura } = await registrosEfetivos(C.somaDias(inicio, -3), hojeSP());
-    const saidas = await saidasDe(inicio, filtros.ate);
+    const saidas = await saidasDe(C.somaDias(inicio, -10), hojeSP()); // a conferência pode ser depois do dia da separação
     const chave = JSON.stringify([filtros, assinatura, cfg.versao, snap ? snap.savedAt : '', saidas.size, Math.floor(Date.now() / MIN)]);
     const memo = painelCache.get(chave); if (memo) return memo;
     const sc9 = snap ? C.baseConferidos(snap) : null;
@@ -302,7 +303,7 @@ module.exports = function criar(d) {
         const a = await exigirPapel(req, res, ['registrar', 'config']); if (!a) return true;
         await garantirJanela().catch(() => {});
         const cfg = a.p.config ? await config() : null;
-        return jsonComEtag(req, res, { usuario: a.s.usuario, nome: a.s.nome, papeis: a.p, hoje: a.p.registrar ? contadoresHoje(a.s.usuario) : null, tipos: C.TIPOS, limites: { obs: C.LIMITES.obs, errosPorLinha: C.LIMITES.errosPorLinha, justificativaMin: C.LIMITES.justificativaMin }, config: a.p.config ? { metaPedidos: cfg.metaPedidos, metaLinhas: cfg.metaLinhas, metaPecasPorMil: cfg.metaPecasPorMil, amostraMinima: cfg.amostraMinima } : null });
+        return jsonComEtag(req, res, { usuario: a.s.usuario, nome: a.s.nome, papeis: a.p, hoje: a.p.registrar ? contadoresHoje(a.s.usuario) : null, tipos: C.TIPOS, limites: { obs: C.LIMITES.obs, errosPorLinha: C.LIMITES.errosPorLinha, errosPorPedido: C.LIMITES.errosPorPedido, justificativaMin: C.LIMITES.justificativaMin }, config: a.p.config ? { metaPedidos: cfg.metaPedidos, metaLinhas: cfg.metaLinhas, metaPecasPorMil: cfg.metaPecasPorMil, amostraMinima: cfg.amostraMinima } : null });
       }
       if (pathname === '/api/erros/pedido' && method === 'GET') {
         const a = await exigirPapel(req, res, ['registrar']); if (!a) return true;
@@ -402,7 +403,7 @@ module.exports = function criar(d) {
     const p = await painel({ de, ate, armazem: 'Cambuci', sk: null, conferente: '' }); // mesmo universo do desempenho: só Cambuci
     return {
       amostraMinima: p.config.amostraMinima, metaPedidos: p.config.metaPedidos,
-      separadores: p.separadores.filter((s) => s.chave !== '').map((s) => ({ chave: s.chave, nome: s.nome, pedidos: s.pedidos, pedidosComErro: s.pedidosComErro, taxaPedidos: s.taxaPedidos, taxaLinhas: s.taxaLinhas, pecasPorMil: s.pecasPorMil, indiceQualidade: s.indiceQualidade, semaforo: s.semaforo, amostraPequena: s.amostraPequena })),
+      separadores: p.separadores.filter((s) => s.chave !== '').map((s) => ({ chave: s.chave, nome: s.nome, pedidos: s.pedidos, pedidosConsiderados: s.pedidosConsiderados, pedidosComErro: s.pedidosComErro, base: s.base || 'agregado', diasConsiderados: s.diaInfo ? s.diaInfo.dias : null, diasBaixaAmostra: s.diaInfo ? s.diaInfo.diasBaixaAmostra : null, medianaTaxaPedidos: s.diaInfo ? s.diaInfo.medianaTaxaPedidos : null, piorDia: s.diaInfo ? s.diaInfo.piorDia : null, total: s.total || null, porDia: (s.porDia || []).map((x) => ({ dia: x.dia, pedidos: x.pedidos, pedidosComErro: x.pedidosComErro, erros: x.erros, taxaPedidos: x.taxaPedidos, baixaAmostra: x.baixaAmostra })), taxaPedidos: s.taxaPedidos, taxaLinhas: s.taxaLinhas, pecasPorMil: s.pecasPorMil, indiceQualidade: s.indiceQualidade, semaforo: s.semaforo, amostraPequena: s.amostraPequena })),
       geral: { pedidos: p.geral.pedidos, indiceQualidade: p.geral.indiceQualidade }, atualizadoBase: p.atualizadoBase || ''
     };
   }

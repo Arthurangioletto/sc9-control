@@ -202,7 +202,7 @@ test('marcações: tipo, quantidade e descrição do "outro" são obrigatórios;
   assert.match(C.validarMarcacoes(linhas, [{ linha: 1, erros: [{ tipo: 'qtd_menos', qt: 0 }] }]).erro, /quantidade/);
   assert.match(C.validarMarcacoes(linhas, [{ linha: 1, erros: [{ tipo: 'qtd_menos', qt: 1.5 }] }]).erro, /quantidade/);
   assert.match(C.validarMarcacoes(linhas, [{ linha: 1, erros: [{ tipo: 'outro', qt: 1, obs: '' }] }]).erro, /Descreva/);
-  assert.match(C.validarMarcacoes(linhas, [{ linha: 1, erros: Array.from({ length: 6 }, () => ({ tipo: 'avaria', qt: 1 })) }]).erro, /No máximo/);
+  assert.match(C.validarMarcacoes(linhas, [{ linha: 1, erros: Array.from({ length: 11 }, () => ({ tipo: 'avaria', qt: 1 })) }]).erro, /máximo é 10 por linha/);
   const ok = C.validarMarcacoes(linhas, [{ linha: 2, erros: [{ tipo: 'outro', qt: 2, obs: '  caixa  molhada ' }] }]);
   assert.equal(ok.marcadas.get(2)[0].obs, 'caixa molhada');
 });
@@ -325,7 +325,7 @@ test('a Saída p/ Expedição vale como prova de conferência quando o SC9 ainda
   const sem = C.montarPainelConferidos({ registros: [], cfg: CFG, filtros: { de: '2026-12-01', ate: '2026-12-02' }, sc9: base, saidas: new Map() });
   assert.equal(sem.geral.pedidos, 0);
   const com = C.montarPainelConferidos({ registros: [regErro(230001, 1)], cfg: CFG, filtros: { de: '2026-12-01', ate: '2026-12-02' }, sc9: base, saidas: new Map([['230001', '2026-12-02T14:00:00Z']]) });
-  assert.equal(com.geral.pedidos, 1); assert.equal(com.geral.pedidosComErro, 1); assert.equal(com.comparativo.dia[0].chave, '2026-12-02'); assert.equal(com.geral.qualidadeDado.pedidosViaSaida, 1);
+  assert.equal(com.geral.pedidos, 1); assert.equal(com.geral.pedidosComErro, 1); assert.equal(com.comparativo.dia[0].chave, '2026-12-01', 'o dia é o da SEPARAÇÃO (fim do pick), não o da saída'); assert.equal(com.geral.qualidadeDado.pedidosViaSaida, 1);
 });
 
 test('linhas e pedidos bloqueados por crédito/estoque ficam fora de toda conta; armazém filtra a conta inteira', () => {
@@ -346,10 +346,10 @@ test('o erro vai para o separador DA LINHA no SC9 (não para o texto do registro
   for (const x of p.comparativo.separadores) assert.ok(x.pedidosComErro <= x.pedidos && x.linhasComErro <= x.linhas);
   const conf = Object.fromEntries(p.comparativo.conferentes.map((x) => [x.chave, x]));
   assert.equal(conf['carla avelino'].pedidos, 1); assert.equal(conf['carla avelino'].pedidosComErro, 1); assert.equal(conf['dina souza'].pedidos, 1);
-  assert.deepEqual(p.comparativo.dia.map((x) => [x.chave, x.pedidos, x.pedidosComErro]), [['2026-12-01', 1, 1], ['2026-12-02', 1, 0]]);
-  // média por dia trabalhado (dia com conferência)
-  assert.equal(p.geral.diasTrabalhados, 2); assert.equal(p.geral.mediaPedidosDia, 1); assert.equal(p.geral.mediaErrosDia, 0.5);
-  assert.equal(por['bia lima'].diasTrabalhados, 2);
+  // o dia é o da SEPARAÇÃO (fim do pick, 01/12) mesmo que a conferência seja no dia seguinte (250002 conferido em 02/12)
+  assert.deepEqual(p.comparativo.dia.map((x) => [x.chave, x.pedidos, x.pedidosComErro]), [['2026-12-01', 2, 1]]);
+  assert.equal(p.geral.diasTrabalhados, 1); assert.equal(p.geral.mediaPedidosDia, 2); assert.equal(p.geral.mediaErrosDia, 1);
+  assert.equal(por['bia lima'].diasTrabalhados, 1);
 });
 
 test('registros antigos "sem erros" são só informação: não entram em taxa nenhuma e não são reescritos', () => {
