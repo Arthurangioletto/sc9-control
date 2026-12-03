@@ -126,8 +126,8 @@
 
     const tot = el('p', 'lista-totais');
     tot.append(el('b', null, plural(t.pedidos, 'pedido', 'pedidos') + ' · ' + plural(t.volumes, 'volume', 'volumes')), t.semNota ? el('span', null, ' · ' + plural(t.semNota, 'pedido aguardando nota', 'pedidos aguardando nota')) : '');
-    const assin = el('div', 'lista-assin' + (varios ? ' lista-assin-unica' : ''));
-    assin.append(campoAssinatura('Entregue por (expedição)'), ...(varios ? [] : [campoAssinatura('Recebido por (transportadora)')]), campoAssinatura('Data e hora'));
+    const assin = el('div', 'lista-assin');
+    assin.append(campoAssinatura('Entregue por (expedição)'), campoAssinatura('Recebido por (transportadora)'), campoAssinatura('Data e hora'));
     const bloco = el('div', 'lista-fim'); bloco.append(tot, assin);
     f.append(bloco);
     return f;
