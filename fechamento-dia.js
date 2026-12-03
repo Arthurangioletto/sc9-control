@@ -4,9 +4,11 @@
  * o que ficou sem confirmação e as linhas em que a transportadora da Entrega difere da do SC5. Sem acesso a disco. */
 'use strict';
 
+const Transp = require('./transportadoras.js'); // código -> nome (fonte única)
+
 const texto = (v, max) => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max || 80);
 // compara nomes de transportadora sem acento, caixa nem pontuação ("Retira 02" = "RETIRA 02", "TCS" = "TCS TRANSPORTES")
-const chave = (v) => texto(v, 60).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const chave = (v) => texto(Transp.nome(v), 60).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const mesmaTransportadora = (a, b) => { const x = chave(a), y = chave(b); return !x || !y || x === y || x.includes(y) || y.includes(x); };
 const volumesDe = (e) => (Number.isFinite(Number(e && e.volumes)) && e.volumes !== null && e.volumes !== '' ? Number(e.volumes) : null);
 
@@ -14,7 +16,7 @@ function montarFechamento(entradas, opcoes) {
   const opc = opcoes || {};
   const grupos = new Map();
   const grupo = (nome) => {
-    const n = texto(nome, 40) || 'Sem transportadora';
+    const n = texto(Transp.nome(nome), 40) || 'Sem transportadora';
     if (!grupos.has(n)) grupos.set(n, { nome: n, recebidos: 0, volumes: 0, semVolume: 0, confirmados: 0, naoSai: 0, semConfirmacao: 0, naoSaiLista: [], semConfirmacaoLista: [], divergentes: [] });
     return grupos.get(n);
   };
@@ -28,7 +30,7 @@ function montarFechamento(entradas, opcoes) {
     if (e.saiuEntrega) {
       g.confirmados++;
       const deEntrega = e.saiuEntrega.transportadora;
-      if (!mesmaTransportadora(info.transportadora, deEntrega)) g.divergentes.push(Object.assign({}, base, { sc5: texto(info.transportadora, 40), entrega: texto(deEntrega, 40) }));
+      if (!mesmaTransportadora(info.transportadora, deEntrega)) g.divergentes.push(Object.assign({}, base, { sc5: texto(Transp.nome(info.transportadora), 40), entrega: texto(Transp.nome(deEntrega), 40) }));
     } else if (e.naoSaiHoje) {
       g.naoSai++; g.naoSaiLista.push(Object.assign({}, base, { motivo: texto(e.naoSaiHoje.motivo, 80) || 'sem motivo informado' }));
     } else {

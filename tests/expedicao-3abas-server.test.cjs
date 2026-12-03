@@ -300,13 +300,13 @@ test('lista de saída: só ids do dia, listaId, impressões registradas, uma ent
     let j = await r.json();
     assert.match(j.listaId, /^L-\d{8}-\d{6}-[a-z0-9]{4}$/); assert.equal(j.listaId.slice(2, 10), hoje.replace(/-/g, ''));
     assert.ok(j.geradoEm); assert.equal(j.geradoPor, 'Administrador'); assert.equal(j.dia, hoje);
-    assert.deepEqual(j.grupos.map((g) => g.transportadora), ['Brasil', 'Retira 02'], 'uma entrada por transportadora');
-    const retira = j.grupos[1];
+    assert.deepEqual(j.grupos.map((g) => g.transportadora), ['Retira 02', 'Brasil'], 'uma entrada por transportadora, na ordem de sempre (Retira 02, 03, 04, Brasil, São Paulo, TCS...)');
+    const retira = j.grupos[0];
     assert.equal(retira.totalPedidos, 2); assert.deepEqual(retira.linhas.map((x) => x.pedido), ['810001', '810002']);
     assert.deepEqual(Object.keys(retira.linhas[0]).sort(), ['aguardandoNota', 'cliente', 'id', 'nf', 'observacao', 'pedido', 'volumes']);
     assert.equal(retira.linhas[0].nf, '9101'); assert.equal(retira.linhas[0].aguardandoNota, false);
     assert.equal(retira.linhas[1].nf, ''); assert.equal(retira.linhas[1].aguardandoNota, true, 'pedido sem nota imprime "aguardando nota"');
-    assert.equal(j.grupos[0].totalPedidos, 1); assert.equal(j.totalPedidos, 3);
+    assert.equal(j.grupos[1].totalPedidos, 1); assert.equal(j.totalPedidos, 3);
     // a impressão foi registrada em cada entrada e aparece na planilha
     const g1 = lerDia(hoje).entries.find((e) => e.id === ids['810001']);
     assert.equal(g1.impressoes.length, 1); assert.equal(g1.impressoes[0].listaId, j.listaId); assert.equal(g1.impressoes[0].transportadora, 'Retira 02'); assert.equal(g1.impressoes[0].por, 'admin'); assert.equal(g1.impressoes[0].nome, 'Administrador'); assert.ok(g1.impressoes[0].em);
@@ -321,7 +321,7 @@ test('lista de saída: só ids do dia, listaId, impressões registradas, uma ent
     assert.deepEqual(lerDia(hoje).entries.find((e) => e.id === ids['810001']).impressoes.map((x) => x.listaId), [j.listaId, j2.listaId]);
     // por transportadoras (várias): um grupo para cada, com todos os pedidos do dia delas
     const j3 = await (await lista({ dia: hoje, transportadoras: ['Brasil', 'tce', 'Retira 03'] })).json();
-    assert.deepEqual(j3.grupos.map((g) => [g.transportadora, g.totalPedidos]), [['Brasil', 2], ['Retira 03', 1], ['TCE', 1]]);
+    assert.deepEqual(j3.grupos.map((g) => [g.transportadora, g.totalPedidos]), [['Retira 03', 1], ['Brasil', 2], ['TCE', 1]]);
     assert.equal((await lista({ dia: hoje, transportadoras: ['Brasil'] }, rec)).status, 200);
     // só guarda as 10 últimas impressões
     for (let i = 0; i < 11; i++) assert.equal((await lista({ dia: hoje, ids: [ids['810006']] })).status, 200);

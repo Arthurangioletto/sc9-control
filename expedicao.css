@@ -894,6 +894,26 @@ table.tab-pod { min-width: 980px; width: 100%; font-size: 14px; }
   .lista-pe { position: fixed; left: 0; right: 0; bottom: 0; background: #fff; font-size: 7.5pt; color: #444; text-align: center; border-top: .4pt solid #999; padding-top: 1.5mm; }
 }
 
+/* ---- Lista de saída: acabamento (nome da transportadora em destaque, linhas zebradas, capa de resumo e "Página X de Y") ---- */
+@media print {
+  @page { margin: 12mm 12mm 22mm; }
+  .lista-pe { display: none !important; } /* o rodapé vem da margem da página (abaixo); este é só o plano B de quem imprime sem margem de página */
+  @page { @bottom-left { content: var(--lista-rodape, "Central de Pedidos"); font: 7.5pt Arial, Helvetica, sans-serif; color: #444; } }
+  @page { @bottom-right { content: "Página " counter(page) " de " counter(pages); font: 8pt Arial, Helvetica, sans-serif; color: #444; } }
+  .lista-transp b { font-size: 22pt; letter-spacing: -.01em; }
+  .lista-dados .lista-filtro { grid-column: 1 / -1; }
+  .lista-tab tr.zebra td { background: #f0f0f0 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .lista-tab td.c-n { font-variant-numeric: tabular-nums; font-weight: 700; }
+  .lista-resumo { page-break-after: always; break-after: page; }
+  .lista-sub { margin: 0 0 6mm; font-size: 10pt; color: #222; }
+  .lista-obs { margin: 5mm 0 0; font-size: 9pt; color: #333; }
+  .lista-tab-resumo th.c-tr { text-align: left; }
+  .lista-tab-resumo td.c-tr { width: auto; font-size: 14pt; font-weight: 800; }
+  .lista-tab-resumo td.c-vol, .lista-tab-resumo th.c-vol { width: 28mm; font-size: 12pt; }
+  .lista-tab-resumo td { height: 11mm; }
+  .lista-tab-resumo tr.lista-total td { font-weight: 800; background: #e0e0e0 !important; border-top: 1.4pt solid #000; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
+
 /* ---- ajustes do cartão de Bipar: cabe numa tela de 900 px sem rolar ---- */
 .bipe-cab { align-items: center; flex-wrap: wrap; padding-top: 2px; }
 .bipe-cab-lado { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
@@ -924,7 +944,7 @@ table.tab-pod { min-width: 980px; width: 100%; font-size: 14px; }
 
 /* ---- Planilha de entrega: tabela simples, no estilo da planilha de Entrega (sem cartões, nem no celular) ---- */
 .tab-plan-rol { border-radius: 10px; border-color: #c9d3e8; -webkit-overflow-scrolling: touch; }
-table.tab-plan { min-width: 1080px; font-size: 14px; border-collapse: collapse; }
+table.tab-plan { min-width: 1126px; font-size: 14px; border-collapse: collapse; }
 .tab-plan thead th { background: #e9eef9; color: var(--tinta); font-size: 13px; text-transform: none; letter-spacing: 0; font-weight: 800; border: 1px solid #c9d3e8; border-top: 0; border-bottom: 2px solid #9db8f7; padding: 9px 10px; }
 .tab-plan thead th.discreta { color: var(--mudo); font-weight: 700; background: #f1f4fa; }
 .tab-plan td, .tab-plan tbody th { border: 1px solid #dfe5f2; padding: 3px 10px; background: #fff; }
@@ -936,8 +956,10 @@ table.tab-plan { min-width: 1080px; font-size: 14px; border-collapse: collapse; 
 .tab-plan .c-nf { width: 130px; } .tab-plan .c-vol { width: 80px; } .tab-plan .c-arm { width: 118px; } .tab-plan .c-hora { width: 84px; } .tab-plan .c-por { width: 110px; }
 .tab-plan .c-vol.dir { text-align: right; }
 .tab-plan tbody th.c-ped, .tab-plan .c-sel { position: sticky; z-index: 1; }
-.tab-plan .c-sel { left: 0; } .tab-plan tbody th.c-ped { left: 52px; box-shadow: 1px 0 0 #c9d3e8; }
-.tab-plan thead th.c-sel { z-index: 4; left: 0; } .tab-plan thead th.c-ped { left: 52px; z-index: 4; }
+.tab-plan .c-sel { left: 0; } .tab-plan tbody th.c-ped { left: 98px; box-shadow: 1px 0 0 #c9d3e8; }
+.tab-plan .c-ord { position: sticky; left: 52px; z-index: 1; width: 46px; min-width: 46px; padding: 3px 4px; text-align: center; color: var(--mudo); font-weight: 700; font-variant-numeric: tabular-nums; }
+.tab-plan thead th.c-ord { z-index: 4; background: #e9eef9; color: var(--tinta); }
+.tab-plan thead th.c-sel { z-index: 4; left: 0; } .tab-plan thead th.c-ped { left: 98px; z-index: 4; }
 .tab-plan tr.linha-plan.marcada > * { background: var(--azul-sel); }
 @media (max-width: 999px) {
   .tab-plan-rol { max-height: min(70vh, 640px); overflow: auto; }
