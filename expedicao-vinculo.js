@@ -80,6 +80,8 @@ function normalizarEntrega(entregaInfo) {
     const v = par[1] && typeof par[1] === 'object' ? par[1] : {};
     const data = diaDeValor(v.data);
     const novo = { data, transportadora: nomeT(v.transportadora, 60) };
+    const vol = v.volumes !== undefined ? v.volumes : v.volume; // a Entrega só traz volume se a planilha tiver a coluna; sem ela, nada muda
+    if (Vol.informado(vol)) novo.volumes = Vol.volume(vol);
     const ant = mapa.get(ped);
     if (!ant || (data && (!ant.data || data > ant.data))) mapa.set(ped, novo); // repetido: a data MAIS NOVA vence
   }
@@ -385,6 +387,7 @@ function planejarImportacao(o) {
   const saidas = o.saidasIndexadas || indexarSaidas(o.saidaPorDia);
   const agoraIso = (agora instanceof Date ? agora : new Date()).toISOString();
   const por = o.por || 'sistema', nome = o.nome || 'Planilha de Entrega', arquivo = o.arquivo || ORIGEM_IMPORTACAO;
+  const criar = o.criarEntradas === true; // só o bipe cria entrada no Recebimento; a Entrega só CRIA se isto for ligado de propósito (ENTREGA_ALIMENTA_RECEBIMENTO)
   const gerarId = o.gerarId || ((ped) => 'rx_' + ped + '_' + Date.now().toString(36) + '_' + Math.random().toString(16).slice(2, 8));
   const antes = o.diasAntes == null ? DIAS_ENTREGA : o.diasAntes; // sem limite para depois: pedido já recebido em QUALQUER dia posterior à data da Entrega não se duplica
   const porPedido = new Map();
@@ -396,9 +399,9 @@ function planejarImportacao(o) {
   const removidosPorPedido = new Map(); // pedidos que alguém desfez (em removidos): a Entrega não os recria
   const remDias = o.removidosPorDia || {};
   for (const dia of Object.keys(remDias)) for (const x of remDias[dia] || []) { if (!x || !x.pedido) continue; if (!removidosPorPedido.has(x.pedido)) removidosPorPedido.set(x.pedido, []); removidosPorPedido.get(x.pedido).push(dia); }
-  const r = { candidatos: 0, novos: 0, jaExistiam: 0, confirmados: 0, anteriores: 0, removidosIgnorados: 0, semInfoSC9: 0, porDia: [], porTransportadora: [], alteracoes: [] };
-  const alt = new Map(); // dia -> { dia, novas: [], confirmar: [] }
-  const doDia = (dia) => { if (!alt.has(dia)) alt.set(dia, { dia, novas: [], confirmar: [] }); return alt.get(dia); };
+  const r = { candidatos: 0, novos: 0, jaExistiam: 0, confirmados: 0, anteriores: 0, removidosIgnorados: 0, semInfoSC9: 0, naoBipados: 0, volumesPreenchidos: 0, porDia: [], porTransportadora: [], alteracoes: [] };
+  const alt = new Map(); // dia -> { dia, novas: [], confirmar: [], volume: [] }
+  const doDia = (dia) => { if (!alt.has(dia)) alt.set(dia, { dia, novas: [], confirmar: [], volume: [] }); return alt.get(dia); };
   const nDia = new Map(), nTransp = new Map();
   const pedidos = [...entrega.keys()].sort();
   for (const ped of pedidos) {
@@ -413,15 +416,20 @@ function planejarImportacao(o) {
       if (alvo) {
         r.confirmados++;
         doDia(alvo.dia).confirmar.push({ id: alvo.entry.id, pedido: ped, saiuEntrega: { em: agoraIso, por, nome, dataEntrega: D, transportadora: en.transportadora || null, arquivo } });
-      } else if (existentes.some((x) => !x.entry.saiuEntrega && x.dia > D)) r.anteriores++; // consta com saída ANTES de ser recebido: só sinaliza
+      }
+      if (en.volumes) { // volume que veio da base: só entra onde o volume é o '1 automático'; o que a pessoa digitou nunca é trocado
+        for (const x of existentes) if (Vol.automatico(x.entry)) { r.volumesPreenchidos++; doDia(x.dia).volume.push({ id: x.entry.id, pedido: ped, volumes: en.volumes, em: agoraIso, arquivo }); }
+      }
+      if (!alvo && existentes.some((x) => !x.entry.saiuEntrega && x.dia > D)) r.anteriores++; // consta com saída ANTES de ser recebido: só sinaliza
       continue;
     }
+    if (!criar) { r.naoBipados++; continue; } // pedido que ninguém bipou: fica FORA do Recebimento (continua só na base/controle do SC9)
     if ((removidosPorPedido.get(ped) || []).some((dia) => dia >= ini)) { r.removidosIgnorados++; continue; }
     const base = resolver(ped);
     const d = desceuDe(saidas, ped, D, o.fallbackSaida);
     const entry = {
       id: gerarId(ped), pedido: ped, recebidoPorUsuario: 'sistema', recebidoPorNome: 'Planilha de Entrega', recebidoEm: meioDiaSP(D), horaEstimada: true, origem: 'entrega',
-      semDadoSC9: !base, info: resumoDe(base), desceuNaHora: d ? 'ok' : 'sem_saida', volumes: Vol.PADRAO, volumeAuto: true, naoSaiHoje: null,
+      semDadoSC9: !base, info: resumoDe(base), desceuNaHora: d ? 'ok' : 'sem_saida', volumes: en.volumes || Vol.PADRAO, volumeAuto: !en.volumes, naoSaiHoje: null,
       saiuEntrega: { em: agoraIso, por, nome, dataEntrega: D, transportadora: en.transportadora || null, arquivo }, importadoEm: agoraIso
     };
     doDia(D).novas.push(entry);
@@ -432,15 +440,41 @@ function planejarImportacao(o) {
   }
   r.porDia = [...nDia].sort((a, b) => a[0].localeCompare(b[0])).map(([dia, novos]) => ({ dia, novos }));
   r.porTransportadora = [...nTransp].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'pt-BR')).map(([nome, novos]) => ({ nome, novos }));
-  r.alteracoes = [...alt.values()].filter((a) => a.novas.length || a.confirmar.length).sort((a, b) => a.dia.localeCompare(b.dia));
+  r.alteracoes = [...alt.values()].filter((a) => a.novas.length || a.confirmar.length || a.volume.length).sort((a, b) => a.dia.localeCompare(b.dia));
   return r;
 }
 // aplica um item de `alteracoes` sobre as entradas do dia (devolve nova lista; as novas entram DEPOIS das existentes; nada é apagado)
 function aplicarAlteracao(entries, a) {
   const conf = new Map(a.confirmar.map((c) => [c.id, c.saiuEntrega]));
-  const atuais = entries.map((e) => (conf.has(e.id) && !e.saiuEntrega ? { ...e, saiuEntrega: conf.get(e.id) } : e));
+  const vols = new Map((a.volume || []).map((c) => [c.id, c]));
+  const atuais = entries.map((e) => {
+    let n = e;
+    if (conf.has(e.id) && !e.saiuEntrega) n = { ...n, saiuEntrega: conf.get(e.id) };
+    const v = vols.get(e.id);
+    if (v && Vol.automatico(e)) n = { ...n, volumes: v.volumes, volumeAuto: false, volumeDaBase: { em: v.em, arquivo: v.arquivo } }; // substitui só o '1 automático'; volume digitado fica
+    return n;
+  });
   const ja = new Set(atuais.map((e) => e.id));
   return atuais.concat(a.novas.filter((n) => !ja.has(n.id)));
+}
+
+// ---------- entradas que a importação antiga criou a partir da Entrega ----------
+// Marca de origem: origem === 'entrega' (e importadoEm). O bipe real promove a entrada para origem 'bipe'. Nada é apagado: só deixam de aparecer na leitura do Recebimento.
+const ehImportadaDaEntrega = (e) => Boolean(e) && e.origem === 'entrega';
+const semImportadasDaEntrega = (entries) => (Array.isArray(entries) ? entries.filter((e) => !ehImportadaDaEntrega(e)) : []);
+// Para o administrador conferir o que existe: quantas entradas importadas (por dia) e quantas entradas bipadas tiveram a saída marcada pela Entrega.
+function resumoImportadas(porDia) {
+  const dias = []; let total = 0, bipadasConfirmadas = 0;
+  for (const dia of Object.keys(porDia || {}).sort()) {
+    let n = 0, c = 0;
+    for (const e of porDia[dia] || []) {
+      if (ehImportadaDaEntrega(e)) n++;
+      else if (e && e.saiuEntrega && (e.saiuEntrega.arquivo === ORIGEM_IMPORTACAO || e.saiuEntrega.por === 'sistema')) c++;
+    }
+    if (n || c) dias.push({ dia, importadas: n, bipadasConfirmadasPelaEntrega: c });
+    total += n; bipadasConfirmadas += c;
+  }
+  return { total, bipadasConfirmadas, dias };
 }
 
 // ---------- rastreio ----------
@@ -744,5 +778,6 @@ module.exports = {
   // 3 abas
   MAX_OBSERVACOES, MAX_TROCAS, MAX_IMPRESSOES, MAX_POD_HISTORICO, MAX_PLANILHA, MAX_TROCA_LOTE, POD_STATUS, POD_FOTO, SITUACOES_PLANILHA, chaveTransp, trocaAtual, idValido,
   acessoDe, validarObservacao, validarTroca, validarPod, aplicarObservacao, aplicarTroca, aplicarImpressao, aplicarPod,
+  ehImportadaDaEntrega, semImportadasDaEntrega, resumoImportadas,
   planilhaDoDia, gerarListaId, montarLista, intervaloEntregas, entregasPod
 };
