@@ -90,7 +90,7 @@ test('Excel/CSV da planilha: mesmas colunas, "Aguardando nota" onde falta a nota
   assert.equal(linhas.length, 1);
   const l = linhas[0];
   assert.equal(l[0], '25/11/2026'); assert.equal(l[1], '482387'); assert.equal(l[3], 'Aguardando nota'); assert.equal(l[4], 'Brasil'); assert.equal(l[6], 3); assert.equal(l[7], 'Frágil'); assert.equal(l[8], '10:00'); assert.equal(l[10], 'Na expedição');
-  assert.match(l[11], /Era Retira 4, saiu como Brasil/);
+  assert.match(l[11], /Era Retira 04, saiu como Brasil/);
   assert.equal(typeof X.baixarExcelPlanilha, 'function'); assert.equal(typeof X.baixarCsvPlanilha, 'function');
 });
 

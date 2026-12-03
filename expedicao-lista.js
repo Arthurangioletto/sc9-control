@@ -10,6 +10,16 @@
   // Nº da linha: 01, 02, 03... (mesma regra da tela: transportadoras.js). Sem o módulo, usa a mesma conta.
   const numeroOrdem = (i, total) => (root.SC9Transportadoras && root.SC9Transportadoras.numeroOrdem) ? root.SC9Transportadoras.numeroOrdem(i, total) : String(i).padStart(Math.max(2, String(total || 0).length), '0');
 
+  // Nome padrão da transportadora na hora de desenhar: lista guardada/recebida com o código ("5", "005", "10085", "Código 000007") sai com o NOME. Não altera o que veio.
+  let Transp = root.SC9Transportadoras || null;
+  if (!Transp && typeof require === 'function') { try { Transp = require('./transportadoras.js'); } catch (e) { Transp = null; } }
+  const nomeTr = (v) => { const n = Transp && Transp.nome ? Transp.nome(v) : String(v == null ? '' : v).trim(); return n || ''; };
+  const comNomes = (dados) => {
+    if (!dados || !Array.isArray(dados.grupos)) return dados;
+    const esc = dados.escopo && Array.isArray(dados.escopo.nomes) ? Object.assign({}, dados.escopo, { nomes: dados.escopo.nomes.map(nomeTr).filter(Boolean) }) : dados.escopo;
+    return Object.assign({}, dados, { escopo: esc, grupos: dados.grupos.map((g) => Object.assign({}, g, { transportadora: nomeTr(g && g.transportadora) })) });
+  };
+
   /* ---------- funções puras (testáveis sem navegador) ---------- */
   const ehDia = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d || ''));
   const dmy = (d) => (ehDia(d) ? d.slice(8, 10) + '/' + d.slice(5, 7) + '/' + d.slice(0, 4) : '');
@@ -20,7 +30,7 @@
   const textoVolumes = (v) => (v == null || v === '' ? '' : String(v));
   const slug = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'transportadora';
   // Nome sugerido ao salvar em PDF: "Lista de saida - retira-3 - 2026-11-25"
-  const nomeDocumento = (dados, grupo) => 'Lista de saida - ' + slug(grupo && grupo.transportadora) + ' - ' + String((dados && dados.dia) || '');
+  const nomeDocumento = (dados, grupo) => 'Lista de saida - ' + slug(nomeTr(grupo && grupo.transportadora)) + ' - ' + String((dados && dados.dia) || '');
   const totaisGrupo = (g) => {
     const linhas = (g && g.linhas) || [];
     return { pedidos: g && g.totalPedidos != null ? g.totalPedidos : linhas.length, volumes: g && g.totalVolumes != null ? g.totalVolumes : linhas.reduce((a, l) => a + (Number(l.volumes) || 0), 0), semNota: linhas.filter((l) => l.aguardandoNota || !l.nf).length };
@@ -30,7 +40,7 @@
     const e = dados && dados.escopo;
     if (!e) return '';
     if (e.tipo === 'marcados') return plural(e.pedidos, 'pedido marcado', 'pedidos marcados');
-    const nomes = (e.nomes || []).filter(Boolean);
+    const nomes = (e.nomes || []).map(nomeTr).filter(Boolean);
     if (compacto && nomes.length > 3) return plural(nomes.length, 'transportadora', 'transportadoras') + ' (lista completa no resumo)';
     return nomes.length ? 'Transportadoras: ' + nomes.join(', ') : '';
   }
@@ -113,8 +123,9 @@
     f.append(cab, sub, tab, el('p', 'lista-obs', 'Cada transportadora tem a sua folha, com a numeração começando em 01 e espaço para assinatura.'));
     return f;
   }
-  function montar(dados) {
-    validar(dados);
+  function montar(dadosOriginais) {
+    validar(dadosOriginais);
+    const dados = comNomes(dadosOriginais);
     const raiz = el('div', 'lista-impressao', null, { id: ID_RAIZ, 'aria-hidden': 'true' });
     if (dados.grupos.length > 1) raiz.append(resumo(dados));
     for (const g of dados.grupos) raiz.append(folha(dados, g));
@@ -138,7 +149,8 @@
     root.document.body.classList.add('imprimindo-lista');
     return raiz;
   }
-  function imprimir(dados) {
+  function imprimir(dadosOriginais) {
+    const dados = comNomes(dadosOriginais) || dadosOriginais;
     const raiz = preparar(dados);
     const tituloAntes = root.document.title;
     root.document.title = nomeDocumento(dados, dados.grupos.length === 1 ? dados.grupos[0] : { transportadora: 'varias-transportadoras' });
@@ -148,7 +160,7 @@
     return new Promise((ok) => root.setTimeout(() => { try { root.print(); } finally { ok(raiz); } }, 60));
   }
 
-  const api = { montar, textoFiltro, numeroOrdem, preparar, imprimir, limpar, ehDia, dmy, diaLongo, plural, slug, nomeDocumento, totaisGrupo, validar, ID_RAIZ };
+  const api = { comNomes, montar, textoFiltro, numeroOrdem, preparar, imprimir, limpar, ehDia, dmy, diaLongo, plural, slug, nomeDocumento, totaisGrupo, validar, ID_RAIZ };
   root.SC9ExpedicaoLista = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

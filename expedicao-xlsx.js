@@ -8,6 +8,12 @@
   const DIAS = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
   const FUSO = 'America/Sao_Paulo';
 
+  // Transportadora sempre pelo NOME padrão (linha guardada/recebida com "5", "005", "Código 000007" sai como "Retira 02"/"Retira 04"); não altera o original.
+  let Transp = root.SC9Transportadoras || null;
+  if (!Transp && typeof require === 'function') { try { Transp = require('./transportadoras.js'); } catch (e) { Transp = null; } }
+  const nomeTr = (v) => (Transp && Transp.nome ? Transp.nome(v) : String(v == null ? '' : v).trim());
+  const comNome = (l) => (l && typeof l === 'object' ? Object.assign({}, l, { transportadora: nomeTr(l.transportadora), transportadoraOriginal: l.transportadoraOriginal ? nomeTr(l.transportadoraOriginal) : l.transportadoraOriginal, saiuEntrega: l.saiuEntrega && l.saiuEntrega.transportadora ? Object.assign({}, l.saiuEntrega, { transportadora: nomeTr(l.saiuEntrega.transportadora) }) : l.saiuEntrega }) : l);
+
   const dmy = (d) => (d && /^\d{4}-\d{2}-\d{2}/.test(d) ? d.slice(8, 10) + '/' + d.slice(5, 7) + '/' + d.slice(0, 4) : '');
   const hora = (iso) => (iso ? new Date(iso).toLocaleTimeString('pt-BR', { timeZone: FUSO, hour: '2-digit', minute: '2-digit' }) : '');
   const diaIso = (iso) => (iso ? new Date(iso).toLocaleDateString('sv-SE', { timeZone: FUSO }) : '');
@@ -17,14 +23,15 @@
   const situacaoTexto = (l) => (SITUACAO[l.situacao] || l.situacao || '') + (l.motivo && l.situacao === 'nao_sai_hoje' ? ': ' + l.motivo : '');
   const porTransportadora = (linhas) => {
     const m = new Map();
-    for (const l of linhas) { const k = l.transportadora || 'Sem transportadora'; if (!m.has(k)) m.set(k, []); m.get(k).push(l); }
+    for (const l0 of linhas) { const l = comNome(l0), k = l.transportadora || 'Sem transportadora'; if (!m.has(k)) m.set(k, []); m.get(k).push(l); }
     return Array.from(m.entries()).sort((a, b) => a[0].localeCompare(b[0], 'pt-BR'));
   };
   const ordenar = (a, b) => (a.dia === b.dia ? String(a.pedido).localeCompare(String(b.pedido), 'pt-BR', { numeric: true }) : a.dia < b.dia ? -1 : 1);
 
   /* ---------- CSV: uma linha por pedido, todas as colunas ---------- */
   const CAB_CSV = ['Dia', 'Pedido', 'Nota', 'Cliente', 'Transportadora', 'Volumes', 'Recebido em', 'Data de saída', 'Situação', 'Rastreio (código)', 'Rastreio (link)', 'Armazém'];
-  function linhasCsv(linhas) {
+  function linhasCsv(linhas0) {
+    const linhas = (linhas0 || []).map(comNome);
     return linhas.slice().sort((a, b) => (a.transportadora || '').localeCompare(b.transportadora || '', 'pt-BR') || ordenar(a, b)).map((l) => [dmy(l.dia), l.pedido, l.nf || 'Aguardando nota', l.cliente || '', l.transportadora || '', l.volumes == null ? '' : l.volumes, dataHoraReceb(l), dataSaida(l), situacaoTexto(l), l.rastreioCodigo || '', l.rastreioLink || '', l.armazem || '']);
   }
 
@@ -113,7 +120,8 @@
   const CAB_PLAN = ['Data', 'Pedido', 'Cliente', 'Nota Fiscal', 'Transportadora', 'Armazém', 'Volumes', 'Observação', 'Bipado às', 'Bipado por', 'Situação', 'Troca de transportadora', 'Impressa às'];
   const dataPlan = (l) => dmy(String(l.data || l.dia || '').slice(0, 10));
   const trocaTxt = (l) => (l.trocada ? 'Era ' + (l.transportadoraOriginal || '') + ', saiu como ' + (l.transportadora || '') : '');
-  function linhasPlanilha(linhas) {
+  function linhasPlanilha(linhas0) {
+    const linhas = (linhas0 || []).map(comNome);
     return linhas.map((l) => [dataPlan(l), l.pedido, l.cliente || '', l.nf || 'Aguardando nota', l.transportadora || '', l.armazem || '', l.volumes == null ? '' : Number(l.volumes), l.observacao || '', hora(l.bipadoEm), l.bipadoPor || '', l.saiuEntrega ? 'Saiu' : 'Na expedição', trocaTxt(l), hora(l.impressoEm)]);
   }
   async function gerarPlanilha(ExcelJS, dados, opcoes) {

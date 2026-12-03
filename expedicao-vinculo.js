@@ -120,10 +120,10 @@ function visaoEntrada(entry, base) {
   }
   if (info && info.transportadora) info = { ...info, transportadora: nomeT(info.transportadora, 60) }; // sempre o NOME (dado antigo pode ter ficado com o código)
   if (extra.transportadoraOriginal) extra.transportadoraOriginal = nomeT(extra.transportadoraOriginal, 60);
-  return { ...entry, info, semDadoSC9: semDado, aguardandoNota: vazio(info && info.nf), ...extra };
+  return { ...Transp.entradaComNome(entry), info, semDadoSC9: semDado, aguardandoNota: vazio(info && info.nf), ...extra }; // histórico (trocas, impressões, saída da Entrega) também sai com o NOME
 }
 // Reconciliação para GRAVAR: completa info das entradas com o SC9 atual. Devolve { entries, mudou, preenchidos }.
-function reconciliarInfo(entries, resolver, agoraIso) {
+function reconciliarInfo(entries, resolver, agoraIso, baseEm) {
   let mudou = false, preenchidos = 0;
   const saida = entries.map((e) => {
     if (!e || !e.pedido) return e;
@@ -135,6 +135,7 @@ function reconciliarInfo(entries, resolver, agoraIso) {
     const novo = { ...e, info: m.info };
     if (resolveu) { novo.semDadoSC9 = false; novo.resolvidoEm = agoraIso; }
     if (m.campos.length) novo.infoAtualizadaEm = agoraIso;
+    if (m.campos.includes('nf')) novo.notaDoSC9 = { em: agoraIso, base: baseEm || null }; // de onde veio a nota: o SC9 carregado (a nota que já existia nunca é trocada: mesclarInfo só preenche o que está vazio)
     return novo;
   });
   return { entries: mudou ? saida : entries, mudou, preenchidos };
@@ -586,10 +587,10 @@ function linhaPlanilha(e, base, dia) {
   const troca = trocaAtual(e);
   const tr = nomeT(info.transportadora, 60);
   return {
-    id: e.id || '', pedido: e.pedido, data: dia, nf: texto(info.nf, 20), aguardandoNota: v.aguardandoNota, cliente: texto(info.cliente, 80), armazem: texto(info.armazem, 40),
+    id: e.id || '', pedido: e.pedido, data: dia, nf: texto(info.nf, 20), aguardandoNota: v.aguardandoNota, notaDoSC9: e.notaDoSC9 && e.notaDoSC9.em && texto(info.nf, 20) ? { em: e.notaDoSC9.em, base: e.notaDoSC9.base || null } : null, cliente: texto(info.cliente, 80), armazem: texto(info.armazem, 40),
     transportadora: tr, transportadoraOriginal: troca ? nomeT(v.transportadoraOriginal, 60) : tr, trocada: Boolean(troca && v.trocada),
     troca: troca ? { de: nomeT(troca.de, 60), para: nomeT(troca.para, 60), motivo: texto(troca.motivo, 200), por: troca.por || '', nome: troca.nome || '', em: troca.em || '' } : null,
-    trocas: Array.isArray(e.trocas) ? e.trocas : (troca ? [troca] : []),
+    trocas: (Array.isArray(e.trocas) ? e.trocas : (troca ? [troca] : [])).map((t) => Transp.comNome(t, ['de', 'para'])),
     volumes: volumeDe(e), observacao: ultimaObs(e), observacoes: Array.isArray(e.observacoes) ? e.observacoes : [],
     bipadoEm: e.recebidoEm || null, bipadoPor: texto(e.recebidoPorNome || e.recebidoPorUsuario, 60), origem: e.origem === 'entrega' ? 'entrega' : 'bipe', horaEstimada: e.horaEstimada === true,
     situacao: e.saiuEntrega ? 'saiu' : e.naoSaiHoje ? 'nao_sai_hoje' : 'recebido',

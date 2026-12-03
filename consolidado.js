@@ -29,8 +29,12 @@
   const temEntrega = (m, k) => !!m && (typeof m.has === 'function' ? m.has(k) : Object.prototype.hasOwnProperty.call(m, k));
 
   function nomeTransportadora(codigo) {
-    const c = String(codigo == null ? '' : codigo).trim().replace(/\.0$/, '').replace(/^0+(?=\d)/, '');
+    let c = String(codigo == null ? '' : codigo).trim().replace(/\.0$/, '').replace(/^0+(?=\d)/, '');
     if (!c) return '';
+    // texto antigo "Código 000007" / "Cód. 7": volta ao código (nunca "Código Código ..."); nome já escrito ("Retira 02") fica como está
+    const leg = /^c[oó]d(?:igo)?\.?\s*:?\s*(\d+)$/i.exec(c);
+    if (leg) c = leg[1].replace(/^0+(?=\d)/, '');
+    else if (!/^\d+$/.test(c)) return c;
     return TRANSPORTADORAS[c] || 'Código ' + c;
   }
 

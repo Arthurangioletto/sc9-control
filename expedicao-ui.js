@@ -161,13 +161,25 @@
 
   /* ---------- rede ---------- */
   const qs = (o) => Object.entries(o).filter(([, v]) => v !== '' && v != null).map(([k, v]) => encodeURIComponent(k) + '=' + encodeURIComponent(v)).join('&');
+  // Tudo que vem do servidor com transportadora passa pelo NOME padrão (dado antigo "5", "005", "Código 000007" aparece como "Retira 02", "Retira 04"); só na tela, nada é regravado.
+  const CAMPOS_TR = { transportadora: 1, transportadoraOriginal: 1, transportadoraEntrega: 1 };
+  function nomear(v, chave, pai) {
+    if (Array.isArray(v)) return v.map((x) => (typeof x === 'string' && (chave === 'transportadoras') ? (T.nome(x) || x) : nomear(x, chave, pai)));
+    if (v && typeof v === 'object') { const r = {}; for (const k of Object.keys(v)) r[k] = nomear(v[k], k, chave); return r; }
+    if (typeof v === 'string' && v) {
+      if (CAMPOS_TR[chave]) return T.nome(v) || v;
+      if (chave === 'nome' && (pai === 'transportadoras' || pai === 'porTransportadora')) return T.nome(v) || v;
+      if ((chave === 'de' || chave === 'para') && (pai === 'troca' || pai === 'trocas' || pai === 'transportadoraSaiu')) return T.nome(v) || v;
+    }
+    return v;
+  }
   async function api(caminho, opc) {
     const o = opc || {};
     const r = await root.fetch(caminho, { method: o.method || 'GET', cache: 'no-store', credentials: 'same-origin', headers: CAB, body: o.corpo ? JSON.stringify(o.corpo) : undefined });
     const j = await r.json().catch(() => ({}));
     if (r.status === 401) { const e = new Error(j.error || 'Entre para continuar.'); e.auth = true; throw e; }
     if (!r.ok) { const e = new Error(j.error || 'Não consegui falar com o servidor. Tente de novo.'); e.status = r.status; e.dados = j; throw e; }
-    return j;
+    return nomear(j, '', '');
   }
   function seSessaoCaiu(e) { if (e && e.auth) { estado.sessao = { authed: false, pode: false }; estado.acesso = null; estado.painel = null; estado.pedidos = null; ui.montada = false; desenhar(); return true; } return false; }
 
@@ -534,7 +546,7 @@
   }
   const celula = (rot, ...f) => h('td', { 'data-label': rot }, ...f);
   function celNota(l) {
-    return l.nf ? h('b', { class: 'nf num', text: l.nf }) : h('span', { class: 'aguarda', title: 'A nota só aparece depois que o SC9 é carregado de novo.' }, ic('relogio'), 'Aguardando nota');
+    return l.nf ? h('b', { class: 'nf num', text: l.nf }) : h('span', { class: 'aguarda', title: 'Sem nota por enquanto. Quando o SC9 for carregado de novo com a nota deste pedido, ela aparece aqui sozinha.' }, ic('relogio'), 'Aguardando nota');
   }
   function celDesceu(l) {
     if (!l.desceuEm) return h('span', { class: 'mudo peq', text: l.situacao === 'saiu_sem_recebimento' || l.origem === 'entrega' ? 'Sem registro do estoque' : '—' });
@@ -894,7 +906,7 @@
   function fatoG(icone, rotulo, conteudo, classe) { return h('div', { class: 'fato-g ' + (classe || '') }, h('span', { class: 'fg-ic' }, ic(icone)), h('div', { class: 'fg-corpo' }, h('span', { class: 'fg-rot', text: rotulo }), conteudo)); }
   const valorG = (texto, classe) => h('b', { class: 'fg-val ' + (classe || ''), text: texto });
   function chipNota(nf, grande) {
-    return nf ? h('b', { class: 'fg-val num', text: nf }) : h('span', { class: 'chip-aguarda' + (grande ? ' grande' : ''), title: 'A nota só aparece depois que o SC9 é carregado de novo.' }, ic('relogio'), 'Aguardando nota');
+    return nf ? h('b', { class: 'fg-val num', text: nf }) : h('span', { class: 'chip-aguarda' + (grande ? ' grande' : ''), title: 'Sem nota por enquanto. Quando o SC9 for carregado de novo com a nota deste pedido, ela aparece aqui sozinha.' }, ic('relogio'), 'Aguardando nota');
   }
   function blocoDesceu(c, consulta) {
     if (!c.desceuEm) return fatoG('descer', 'Desceu do estoque', [valorG('Ainda não desceu pelo estoque', 'suave'), h('span', { class: 'fg-sub tom-suave', text: 'Foi recebido mesmo assim.' })], 'dois-terco suave');
@@ -1071,7 +1083,7 @@
   function aposFiltro() { podarSelecao(); renderPlanChips(); renderPlanTabela(); renderPlanBarra(); }
 
   /* --- tabela --- */
-  function celNotaPlan(l) { return l.nf ? h('b', { class: 'nf num', text: l.nf }) : h('span', { class: 'chip-aguarda', title: 'A nota só aparece depois que o SC9 é carregado de novo.' }, ic('relogio'), 'Aguardando nota'); }
+  function celNotaPlan(l) { return l.nf ? h('b', { class: 'nf num', text: l.nf, title: l.notaDoSC9 && l.notaDoSC9.em ? 'Nota trazida do SC9 em ' + C.curta(l.notaDoSC9.em) + ' ' + C.horaBR(l.notaDoSC9.em) : null }) : h('span', { class: 'chip-aguarda', title: 'Sem nota por enquanto. Quando o SC9 for carregado de novo com a nota deste pedido, ela aparece aqui sozinha.' }, ic('relogio'), 'Aguardando nota'); }
   function celTranspPlan(l) {
     return [h('b', { class: 'tr-efetiva', text: nomeTr(l.transportadora) }),
       l.trocada ? h('span', { class: 'selo-troca', title: 'Era ' + (l.transportadoraOriginal || '—') + ' e saiu como ' + (l.transportadora || '—') + (motivoTroca(l) ? '. Motivo: ' + motivoTroca(l) : '. Toque no lápis da observação para ver o histórico.') }, ic('troca'), 'era ' + (l.transportadoraOriginal || '—') + ' → ' + (l.transportadora || '—')) : null,
