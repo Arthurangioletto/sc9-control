@@ -1911,7 +1911,12 @@ async function saidaDoPedido(ped) { // registro da Saída p/ Expedição (só le
   for (const dia of (await diasRecentesPrimeiro(diaSP())).slice(0, 45)) { const dd = await saidaCarregar(dia); const e = dd.entries.find((x) => x.pedido === ped); if (e) return e; }
   return null;
 }
-const erros = () => errosMod || (errosMod = require("./erros-servidor.js")({ alterarPerfilQualidade: (a) => acessosQualidade().alterarPerfil(a), getSession, sendJson, erroPublico, loadSnapshot, objLoad, objSave, objLoadParaGravar, comFila, readJsonBody, limite: limiteVendedoras, carregarUsuarios, alterarUsuarios, saidaDoPedido }));
+async function saidasDoPeriodo(de, ate) { // Saída p/ Expedição no período: pedido -> primeira saída (ISO). Só leitura, dias em memória. Prova de que o pedido foi conferido e desceu quando o SC9 ainda não reflete.
+  const achadas = new Map(), dias = (await saidaDiasCarregar()).filter((x) => x >= de && x <= ate).sort();
+  for (const dia of dias) for (const e of (await saidaCarregar(dia)).entries) { const p = normalizarPedido(e && e.pedido); if (p && e.registradoEm && (!achadas.has(p) || e.registradoEm < achadas.get(p))) achadas.set(p, e.registradoEm); }
+  return achadas;
+}
+const erros = () => errosMod || (errosMod = require("./erros-servidor.js")({ alterarPerfilQualidade: (a) => acessosQualidade().alterarPerfil(a), getSession, sendJson, erroPublico, loadSnapshot, objLoad, objSave, objLoadParaGravar, comFila, readJsonBody, limite: limiteVendedoras, carregarUsuarios, alterarUsuarios, saidaDoPedido, saidasDoPeriodo, saidaDiasCarregar }));
 // Distribuição de pedidos por separador (rotas /api/distribuicao/*): módulo próprio (distribuicao-servidor.js), carregado só quando alguém usa. Perfil "distribuicao" (ou administrador).
 let distribuicaoMod = null;
 const distribuicao = () => distribuicaoMod || (distribuicaoMod = require("./distribuicao-servidor.js")({

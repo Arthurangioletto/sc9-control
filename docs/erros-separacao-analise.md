@@ -66,7 +66,7 @@ Pedidos: mediana de 3 linhas, 90% até 27 linhas, máximo 150 linhas; um pedido 
 ## 5. Parecer: o que medir nas 2 primeiras semanas, vieses e a aba Distribuição
 
 **O que olhar**
-1. **Cobertura** antes de qualquer taxa. Se menos da metade dos pedidos separados está sendo conferida na aba, a taxa não representa o todo (o painel avisa).
+1. ~~Cobertura~~ (substituída, ver seção 9): a taxa agora é sobre todos os pedidos conferidos no SC9; olhe **Qualidade do dado** antes de qualquer taxa.
 2. **Tipos de erro** e **Pareto por produto e lote**: mostram se o problema é de pessoa, de produto parecido, de lote ou de endereço. Em duas semanas isso costuma ser mais útil que o ranking.
 3. Taxa de **linhas** e **peças por 1.000**: comparam pedido grande e pequeno. A taxa de pedidos sozinha castiga quem pega pedidos grandes.
 4. **Não ranquear** ninguém com menos de 30 pedidos (padrão). Em 2 semanas, com ~10 pedidos conferidos por dia por separador, o ranking passa a existir na 2ª semana.
@@ -135,3 +135,35 @@ Tela dentro da Conferência de erros, rota `GET /api/desempenho/painel` (`desemp
 * **Índice de produtividade** = 100 × média dos componentes (média diária ÷ referência) de pedidos, linhas e peças; referência = média do top 3 de cada métrica (mesma regra da capacidade da Distribuição; mínimo de 3 dias trabalhados).
 * **Desempenho** = (1 − p) × produtividade + p × índice de qualidade, p padrão 30% (0 a 50%). A qualidade vem da taxa de erro desta medição e só entra com amostra mínima (30 pedidos; abaixo de 100, aviso de amostra pequena); sem amostra, só produtividade.
 * Fórmula visível na tela, ranking com detalhe por dia e exportação CSV, tudo restrito ao administrador.
+
+## 9. Nova definição do denominador (regra do líder, 02/12/2026 12:54)
+
+Só se lança erro na aba; pedido sem erro segue para a Saída p/ Expedição e não é lançado. A primeira versão usava como universo os pedidos concluídos na própria aba, o que inflava a taxa de erro (os pedidos sem lançamento ficavam fora da base) e fazia a "cobertura" parecer baixa. O reforço do líder: "só 3 pedidos foram conferidos, mas às vezes o cara errou e separou 50"; por isso o painel passou a comparar sobre **todos** os pedidos.
+
+| Peça | Antes | Agora |
+|---|---|---|
+| Denominador (pedidos, linhas, peças) | pedidos concluídos na aba | **todo pedido conferido no período segundo o SC9** (todas as linhas com `confEnd` ou conferente preenchido, critério do `rastreio.js`); dia = fim da conferência. Sem reflexo no SC9, vale a **Saída p/ Expedição** (dia da saída) |
+| Numerador | erros registrados | erros lançados cujo pedido está nesse universo (a linha do erro é casada com a linha do SC9 por nº da linha + produto, ou produto + lote) |
+| Atribuição do erro | separador gravado no registro | **separador (e conferente) da linha no SC9**: o numerador é sempre parte do denominador do mesmo separador |
+| Conferente | quem lançou | conferente do SC9 da linha |
+| Cobertura | conferidos na aba ÷ separados | **Qualidade do dado**: pedidos conferidos sem separador/conferente, pedidos via Saída, bloqueados fora, **erros lançados fora do SC9** (pendência) |
+| Bloqueio crédito/estoque | fora (o parser descarta as linhas) | fora; o pedido que tem bloqueio sai inteiro (mesma regra do desempenho por separador) |
+| Armazém | filtro livre | filtro livre no painel; o Desempenho por separador usa só Cambuci (regra do módulo de capacidade) |
+| Média por dia | não havia | pedidos, erros e linhas por dia trabalhado (dia com conferência), para a equipe, cada separador e cada conferente |
+| Período padrão | últimos 30 dias | todos os dias de conferência do SC9 carregado (até 366 dias); a tela mostra o período e a data/hora da carga |
+| Tela do conferente | "Conferido sem erros" / "Conferido com N erro(s)" | só "Registrar N erro(s)"; o servidor ainda aceita `sem_erros` (compatibilidade) |
+
+Registros antigos (`sem_erros` e `com_erros`) **não são reescritos**: os `com_erros` seguem como numerador quando o pedido está no SC9; os `sem_erros` são só informação (contador em Qualidade do dado). Funções antigas (`montarPainel`, `baseSeparados`, `contarSeparados`, `cobertura`) continuam no código, sem uso pelo painel.
+
+### Campos do SC9 usados (já lidos pelo parser; parser e `bundle.js` intactos)
+`pedido`, `armazem`, `produto`, `lote`, `qt` (peças), `separador`, `conferente`, `pickEnd`, `confEnd`, mais `bloqueioPorPedido`. Conferido = todas as linhas com `confEnd` ou `conferente` (nome real, não "0"). O dia vem do maior `confEnd` (fallback: dia da saída, depois do fim do pick).
+
+### Comparativo para o líder
+Tabela lado a lado (separador, conferente, dia, semana e mês), barras taxa × meta × média da equipe, diferença para a média em pontos percentuais, leitura automática por linha e ordenação alternável. Regras para não induzir erro: **amostra pequena (menos de 30 pedidos) sempre depois dos demais, em cinza e sem posição**, com "não concluir" na leitura; o intervalo aparece como "entre x% e y%". Cenários de teste: separou 50 e 1 com erro (2,0%, entre 0,4% e 10,5%, dentro da meta de pedidos) e separou 3 com 1 erro (33,3%, entre 6,1% e 79,2%, amostra pequena). Por conferente o erro é do separador: a coluna mostra em quantos pedidos conferidos pela pessoa houve erro, não é nota do conferente. Exportação CSV com seção "Como ler".
+
+### Parecer atualizado
+* A taxa agora é comparável com a demanda real: cobertura deixou de ser o ponto de atenção; **a disciplina de lançar todo erro** é que passa a mandar. Se o erro não é lançado, ele não existe na conta (viés para menos). Vale reforçar com os conferentes e conferir por amostragem (ex.: devoluções por erro de separação que chegam depois entram por **ajuste**).
+* Acompanhe **Qualidade do dado** nas 2 primeiras semanas: pedidos sem separador no SC9 (~16%) e erros lançados fora do SC9 (pendências) mostram quando a carga do SC9 está atrasada ou o número do pedido foi digitado errado.
+* Viés restante: pedido conferido sem lançamento conta como sem erro mesmo quando o conferente não conferiu direito; o conferente com mais rigor "acha" mais erros.
+* Ligação com a Distribuição inalterada (separador designado é só informação).
+

@@ -12,7 +12,7 @@
   const est = {
     sessao: null, eu: null, aba: 'conferir', login: { usuario: '', senha: '', erro: '', entrando: false },
     pedido: '', vista: null, marcas: new Map(), buscando: false, erro: '', concluido: null, modoAjuste: false, justificativa: '', enviando: false, aceitaSemPick: false,
-    painel: { f: { de: '', ate: '', armazem: '', separador: '', conferente: '' }, dados: null, lista: null, erro: '', carregando: false, periodo: 'dia' },
+    painel: { f: { de: '', ate: '', armazem: '', separador: '', conferente: '' }, dados: null, lista: null, erro: '', carregando: false, periodo: 'dia', comp: { dim: 'separador', ordem: 'posicao' } },
     config: null, acessos: null, cfgErro: '', cfgOk: ''
   };
   let inputPedido = null; // o campo de bipagem é criado uma vez e reaproveitado a cada desenho (não perde o foco nem o texto)
@@ -87,8 +87,8 @@
 
   async function concluir(resultado) {
     const v = est.vista, n = totalErros();
-    const texto = resultado === 'sem_erros' ? 'Concluir a conferência do pedido ' + v.pedido.pedido + ' como CONFERIDO SEM ERROS?' : 'Concluir a conferência do pedido ' + v.pedido.pedido + ' com ' + n + (n === 1 ? ' erro' : ' erros') + ' em ' + linhasComMarca() + (linhasComMarca() === 1 ? ' linha' : ' linhas') + '?';
-    if (!(await confirmar('Concluir conferência', texto + ' Depois de concluída ela não pode ser alterada: só é possível registrar um ajuste, com justificativa.', resultado === 'sem_erros' ? 'Conferido sem erros' : 'Conferido com ' + n + (n === 1 ? ' erro' : ' erros'), resultado !== 'sem_erros'))) return;
+    const texto = resultado === 'sem_erros' ? 'Registrar o pedido ' + v.pedido.pedido + ' como CONFERIDO SEM ERROS?' : 'Registrar o erro do pedido ' + v.pedido.pedido + ': ' + n + (n === 1 ? ' erro' : ' erros') + ' em ' + linhasComMarca() + (linhasComMarca() === 1 ? ' linha' : ' linhas') + '?';
+    if (!(await confirmar('Registrar erro', texto + ' Depois de registrado ele não pode ser alterado: só é possível registrar um ajuste, com justificativa.', resultado === 'sem_erros' ? 'Conferido sem erros' : 'Registrar ' + n + (n === 1 ? ' erro' : ' erros'), resultado !== 'sem_erros'))) return;
     est.enviando = true; est.erro = ''; desenhar();
     try {
       const r = await api('/api/erros/registrar', { pedido: v.pedido.pedido, resultado, marcacoes: marcacoes(), assinatura: v.assinatura, aceitaSemPick: est.aceitaSemPick });
@@ -185,7 +185,7 @@
     const p = v.pedido, ja = v.estado === 'ja_conferido';
     return h('section', { class: 'card er-cab', 'aria-label': 'Dados do pedido' },
       h('div', { class: 'er-cab-topo' }, h('h2', { text: 'Pedido ' + p.pedido }), h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' },
-        ja ? C.selo(v.registro.resultado === 'com_erros' ? 'Conferido com erros' : 'Conferido sem erros', v.registro.resultado === 'com_erros' ? 'vermelho' : 'verde') : C.selo('Aguardando conferência', 'azul'),
+        ja ? C.selo(v.registro.resultado === 'com_erros' ? 'Erro registrado' : 'Conferido sem erros (registro antigo)', v.registro.resultado === 'com_erros' ? 'vermelho' : 'verde') : C.selo('Sem erro lançado', 'azul'),
         v.desceu ? C.selo('Desceu para a expedição', 'verde') : C.selo('Ainda não desceu', 'cinza'))),
       h('div', { class: 'er-fatos' },
         fato('Cliente', p.cliente), fato('Armazém', p.armazens.join(', ')), fato('Linhas', String(p.totalLinhas)), fato('Peças', int(p.totalPecas)),
@@ -202,18 +202,18 @@
   function barraAcoes(v) {
     const n = totalErros(), semPick = v.pedido.achado && !v.pedido.separado;
     return h('div', { class: 'er-acoes', role: 'group', 'aria-label': 'Concluir conferência' },
-      h('div', null, h('div', { class: 'er-resumo' }, n ? h('span', null, h('b', { text: String(n) }), ' ' + (n === 1 ? 'erro marcado' : 'erros marcados') + ' em ' + linhasComMarca() + (linhasComMarca() === 1 ? ' linha' : ' linhas')) : 'Nenhum erro marcado'),
+      h('div', null, h('div', { class: 'er-resumo' }, n ? h('span', null, h('b', { text: String(n) }), ' ' + (n === 1 ? 'erro marcado' : 'erros marcados') + ' em ' + linhasComMarca() + (linhasComMarca() === 1 ? ' linha' : ' linhas')) : 'Marque o item com erro para registrar'),
         semPick ? h('label', { style: 'display:flex;gap:8px;align-items:center;margin-top:6px;font-size:13px;font-weight:600' }, h('input', { type: 'checkbox', checked: est.aceitaSemPick || null, onchange: (ev) => { est.aceitaSemPick = ev.target.checked; desenhar(); } }), 'Registrar mesmo sem o fim do pick no SC9') : null),
       h('div', { class: 'grupo' },
-        h('button', { class: 'btn verde', type: 'button', disabled: n > 0 || est.enviando || (semPick && !est.aceitaSemPick) || null, onclick: () => concluir('sem_erros') }, ic('okCirculo'), 'Conferido sem erros'),
-        h('button', { class: 'btn primario', type: 'button', disabled: n === 0 || est.enviando || (semPick && !est.aceitaSemPick) || null, onclick: () => concluir('com_erros') }, ic('alerta'), n ? 'Conferido com ' + n + (n === 1 ? ' erro' : ' erros') : 'Conferido com erros')));
+        h('button', { class: 'btn primario', type: 'button', disabled: n === 0 || est.enviando || (semPick && !est.aceitaSemPick) || null, onclick: () => concluir('com_erros') }, ic('alerta'), n ? 'Registrar ' + n + (n === 1 ? ' erro' : ' erros') : 'Registrar erro')),
+      h('p', { class: 'er-nota', style: 'flex-basis:100%;margin:0', text: 'Só lance quando houver erro. Pedidos sem erro seguem normalmente para a Saída p/ Expedição e entram na conta automaticamente.' }));
   }
   function cartaoRegistro(v) {
     const r = v.registro, erros = r.linhas.reduce((s, l) => s + (l.erros || []).length, 0);
     const pode = v.permissoes.ajustar;
     return h('section', { class: 'card er-registro', 'aria-label': 'Registro da conferência' },
       h('h3', { text: 'Registro da conferência' }),
-      h('p', { text: 'Conferido por ' + (r.conferente.nome || r.conferente.usuario) + ' em ' + C.dataBR(r.em) + ' às ' + C.horaBR(r.em) + ' · ' + (r.resultado === 'com_erros' ? erros + (erros === 1 ? ' erro' : ' erros') : 'sem erros') + (r.ajustes ? ' (com ' + r.ajustes + (r.ajustes === 1 ? ' ajuste' : ' ajustes') + ')' : '') + '. O registro original não pode ser alterado.' }),
+      h('p', { text: 'Conferido por ' + (r.conferente.nome || r.conferente.usuario) + ' em ' + C.dataBR(r.em) + ' às ' + C.horaBR(r.em) + ' · ' + (r.resultado === 'com_erros' ? erros + (erros === 1 ? ' erro' : ' erros') : 'sem erros (registro antigo)') + (r.ajustes ? ' (com ' + r.ajustes + (r.ajustes === 1 ? ' ajuste' : ' ajustes') + ')' : '') + '. O registro original não pode ser alterado.' }),
       r.historicoAjustes && r.historicoAjustes.length ? h('ul', { class: 'er-ajustes', 'aria-label': 'Ajustes feitos' }, r.historicoAjustes.map((a) => h('li', null, h('b', { text: (a.tipo === 'complemento' ? 'Complemento' : 'Retificação') + ' · ' + a.por + ' · ' + C.dataBR(a.em) + ' às ' + C.horaBR(a.em) }), a.justificativa))) : null,
       pode && !est.modoAjuste ? h('div', null, h('button', { class: 'btn', type: 'button', onclick: () => { est.modoAjuste = true; est.marcas = new Map(r.linhas.filter((l) => (l.erros || []).length).map((l) => [l.n, l.erros.map((e) => Object.assign({}, e))])); desenhar(); } }, ic('comentario'), 'Registrar ajuste (complemento ou correção)')) : null,
       est.modoAjuste ? h('div', { class: 'form' }, h('div', null, h('label', { class: 'rotulo', for: 'aj-j', text: 'Justificativa do ajuste (obrigatória)' }), h('textarea', { id: 'aj-j', class: 'entrada', rows: '3', maxlength: String(K.LIMITES.justificativa), oninput: (ev) => { est.justificativa = ev.target.value; }, text: est.justificativa }), h('p', { class: 'dica', text: 'Marque ou desmarque os erros na tabela abaixo. O registro original continua guardado; o ajuste é somado a ele.' })),
@@ -243,7 +243,7 @@
       h('thead', null, h('tr', null, ['Linha', 'Produto', 'Qtd', 'Lote'].concat(veSeparador() ? ['Separador'] : [], ['Início do pick', 'Fim do pick', 'Conferente', 'Fim da conferência']).map((x) => h('th', { text: x })))),
       h('tbody', null, j.linhas.map((l) => h('tr', null, [['Linha', String(l.n)], ['Produto', l.produto + (l.descricao ? ' · ' + l.descricao : '')], ['Qtd', int(l.qt)], ['Lote', l.lote || '—']].concat(veSeparador() ? [['Separador', l.separador || 'Sem separador']] : [], [['Início do pick', horaBr(l.inicioPick) || '—'], ['Fim do pick', horaBr(l.fimPick) || '—'], ['Conferente', l.conferente || '—'], ['Fim da conferência', horaBr(l.fimConf) || '—']]).map(([r, x]) => h('td', { 'data-rotulo': r, text: x })))))));
     const out = [h('p', { class: 'er-nota', text: 'Base SC9 de ' + (j.atualizadoEm ? C.dataHora(j.atualizadoEm) : 'data não informada') + '. Número da linha = ordem em que a linha aparece na base.' }), h('ul', { class: 'er-etapas' }, e), t];
-    if (j.conferenciaErros) { const r = j.conferenciaErros; out.push(h('p', { class: 'er-nota', text: 'Conferência de erros: ' + (r.conferente.nome || r.conferente.usuario) + ' em ' + C.dataHora(r.em) + ' · ' + (r.resultado === 'com_erros' ? 'com erros' : 'sem erros') + '.' })); }
+    if (j.conferenciaErros) { const r = j.conferenciaErros; out.push(h('p', { class: 'er-nota', text: 'Erro lançado por ' + (r.conferente.nome || r.conferente.usuario) + ' em ' + C.dataHora(r.em) + ' · ' + (r.resultado === 'com_erros' ? 'com erros' : 'registro antigo sem erros') + '.' })); }
     return out;
   }
 
@@ -261,11 +261,11 @@
         h('div', { class: 'er-campo' }, h('label', { class: 'rotulo', for: 'er-pedido', text: 'Pedido (leitor de código de barras ou digitação)' }), inputPedido),
         h('button', { class: 'btn primario', type: 'submit', disabled: est.buscando || null }, ic('busca'), est.buscando ? 'Buscando…' : 'Buscar pedido'),
         v || est.concluido ? h('button', { class: 'btn', type: 'button', onclick: limparPedido, text: 'Limpar' }) : null),
-      h('div', { class: 'er-hoje' }, 'Já conferidos hoje por você: ', h('b', { text: String(hoje ? hoje.conferidos : 0) }))));
+      h('div', { class: 'er-hoje' }, 'Erros lançados hoje por você: ', h('b', { text: String(hoje ? hoje.conferidos : 0) }))));
     if (est.erro) partes.push(h('div', { class: 'erro', role: 'alert' }, ic('alerta'), est.erro));
     if (est.concluido) {
       const c = est.concluido;
-      partes.push(h('section', { class: 'card', role: 'status' }, h('div', { class: 'ok' }, ic('okCirculo'), 'Pedido ' + c.pedido + ' registrado: ' + (c.resultado === 'sem_erros' ? 'conferido sem erros.' : 'conferido com ' + c.erros + (c.erros === 1 ? ' erro.' : ' erros.'))), h('p', { class: 'mudo peq', style: 'margin-top:10px', text: 'Bipe o próximo pedido no campo acima.' })));
+      partes.push(h('section', { class: 'card', role: 'status' }, h('div', { class: 'ok' }, ic('okCirculo'), 'Pedido ' + c.pedido + ' registrado: ' + (c.resultado === 'sem_erros' ? 'conferido sem erros (registro antigo).' : c.erros + (c.erros === 1 ? ' erro lançado.' : ' erros lançados.'))), h('p', { class: 'mudo peq', style: 'margin-top:10px', text: 'Bipe o próximo pedido com erro no campo acima. Pedido sem erro não precisa ser lançado.' })));
     }
     if (v) {
       partes.push(avisos(v));
@@ -317,27 +317,25 @@
         sel('f-sep', 'Separador', f.separador, [['', 'Todos'], ['__sem__', 'Sem separador']].concat(o.separadores.filter((s) => s.chave !== '').map((s) => [s.chave, s.nome])), (v) => { f.separador = v; carregarPainel(); }),
         sel('f-conf', 'Conferente', f.conferente, [['', 'Todos']].concat(o.conferentes.map((c) => [c.usuario, c.nome])), (v) => { f.conferente = v; carregarPainel(); })),
       h('div', { class: 'er-atalhos', style: 'margin-top:12px' },
-        h('button', { class: 'btn peq', type: 'button', onclick: () => atalho(7), text: 'Últimos 7 dias' }), h('button', { class: 'btn peq', type: 'button', onclick: () => atalho(30), text: 'Últimos 30 dias' }), h('button', { class: 'btn peq', type: 'button', onclick: mesAtual, text: 'Mês atual' }),
+        h('button', { class: 'btn peq', type: 'button', onclick: () => { est.painel.f.de = ''; est.painel.f.ate = ''; carregarPainel(); }, text: 'Todo o SC9 carregado' }), h('button', { class: 'btn peq', type: 'button', onclick: () => atalho(7), text: 'Últimos 7 dias' }), h('button', { class: 'btn peq', type: 'button', onclick: () => atalho(30), text: 'Últimos 30 dias' }), h('button', { class: 'btn peq', type: 'button', onclick: mesAtual, text: 'Mês atual' }),
         h('button', { class: 'btn peq', type: 'button', onclick: carregarPainel }, ic('atualizar'), 'Atualizar'),
-        d ? h('button', { class: 'btn peq', type: 'button', onclick: exportarRanking }, ic('baixar'), 'Exportar ranking (Excel/CSV)') : null,
+        d ? h('button', { class: 'btn peq', type: 'button', onclick: exportarComparativo }, ic('baixar'), 'Exportar comparativo (Excel/CSV)') : null,
         d && est.painel.lista && est.painel.lista.total ? h('button', { class: 'btn peq', type: 'button', onclick: exportarLista }, ic('baixar'), 'Exportar pedidos com erro (Excel/CSV)') : null));
   }
   const kpi = (rot, valor, nota, tom) => h('div', { class: 'er-kpi' + (tom ? ' ' + tom : '') }, h('span', { class: 'rot', text: rot }), h('b', { text: valor }), nota ? h('small', { text: nota }) : null);
   function cartaoGeral(d) {
-    const g = d.geral, sm = SEMAFORO[g.semaforo], cob = g.cobertura;
+    const g = d.geral, sm = SEMAFORO[g.semaforo];
     const partes = [];
     if (g.amostraPequena) partes.push(h('div', { class: 'aviso', role: 'status' }, ic('alerta'), 'Amostra pequena: ' + g.pedidos + (g.pedidos === 1 ? ' pedido conferido' : ' pedidos conferidos') + ' no período (mínimo de ' + g.amostraMinima + '). Os percentuais abaixo têm margem de erro grande e não entram em ranking nem em semáforo.'));
     if (!g.amostraPequena && g.periodoCurto) partes.push(h('div', { class: 'aviso', role: 'status' }, ic('alerta'), 'Período curto: só ' + g.diasComConferencia + (g.diasComConferencia === 1 ? ' dia' : ' dias') + ' com conferência (menos de ' + g.periodoCurtoDias + '). O semáforo é apenas indicativo; para avaliar pessoas, use pelo menos 4 semanas de conferência.'));
-    if (cob && cob.baixa) partes.push(h('div', { class: 'aviso', role: 'status' }, ic('alerta'), 'Cobertura baixa: só ' + pct(cob.taxa, 0) + ' dos pedidos separados no período foram conferidos nesta aba. Taxas calculadas sobre uma parte pequena podem não representar o todo.'));
     partes.push(h('div', { class: 'er-kpis' },
-      kpi('Pedidos conferidos', int(g.pedidos), 'Linhas: ' + int(g.linhas) + ' · peças: ' + int(g.pecas)),
-      kpi('Pedidos com erro', pct(g.taxaPedidos), g.pedidosComErro + ' de ' + g.pedidos + ' ' + faixa(g.icPedidos) + ' · meta ' + dec(g.metaPedidos) + '%', SEMAFORO[g.semaforos.pedidos][1]),
+      kpi('Pedidos conferidos (SC9)', int(g.pedidos), 'Linhas: ' + int(g.linhas) + ' · peças: ' + int(g.pecas)),
+      kpi('Pedidos com erro lançado', pct(g.taxaPedidos), g.pedidosComErro + ' de ' + g.pedidos + ' ' + faixa(g.icPedidos) + ' · meta ' + dec(g.metaPedidos) + '%', SEMAFORO[g.semaforos.pedidos][1]),
       kpi('Linhas com erro', pct(g.taxaLinhas, 2), g.linhasComErro + ' de ' + g.linhas + ' linhas ' + faixa(g.icLinhas) + ' · meta ' + dec(g.metaLinhas, 2) + '%', SEMAFORO[g.semaforos.linhas][1]),
       kpi('Peças divergentes por 1.000', dec(g.pecasPorMil), int(g.pecasDivergentes) + ' de ' + int(g.pecas) + ' peças conferidas · meta ' + dec(g.metaPecasPorMil) + ' por 1.000', SEMAFORO[g.semaforos.pecas][1]),
       kpi('Acurácia', pct(g.acuracia, 2), 'Pedidos perfeitos: ' + pct(g.pedidosPerfeitosPct)),
-      kpi('Erros por 100 pedidos', dec(g.errosPor100Pedidos), g.erros + ' erros registrados'),
+      kpi('Erros por 100 pedidos', dec(g.errosPor100Pedidos), g.erros + ' erros lançados'),
       kpi('Índice de qualidade', g.indiceQualidade == null ? '—' : dec(g.indiceQualidade, 1), g.icIndice ? '[' + dec(g.icIndice.lo, 1) + '–' + dec(g.icIndice.hi, 1) + '] · pesos ' + d.config.pesos.pedidos + '/' + d.config.pesos.linhas + '/' + d.config.pesos.pecas + ' (pedidos/linhas/peças) · meta ' + dec(g.metaIndiceQualidade, 2) : 'Meta ' + dec(g.metaIndiceQualidade, 2), sm[1]),
-      kpi('Cobertura da conferência', cob && cob.taxa != null ? pct(cob.taxa, 0) : '—', cob && !cob.semBase ? cob.conferidos + ' conferidos de ' + cob.separados + ' separados no SC9' : 'Sem base SC9 para comparar', cob && cob.baixa ? 'amarelo' : null),
       h('div', { class: 'er-kpi ' + sm[1] }, h('span', { class: 'rot', text: 'Situação frente à meta (índice composto)' }), h('div', null, C.selo(sm[0], sm[1])), h('small', { text: g.semaforo === 'insuficiente' ? 'Menos de ' + g.amostraMinima + ' pedidos conferidos.' : g.conclusivo ? 'Confirmado: o intervalo inteiro está acima da meta.' : g.semaforo === 'verde' ? 'Índice de qualidade igual ou acima de ' + dec(g.metaIndiceQualidade, 2) + ' (meta composta).' : 'A margem de erro ainda alcança a meta; acompanhe a tendência.' }))));
     return h('section', { class: 'card', style: 'display:grid;gap:14px', 'aria-label': 'Resumo do período' }, h('div', { class: 'card-titulo' }, h('h3', { text: 'Resumo · ' + dataBr(d.periodo.de) + ' a ' + dataBr(d.periodo.ate) }), g.tendencia ? C.selo('Tendência (30 dias): ' + TEND[g.tendencia.direcao][0], TEND[g.tendencia.direcao][1]) : null), partes);
   }
@@ -355,13 +353,12 @@
         td('Peças por 1.000', dec(s.pecasPorMil), 'num'),
         td('Índice', h('span', null, s.indiceQualidade == null ? '—' : dec(s.indiceQualidade, 1), h('span', { class: 'ic', text: s.icIndice ? '[' + dec(s.icIndice.lo, 1) + '–' + dec(s.icIndice.hi, 1) + ']' : '' })), 'num'),
         td('Situação', h('span', { title: s.motivoSemRank || '' }, C.selo(sm[0], sm[1]))),
-        td('Tendência', C.selo(t[0], t[1], true)),
-        td('Cobertura', s.cobertura && s.cobertura.taxa != null ? pct(s.cobertura.taxa, 0) : '—', 'num'));
+        td('Tendência', C.selo(t[0], t[1], true)));
     });
     return h('section', { class: 'card', 'aria-label': 'Ranking de separadores' },
       h('div', { class: 'card-titulo' }, h('h3', { text: 'Ranking de separadores' }), h('span', { class: 'mudo peq', text: 'Ordenado pelo índice de qualidade; só entra quem tem ' + d.config.amostraMinima + ' pedidos conferidos ou mais.' })),
-      d.separadores.length ? h('div', { class: 'tabela-rolagem' }, h('table', { class: 'er-tabela er-tabela-cartoes' }, h('thead', null, h('tr', null, ['Posição', 'Separador', 'Pedidos', 'Com erro', 'Taxa de pedidos [IC 95%]', 'Taxa de linhas', 'Peças / 1.000', 'Índice [IC 95%]', 'Situação', 'Tendência', 'Cobertura'].map((x, i) => h('th', { class: [0, 2, 3, 4, 5, 6, 7, 10].includes(i) ? 'num' : null, text: x })))), h('tbody', null, linhas)))
-        : C.vazio('busca', 'Nenhuma conferência no período', 'Ajuste o período ou os filtros.'),
+      d.separadores.length ? h('div', { class: 'tabela-rolagem' }, h('table', { class: 'er-tabela er-tabela-cartoes' }, h('thead', null, h('tr', null, ['Posição', 'Separador', 'Pedidos', 'Com erro', 'Taxa de pedidos [IC 95%]', 'Taxa de linhas', 'Peças / 1.000', 'Índice [IC 95%]', 'Situação', 'Tendência'].map((x, i) => h('th', { class: [0, 2, 3, 4, 5, 6, 7].includes(i) ? 'num' : null, text: x })))), h('tbody', null, linhas)))
+        : C.vazio('busca', 'Nenhum pedido conferido no período', 'Ajuste o período ou os filtros.'),
       h('p', { class: 'er-nota', style: 'margin-top:10px', text: 'O erro é atribuído a quem separou a linha no SC9. IC 95% = intervalo de confiança de Wilson: quanto menos pedidos, mais largo. Linhas sem separador no SC9 ficam em "Sem separador" e fora do ranking.' }));
   }
   function tabelaConferentes(d) {
@@ -400,18 +397,122 @@
         return det;
       })) : C.vazio('okCirculo', 'Nenhum pedido com erro no período', ''));
   }
+
+  /* ---------- comparativo (admin): tudo lado a lado, sobre TODOS os pedidos conferidos no SC9 ---------- */
+  const DIMS = [['separador', 'Por separador'], ['conferente', 'Por conferente'], ['dia', 'Por dia'], ['semana', 'Por semana'], ['mes', 'Por mês']];
+  const ORDENS = [['posicao', 'Posição (índice)'], ['erros', 'Mais pedidos com erro'], ['taxa', 'Maior taxa de erro'], ['pedidos', 'Mais pedidos']];
+  const dataHoraBr = (iso) => (iso ? C.dataHora(iso) : '');
+  const rotPeriodo = (dim, k) => (dim === 'mes' ? k.slice(5, 7) + '/' + k.slice(0, 4) : dim === 'semana' ? 'Semana de ' + dataBr(k).slice(0, 5) : dataBr(k));
+  function cabecalhoPeriodo(d) {
+    const sc = d.sc9 || {};
+    return h('section', { class: 'card er-periodo', 'aria-label': 'Período e base usados' },
+      h('div', { class: 'er-fatos' },
+        fato('Período analisado', dataBr(d.periodo.de) + ' a ' + dataBr(d.periodo.ate)),
+        fato('SC9 carregado em', dataHoraBr(sc.cargaEm) || 'sem base carregada'),
+        fato('Conferências no SC9 de', sc.primeiroDia ? dataBr(sc.primeiroDia) + ' a ' + dataBr(sc.ultimoDia) : '—'),
+        fato('Pedidos na base', int(sc.pedidos))),
+      h('p', { class: 'er-nota', style: 'margin-top:8px', text: 'Pedido conferido = pedido com conferência concluída no SC9 (ou com saída p/ Expedição registrada), sem bloqueio de crédito/estoque. Todos eles entram na conta, tenham ou não erro lançado. Só se lança erro; pedido sem erro segue para a Saída p/ Expedição.' }));
+  }
+  function cartoesTopo(d) {
+    const g = d.geral, sm = SEMAFORO[g.semaforo];
+    return h('div', { class: 'er-kpis', 'aria-label': 'Resumo do período' },
+      kpi('Pedidos conferidos no período (SC9)', int(g.pedidos), int(g.linhas) + ' linhas · ' + int(g.pecas) + ' peças'),
+      kpi('Pedidos com erro lançado', int(g.pedidosComErro), g.erros + (g.erros === 1 ? ' erro lançado' : ' erros lançados') + ' · ' + int(g.linhasComErro) + ' linhas'),
+      kpi('Taxa geral de pedidos com erro', pct(g.taxaPedidos), (g.icPedidos ? 'entre ' + pct(g.icPedidos.lo) + ' e ' + pct(g.icPedidos.hi) + ' · ' : '') + 'meta ' + dec(g.metaPedidos) + '%', SEMAFORO[g.semaforos.pedidos][1]),
+      kpi('Média por dia', g.mediaPedidosDia == null ? '—' : dec(g.mediaPedidosDia, 1) + ' pedidos', g.diasTrabalhados == null ? '' : (g.mediaErrosDia == null ? '' : dec(g.mediaErrosDia, 2) + ' erros por dia · ') + g.diasTrabalhados + (g.diasTrabalhados === 1 ? ' dia' : ' dias') + ' com conferência'));
+  }
+  const dimLinhas = (d, dim) => (d.comparativo ? d.comparativo[dim === 'separador' ? 'separadores' : dim === 'conferente' ? 'conferentes' : dim] : []) || [];
+  function barraComparativa(x, eq, meta, escala) {
+    const w = (v) => Math.min(100, Math.round(((v || 0) / escala) * 1000) / 10);
+    return h('div', { class: 'er-comp-barra ' + (x.amostraPequena ? 'cinza' : SEMAFORO[x.semaforo][1]), role: 'img', 'aria-label': 'Taxa ' + pct(x.taxaPedidos) + '; meta ' + dec(meta) + '%; média da equipe ' + pct(eq) },
+      h('i', { style: 'width:' + w(x.taxaPedidos) + '%' }),
+      h('span', { class: 'marca meta', style: 'left:' + w(meta / 100) + '%', title: 'Meta ' + dec(meta) + '%' }),
+      h('span', { class: 'marca media', style: 'left:' + w(eq) + '%', title: 'Média da equipe ' + pct(eq) }));
+  }
+  function tabelaComparativa(d) {
+    const cp = est.painel.comp, eq = d.comparativo.equipe, tipoNome = cp.dim === 'separador' ? 'Separador' : cp.dim === 'conferente' ? 'Conferente' : 'Período';
+    const lista = K.ordenarComparativo(dimLinhas(d, cp.dim), cp.ordem, cp.dim), meta = d.config.metaPedidos;
+    const escala = Math.max(0.0001, meta / 100 * 2, eq.taxaPedidos || 0, ...lista.filter((x) => !x.amostraPequena).map((x) => x.taxaPedidos || 0));
+    const periodo = ['dia', 'semana', 'mes'].includes(cp.dim);
+    const cab = [tipoNome, 'Pedidos conferidos (SC9)', 'Pedidos com erro', 'Taxa de erro de pedidos', 'Linhas conferidas', 'Linhas com erro', 'Taxa de linhas', 'Peças conferidas', 'Peças divergentes por 1.000', 'Acurácia', 'Índice', 'Semáforo', 'Diferença p/ média da equipe (p.p.)', 'Posição'];
+    const cabCurto = [tipoNome, 'Pedidos conferidos', 'Com erro', 'Taxa de pedidos', 'Linhas', 'Linhas com erro', 'Taxa de linhas', 'Peças', 'Peças div. /1.000', 'Acurácia', 'Índice', 'Semáforo', 'Dif. p/ equipe (p.p.)', 'Posição'];
+    const SEMC = { verde: ['Na meta', 'verde'], amarelo: ['Atenção', 'amarelo'], vermelho: ['Acima', 'vermelho'], insuficiente: ['Pequena', 'cinza'] };
+    const linhas = lista.map((x) => {
+      const sm = x.amostraPequena ? SEMC.insuficiente : SEMC[x.semaforo];
+      const nomeCel = periodo ? rotPeriodo(cp.dim, x.chave) : x.nome;
+      return [h('tr', { class: x.amostraPequena ? 'fraca' : null },
+        td(tipoNome, h('b', { text: nomeCel }), 'nome-comp'),
+        td('Pedidos conferidos (SC9)', int(x.pedidos), 'num'), td('Pedidos com erro', int(x.pedidosComErro), 'num'),
+        td('Taxa de erro de pedidos', h('span', null, pct(x.taxaPedidos), h('span', { class: 'ic', text: x.intervalo })), 'num'),
+        td('Linhas conferidas', int(x.linhas), 'num'), td('Linhas com erro', int(x.linhasComErro), 'num'), td('Taxa de linhas', pct(x.taxaLinhas, 2), 'num'),
+        td('Peças conferidas', int(x.pecas), 'num'), td('Peças divergentes por 1.000', dec(x.pecasPorMil), 'num'), td('Acurácia', pct(x.acuracia, 2), 'num'),
+        td('Índice', x.indiceQualidade == null ? '—' : dec(x.indiceQualidade, 1), 'num'),
+        td('Semáforo', h('span', { title: x.amostraPequena ? 'Amostra pequena: não concluir' : SEMAFORO[x.semaforo][0] }, C.selo(sm[0], sm[1]))),
+        td('Diferença p/ média da equipe (p.p.)', x.difEquipePP == null ? '—' : (x.difEquipePP > 0 ? '+' : '') + dec(x.difEquipePP, 1).replace('-', '−'), 'num'),
+        td('Posição', x.posicao ? x.posicao + 'º' : '—', 'num')),
+      h('tr', { class: 'er-leitura' + (x.amostraPequena ? ' fraca' : '') },
+        h('td', { colspan: '9' }, h('span', { class: 'rot', text: 'Leitura: ' }), x.leitura, x.motivoSemRank && !x.amostraPequena ? ' ' + x.motivoSemRank : ''),
+        h('td', { colspan: '5', 'data-rotulo': 'Taxa x meta x média da equipe' }, barraComparativa(x, eq.taxaPedidos, meta, escala)))];
+    });
+    return h('section', { class: 'card', 'aria-label': 'Comparativo' },
+      h('div', { class: 'card-titulo' }, h('h3', { text: 'Comparativo lado a lado' }), h('span', { class: 'mudo peq', text: 'Todos os pedidos conferidos no SC9 entram na conta; erro lançado é o numerador.' })),
+      h('div', { class: 'er-atalhos', role: 'group', 'aria-label': 'Agrupar por' }, DIMS.map(([k, t]) => h('button', { class: 'btn peq' + (cp.dim === k ? ' primario' : ''), type: 'button', 'aria-pressed': cp.dim === k ? 'true' : 'false', onclick: () => { cp.dim = k; if (['dia', 'semana', 'mes'].includes(k)) cp.ordem = 'posicao'; desenhar(); }, text: t }))),
+      periodo ? null : h('div', { class: 'er-atalhos', style: 'margin-top:8px', role: 'group', 'aria-label': 'Ordenar por' }, h('span', { class: 'mudo peq', text: 'Ordenar: ' }), ORDENS.map(([k, t]) => h('button', { class: 'btn peq' + (cp.ordem === k ? ' primario' : ''), type: 'button', 'aria-pressed': cp.ordem === k ? 'true' : 'false', onclick: () => { cp.ordem = k; desenhar(); }, text: t }))),
+      h('div', { class: 'er-comp-eq' }, h('b', { text: 'Média da equipe: ' }), pct(eq.taxaPedidos) + ' de pedidos com erro (' + int(eq.pedidosComErro) + ' de ' + int(eq.pedidos) + ') · meta ' + dec(meta) + '% · ', h('span', { class: 'leg meta', text: 'traço azul = meta' }), ' ', h('span', { class: 'leg media', text: 'traço preto = média da equipe' })),
+      cp.dim === 'conferente' ? h('p', { class: 'er-nota', style: 'margin-top:8px', text: 'Por conferente: o erro é de quem separou. Aqui aparece em quantos pedidos conferidos por essa pessoa houve erro lançado; não é nota de qualidade do conferente.' }) : null,
+      lista.length ? h('div', { class: 'tabela-rolagem' }, h('table', { class: 'er-tabela er-tabela-cartoes er-comp' }, h('thead', null, h('tr', null, cab.map((x, i) => h('th', { class: i && i !== 11 ? 'num' : null, title: x, text: cabCurto[i] })))), h('tbody', null, [].concat(...linhas))))
+        : C.vazio('busca', 'Nenhum pedido conferido no período', 'Confira o período e a data de carga do SC9 acima.'),
+      h('p', { class: 'er-nota', style: 'margin-top:10px', text: 'Como ler: a taxa de erro é pedidos com erro ÷ pedidos conferidos no SC9. "Entre x% e y%" é a margem de erro (Wilson 95%): quanto menos pedidos, mais larga. Quem tem menos de ' + d.config.amostraMinima + ' pedidos aparece em cinza, depois dos demais, e não entra na posição: não conclua nada sobre ele. Diferença p/ a média da equipe = taxa da pessoa menos a taxa geral, em pontos percentuais (negativo = melhor que a média). O erro é de quem separou a linha no SC9.' }));
+  }
+  function cartaoQualidadeDado(d) {
+    const q = d.geral.qualidadeDado; if (!q) return null;
+    const itens = [
+      ['Pedidos conferidos sem separador identificado no SC9', q.conferidosSemSeparador, q.linhasSemSeparador + ' linhas sem separador (ficam em "Sem separador", fora da posição)'],
+      ['Pedidos conferidos sem conferente identificado no SC9', q.conferidosSemConferente, 'viram "Conferente não identificado"'],
+      ['Pedidos que entraram pela Saída p/ Expedição', q.pedidosViaSaida, 'o SC9 ainda não refletia a conferência'],
+      ['Erros lançados cujo pedido não está na conta', q.errosForaDoSC9, q.pedidosComErroForaDoSC9 + (q.pedidosComErroForaDoSC9 === 1 ? ' pedido' : ' pedidos') + ' fora da taxa até o SC9 refletir'],
+      ['Pedidos com bloqueio de crédito/estoque (fora de toda conta)', q.bloqueadosFora, ''],
+      ['Registros antigos "sem erros" (só informação)', q.registrosSemErroAntigos, 'não entram em taxa nenhuma']
+    ];
+    return h('section', { class: 'card', 'aria-label': 'Qualidade do dado' },
+      h('div', { class: 'card-titulo' }, h('h3', { text: 'Qualidade do dado' }), q.alerta ? C.selo('Há pendências', 'amarelo') : C.selo('Sem pendências', 'verde')),
+      q.semBase ? h('div', { class: 'aviso', role: 'status' }, ic('alerta'), 'Nenhuma base SC9 carregada: sem ela não há pedidos conferidos para a conta.') : null,
+      h('div', { class: 'er-kpis' }, itens.map(([r, v, n]) => kpi(r, int(v), n, v && /Erros lançados|sem separador/.test(r) ? 'amarelo' : null))),
+      q.pendenciasTotal ? h('details', { class: 'er-pedido-erro' }, h('summary', null, h('b', { text: 'Erros lançados que ainda não entram na taxa' }), h('span', { class: 'mudo peq', text: q.pendenciasTotal + (q.pendenciasTotal === 1 ? ' pendência' : ' pendências') })),
+        h('div', { class: 'corpo' }, h('div', { class: 'tabela-rolagem' }, h('table', { class: 'er-tabela er-tabela-cartoes' }, h('thead', null, h('tr', null, ['Pedido', 'Dia do lançamento', 'Erros', 'Motivo'].map((x, i) => h('th', { class: i === 2 ? 'num' : null, text: x })))), h('tbody', null, q.pendencias.map((x) => h('tr', null, td('Pedido', x.pedido), td('Dia do lançamento', dataBr(x.dia)), td('Erros', int(x.erros), 'num'), td('Motivo', x.motivoTexto)))))))) : null);
+  }
+
   function telaPainel() {
     const p = est.painel, d = p.dados, partes = [filtrosPainel(d)];
     if (p.erro) partes.push(h('div', { class: 'erro', role: 'alert' }, ic('alerta'), p.erro));
     if (p.carregando && !d) partes.push(C.esqueleto(3));
-    if (d) partes.push(cartaoGeral(d), tabelaRanking(d), h('div', { class: 'er-duas' }, tabelaConferentes(d), listaBarras('Tipos de erro', d.tipos.itens.map((x) => Object.assign({}, x)), 'Tipo do erro', false)), cartaoPeriodos(d), h('div', { class: 'er-duas' }, listaBarras('Produtos com mais erros (Pareto)', d.pareto.produtos.itens, 'Produto', true), listaBarras('Lotes com mais erros (Pareto)', d.pareto.lotes.itens, 'Lote', false)), listaPedidosComErro());
+    if (d) partes.push(cabecalhoPeriodo(d), cartoesTopo(d), tabelaComparativa(d), cartaoGeral(d), cartaoQualidadeDado(d), h('div', { class: 'er-duas' }, listaBarras('Tipos de erro', d.tipos.itens.map((x) => Object.assign({}, x)), 'Tipo do erro', false), h('div')), h('div', { class: 'er-duas' }, listaBarras('Produtos com mais erros (Pareto)', d.pareto.produtos.itens, 'Produto', true), listaBarras('Lotes com mais erros (Pareto)', d.pareto.lotes.itens, 'Lote', false)), listaPedidosComErro());
     return partes;
   }
   const num2 = (v) => (v == null ? '' : (Math.round(v * 10000) / 100).toFixed(2).replace('.', ','));
   function exportarRanking() {
     const d = est.painel.dados; if (!d) return;
-    C.baixarCsv('qualidade-separacao-' + d.periodo.de + '-a-' + d.periodo.ate + '.csv', ['Posição', 'Separador', 'Pedidos conferidos', 'Pedidos com erro', 'Taxa de pedidos com erro (%)', 'IC 95% inferior (%)', 'IC 95% superior (%)', 'Linhas conferidas', 'Linhas com erro', 'Taxa de linhas com erro (%)', 'Peças conferidas', 'Peças divergentes', 'Peças divergentes por 1.000', 'Acurácia (%)', 'Índice de qualidade', 'Situação', 'Tendência (30 dias)', 'Cobertura (%)'],
-      d.separadores.map((s) => [s.posicao || '', s.nome, s.pedidos, s.pedidosComErro, num2(s.taxaPedidos), s.icPedidos ? num2(s.icPedidos.lo) : '', s.icPedidos ? num2(s.icPedidos.hi) : '', s.linhas, s.linhasComErro, num2(s.taxaLinhas), s.pecas, s.pecasDivergentes, s.pecasPorMil == null ? '' : String(s.pecasPorMil).replace('.', ','), num2(s.acuracia), s.indiceQualidade == null ? '' : String(s.indiceQualidade).replace('.', ','), SEMAFORO[s.semaforo][0], s.tendencia ? TEND[s.tendencia.direcao][0] : '', s.cobertura && s.cobertura.taxa != null ? num2(s.cobertura.taxa) : '']));
+    C.baixarCsv('qualidade-separacao-' + d.periodo.de + '-a-' + d.periodo.ate + '.csv', ['Posição', 'Separador', 'Pedidos conferidos', 'Pedidos com erro', 'Taxa de pedidos com erro (%)', 'IC 95% inferior (%)', 'IC 95% superior (%)', 'Linhas conferidas', 'Linhas com erro', 'Taxa de linhas com erro (%)', 'Peças conferidas', 'Peças divergentes', 'Peças divergentes por 1.000', 'Acurácia (%)', 'Índice de qualidade', 'Situação', 'Tendência (30 dias)'],
+      d.separadores.map((s) => [s.posicao || '', s.nome, s.pedidos, s.pedidosComErro, num2(s.taxaPedidos), s.icPedidos ? num2(s.icPedidos.lo) : '', s.icPedidos ? num2(s.icPedidos.hi) : '', s.linhas, s.linhasComErro, num2(s.taxaLinhas), s.pecas, s.pecasDivergentes, s.pecasPorMil == null ? '' : String(s.pecasPorMil).replace('.', ','), num2(s.acuracia), s.indiceQualidade == null ? '' : String(s.indiceQualidade).replace('.', ','), SEMAFORO[s.semaforo][0], s.tendencia ? TEND[s.tendencia.direcao][0] : '']));
+  }
+
+  function exportarComparativo() {
+    const d = est.painel.dados; if (!d) return;
+    const cp = est.painel.comp, nomeDim = (DIMS.find((x) => x[0] === cp.dim) || DIMS[0])[1].replace('Por ', '');
+    const lista = K.ordenarComparativo(dimLinhas(d, cp.dim), cp.ordem, cp.dim), periodo = ['dia', 'semana', 'mes'].includes(cp.dim);
+    const lin = lista.map((x) => [periodo ? rotPeriodo(cp.dim, x.chave) : x.nome, x.pedidos, x.pedidosComErro, num2(x.taxaPedidos), x.icPedidos ? num2(x.icPedidos.lo) : '', x.icPedidos ? num2(x.icPedidos.hi) : '', x.linhas, x.linhasComErro, num2(x.taxaLinhas), x.pecas, x.pecasDivergentes, x.pecasPorMil == null ? '' : String(x.pecasPorMil).replace('.', ','), num2(x.acuracia), x.indiceQualidade == null ? '' : String(x.indiceQualidade).replace('.', ','), x.amostraPequena ? 'Amostra pequena' : SEMAFORO[x.semaforo][0], x.difEquipePP == null ? '' : String(x.difEquipePP).replace('.', ','), x.posicao || '', x.leitura]);
+    const eq = d.comparativo.equipe, sc = d.sc9 || {}, v = '';
+    const como = [
+      ['COMO LER', v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v],
+      ['Período analisado: ' + dataBr(d.periodo.de) + ' a ' + dataBr(d.periodo.ate) + '. SC9 carregado em ' + dataHoraBr(sc.cargaEm) + '.'],
+      ['Média da equipe: ' + pct(eq.taxaPedidos) + ' de pedidos com erro (' + eq.pedidosComErro + ' de ' + eq.pedidos + '). Meta de pedidos: ' + dec(d.config.metaPedidos) + '%. Pesos do índice (pedidos/linhas/peças): ' + d.config.pesos.pedidos + '/' + d.config.pesos.linhas + '/' + d.config.pesos.pecas + '.'],
+      ['Pedidos conferidos (SC9) = todos os pedidos com conferência concluída no SC9 (ou com saída p/ Expedição), sem bloqueio de crédito/estoque. É o denominador. Só se lança erro; pedido sem lançamento conta como sem erro.'],
+      ['Taxa de erro de pedidos = pedidos com erro ÷ pedidos conferidos. Taxa de linhas = linhas com erro ÷ linhas conferidas. Peças divergentes por 1.000 = peças divergentes ÷ peças conferidas × 1.000. Acurácia = 1 − taxa de linhas.'],
+      ['IC 95% (Wilson) = margem de erro da taxa de pedidos: entre o inferior e o superior. Com poucos pedidos a faixa é larga.'],
+      ['Amostra pequena = menos de ' + d.config.amostraMinima + ' pedidos conferidos: não concluir nada, fica sem posição e depois dos demais.'],
+      ['Diferença para a média da equipe, em pontos percentuais: taxa da pessoa menos a taxa geral (negativo = melhor que a média). O erro é atribuído a quem separou a linha no SC9.']
+    ];
+    C.baixarCsv('comparativo-' + cp.dim + '-' + d.periodo.de + '-a-' + d.periodo.ate + '.csv', [nomeDim, 'Pedidos conferidos (SC9)', 'Pedidos com erro', 'Taxa de erro de pedidos (%)', 'IC 95% inferior (%)', 'IC 95% superior (%)', 'Linhas conferidas', 'Linhas com erro', 'Taxa de linhas (%)', 'Peças conferidas', 'Peças divergentes', 'Peças divergentes por 1.000', 'Acurácia (%)', 'Índice de qualidade', 'Semáforo', 'Diferença p/ média da equipe (p.p.)', 'Posição', 'Leitura'], lin.concat([[]], como));
   }
   function exportarLista() {
     const l = est.painel.lista; if (!l) return;
