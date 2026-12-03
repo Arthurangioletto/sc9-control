@@ -76,9 +76,9 @@ test('planilha e lista de saída mostram o NOME mesmo quando o dado guardado é 
   assert.deepEqual(so.linhas.map((l) => l.pedido).sort(), ['100001', '100006']);
 
   const m = V.montarLista({ dia: '2026-11-25', linhas: p.linhas, transportadoras: ['TCS', 'Brasil', 'Retira 02'], sufixo: 'ab12', agora: new Date('2026-11-25T18:00:00Z') });
-  assert.deepEqual(m.lista.grupos.map((g) => g.transportadora), ['Retira 02', 'Brasil', 'TCS']);
-  assert.deepEqual(m.lista.escopo, { tipo: 'transportadoras', nomes: ['Retira 02', 'Brasil', 'TCS'] });
-  assert.deepEqual(m.lista.grupos.map((g) => g.totalPedidos), [1, 1, 2]);
+  assert.deepEqual(m.lista.grupos.map((g) => g.transportadora), ['TCS', 'Brasil', 'Retira 02'], 'na ordem em que foram escolhidas (o servidor não reordena)');
+  assert.deepEqual(m.lista.escopo, { tipo: 'transportadoras', nomes: ['TCS', 'Brasil', 'Retira 02'] });
+  assert.deepEqual(m.lista.grupos.map((g) => g.totalPedidos), [2, 1, 1]);
   const m2 = V.montarLista({ dia: '2026-11-25', linhas: p.linhas, ids: ['a', 'b'], agora: new Date('2026-11-25T18:00:00Z') });
   assert.deepEqual(m2.lista.escopo, { tipo: 'marcados', pedidos: 2 });
 });
@@ -98,30 +98,35 @@ function documentoFalso() {
 }
 const todos = (no, f, acc = []) => { if (f(no)) acc.push(no); for (const c of no.children || []) todos(c, f, acc); return acc; };
 
-test('lista impressa: Nº começa em 01 e recomeça em 01 em cada transportadora; nome em destaque, filtro e capa de resumo', () => {
+test('lista impressa: folha única, Nº contínuo 01, 02, 03..., grupos na ordem escolhida, contagem do dia no topo e assinatura compacta por grupo', () => {
   global.document = documentoFalso();
   delete require.cache[require.resolve(path.join(RAIZ, 'expedicao-lista.js'))];
   const L = require(path.join(RAIZ, 'expedicao-lista.js'));
   const linhas = (n, ini) => Array.from({ length: n }, (_, i) => ({ pedido: String(ini + i), nf: String(9000 + i), cliente: 'Cliente ' + i, volumes: 1, observacao: '' }));
-  const dados = { listaId: 'L-1', geradoEm: '2026-11-25T12:15:00Z', geradoPor: 'Equipe', dia: '2026-11-25', escopo: { tipo: 'transportadoras', nomes: ['Retira 02', 'TCS'] },
-    grupos: [{ transportadora: 'Retira 02', totalPedidos: 12, totalVolumes: 12, linhas: linhas(12, 500000) }, { transportadora: 'TCS', totalPedidos: 3, totalVolumes: 3, linhas: linhas(3, 600000) }] };
+  const dados = { listaId: 'L-1', geradoEm: '2026-11-25T12:15:00Z', geradoPor: 'Equipe', dia: '2026-11-25', escopo: { tipo: 'transportadoras', nomes: ['Brasil', 'Retira 04', 'TCS'] },
+    totalDia: { dia: '2026-11-25', pedidos: 40, volumes: 77, aguardandoNota: 5 },
+    grupos: [{ transportadora: 'Brasil', totalPedidos: 12, totalVolumes: 12, linhas: linhas(12, 500000) }, { transportadora: 'Retira 04', totalPedidos: 3, totalVolumes: 3, linhas: linhas(3, 600000) }, { transportadora: 'TCS', totalPedidos: 2, totalVolumes: 2, linhas: linhas(2, 700000) }] };
   const raiz = L.montar(dados);
-  const folhas = todos(raiz, (n) => n.className === 'lista-folha');
-  assert.equal(folhas.length, 2);
-  const nums = (f) => todos(f, (n) => n.tag === 'td' && n.className === 'c-n').map((n) => n.textContent);
-  assert.deepEqual(nums(folhas[0]), ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12']);
-  assert.deepEqual(nums(folhas[1]), ['01', '02', '03'], 'recomeça em 01 na outra transportadora');
-  const resumo = todos(raiz, (n) => n.className === 'lista-resumo');
-  assert.equal(resumo.length, 1, 'capa de resumo quando há mais de uma transportadora');
-  assert.match(resumo[0].textContent, /Retira 02/); assert.match(resumo[0].textContent, /TCS/); assert.match(resumo[0].textContent, /Total geral/); assert.match(resumo[0].textContent, /15/);
-  assert.match(folhas[0].textContent, /Filtro/); assert.match(folhas[0].textContent, /Transportadoras: Retira 02, TCS/);
-  const zebra = todos(folhas[0], (n) => n.tag === 'tr' && /zebra/.test(n.className)).length;
-  assert.equal(zebra, 6, 'linhas pares zebradas');
+  const folhas = todos(raiz, (n) => n.className === 'lista-folha lista-unica');
+  assert.equal(folhas.length, 1, 'UMA folha para as três transportadoras'); assert.equal(todos(raiz, (n) => n.tag === 'table').length, 1, 'uma tabela só');
+  assert.equal(todos(raiz, (n) => n.className === 'lista-resumo').length, 0, 'a capa de resumo por transportadora deixou de existir');
+  const nums = todos(raiz, (n) => n.tag === 'td' && n.className === 'c-n').map((n) => n.textContent);
+  assert.deepEqual(nums, Array.from({ length: 17 }, (_, i) => String(i + 1).padStart(2, '0')), 'numeração contínua 01..17 em toda a lista');
+  const grupos = todos(raiz, (n) => n.className === 'lista-grupo-nome').map((n) => n.textContent);
+  assert.deepEqual(grupos, ['Brasil', 'Retira 04', 'TCS'], 'ordem da seleção, não a ordem fixa');
+  assert.deepEqual(todos(raiz, (n) => n.className === 'lista-grupo-cont').map((n) => n.textContent), ['12 pedidos · 12 volumes', '3 pedidos · 3 volumes', '2 pedidos · 2 volumes']);
+  assert.equal(todos(raiz, (n) => n.className === 'lista-grupo-ass').length, 3, 'assinatura compacta ao fim de cada grupo');
+  assert.equal(todos(raiz, (n) => /(^| )lista-assin( |$)/.test(n.className)).length, 1, 'e um bloco único de "entregue por" no fim');
+  const txt = raiz.textContent;
+  assert.match(txt, /Total do dia 25\/11\/2026: 40 pedidos · 77 volumes · 5 aguardando nota/);
+  assert.match(txt, /Nesta lista: 17 pedidos · 17 volumes/); assert.match(txt, /Brasil: 12 {2}· {2}Retira 04: 3 {2}· {2}TCS: 2/);
+  assert.ok(txt.indexOf('Brasil') < txt.indexOf('Retira 04') && txt.indexOf('Retira 04') < txt.indexOf('TCS'));
   assert.equal(L.textoFiltro({ escopo: { tipo: 'transportadoras', nomes: ['A', 'B', 'C', 'D'] } }, true), '4 transportadoras (lista completa no resumo)');
-  // uma só transportadora: sem capa
+  // uma transportadora só: mesma estrutura, sem cabeçalho de grupo e com o bloco de assinatura de sempre
   const um = L.montar({ ...dados, escopo: { tipo: 'marcados', pedidos: 3 }, grupos: [dados.grupos[1]] });
-  assert.equal(todos(um, (n) => n.className === 'lista-resumo').length, 0);
-  assert.match(um.textContent, /3 pedidos marcados/);
+  assert.equal(todos(um, (n) => n.className === 'lista-grupo').length, 0); assert.match(um.textContent, /3 pedidos marcados/); assert.match(um.textContent, /Recebido por \(transportadora\)/);
+  // sem totalDia (servidor antigo) a linha simplesmente não aparece
+  assert.doesNotMatch(L.montar({ ...dados, totalDia: undefined }).textContent, /Total do dia/);
   assert.equal(L.numeroOrdem(5, 120), '005');
   delete global.document;
 });

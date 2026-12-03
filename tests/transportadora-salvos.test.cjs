@@ -62,8 +62,8 @@ test('lista impressa a partir de dados com código (formatos antigos): folhas, r
   assert.equal(JSON.stringify(dados), copia, 'os dados guardados não são alterados');
   const txt = raiz.textContent;
   for (const bom of ['Retira 02', 'Retira 04', 'TCS', 'Brasil']) assert.match(txt, new RegExp(bom));
-  assert.doesNotMatch(txt, /C[oó]digo 0000|Transportadoras: .*\b5\b|5 - RETIRA/);
-  assert.match(txt, /Transportadoras: Retira 04, Retira 02, TCS/);
+  assert.doesNotMatch(txt, /C[oó]digo 0000|\b5 - RETIRA/);
+  assert.ok(txt.indexOf('Retira 02') < txt.indexOf('Retira 04') && txt.indexOf('Retira 04') < txt.indexOf('TCS') && txt.indexOf('TCS') < txt.indexOf('Brasil'), 'na ordem dos grupos recebidos');
   assert.equal(L.nomeDocumento(dados, dados.grupos[1]), 'Lista de saida - retira-04 - 2026-12-03');
   delete global.document;
 });
@@ -165,7 +165,7 @@ test('dados SALVOS com código (Recebimento, Saída e índice antigo): todas as 
     // lista de saída (a que vai para a impressão): grupos e escopo com o nome; gravação só acrescenta a impressão
     const lista = await adm('/api/expedicao/lista', { dia: hoje, transportadoras: ['Retira 04', 'Retira 02', 'Brasil', 'TCS'] });
     assert.equal(lista.status, 200);
-    assert.deepEqual(lista.json.grupos.map((g) => g.transportadora), ['Retira 02', 'Retira 04', 'Brasil', 'TCS']);
+    assert.deepEqual(lista.json.grupos.map((g) => g.transportadora), ['Retira 04', 'Retira 02', 'Brasil', 'TCS'], 'na ordem escolhida');
     assert.deepEqual(achaCodigos(lista.json), []);
     const gravado = JSON.parse(ler('recebimento-exp-' + hoje + '.json'));
     const orig = JSON.parse(antes.receb);

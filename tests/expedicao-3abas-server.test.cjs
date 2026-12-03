@@ -319,9 +319,19 @@ test('lista de saída: só ids do dia, listaId, impressões registradas, uma ent
     const j2 = await (await lista({ dia: hoje, ids: [ids['810001']] })).json();
     assert.notEqual(j2.listaId, j.listaId);
     assert.deepEqual(lerDia(hoje).entries.find((e) => e.id === ids['810001']).impressoes.map((x) => x.listaId), [j.listaId, j2.listaId]);
-    // por transportadoras (várias): um grupo para cada, com todos os pedidos do dia delas
+    // por transportadoras (várias): um grupo para cada, com todos os pedidos do dia delas, NA ORDEM EM QUE FORAM ESCOLHIDAS (o servidor não reordena)
     const j3 = await (await lista({ dia: hoje, transportadoras: ['Brasil', 'tce', 'Retira 03'] })).json();
-    assert.deepEqual(j3.grupos.map((g) => [g.transportadora, g.totalPedidos]), [['Retira 03', 1], ['Brasil', 2], ['TCE', 1]]);
+    assert.deepEqual(j3.grupos.map((g) => [g.transportadora, g.totalPedidos]), [['Brasil', 2], ['TCE', 1], ['Retira 03', 1]]); assert.equal(j3.ordem, 'selecao');
+    assert.deepEqual(j3.escopo.nomes, ['Brasil', 'TCE', 'Retira 03']);
+    // "todas" (ordem fixa) e pedidos marcados com `ordem` (a da marcação; o que não está nela vem depois, na ordem fixa)
+    const j4 = await (await lista({ dia: hoje, transportadoras: ['Retira 02', 'Retira 03', 'Brasil', 'TCE'] })).json();
+    assert.deepEqual(j4.grupos.map((g) => g.transportadora), ['Retira 02', 'Retira 03', 'Brasil', 'TCE']); assert.equal(j4.ordem, 'padrao');
+    const j5 = await (await lista({ dia: hoje, ids: [ids['810001'], ids['810003'], ids['810004']], ordem: ['Brasil', 'Retira 03'] })).json();
+    assert.deepEqual(j5.grupos.map((g) => g.transportadora), ['Brasil', 'Retira 03', 'Retira 02']); assert.equal(j5.ordem, 'selecao');
+    assert.equal((await lista({ dia: hoje, ids: [ids['810001']], ordem: 'Brasil' })).status, 400);
+    // contagem total do dia (planilha SEM filtro) acompanha a lista, para os números da tela e do papel baterem
+    assert.deepEqual([j5.totalDia.dia, j5.totalDia.pedidos, j5.totalDia.aguardandoNota], [hoje, 6, 4]);
+    assert.deepEqual(j5.totalDia.porTransportadora.map((g) => [g.nome, g.pedidos]), [['Retira 02', 2], ['Retira 03', 1], ['Brasil', 2], ['TCE', 1]]);
     assert.equal((await lista({ dia: hoje, transportadoras: ['Brasil'] }, rec)).status, 200);
     // só guarda as 10 últimas impressões
     for (let i = 0; i < 11; i++) assert.equal((await lista({ dia: hoje, ids: [ids['810006']] })).status, 200);

@@ -82,6 +82,7 @@
   const dif = (a, b) => Math.round((new Date(b + 'T12:00:00Z') - new Date(a + 'T12:00:00Z')) / 86400000);
   const dow = (d) => new Date(d + 'T12:00:00Z').getUTCDay();
   const dm = (d) => d.slice(8, 10) + '/' + d.slice(5, 7);
+  const dataCurtaCompleta = (d) => (ehDia(d) ? d.slice(8, 10) + '/' + d.slice(5, 7) + '/' + d.slice(0, 4) : '');
   const dmy = (d) => dm(d) + '/' + d.slice(0, 4);
   const fimMes = (d) => { const x = new Date(d.slice(0, 7) + '-01T12:00:00Z'); x.setUTCMonth(x.getUTCMonth() + 1); x.setUTCDate(0); return x.toISOString().slice(0, 10); };
   const nomeMes = (d) => MESES[Number(d.slice(5, 7)) - 1];
@@ -129,7 +130,7 @@
     exp: { aberta: false, transportadora: '', soPendentes: false, ocupado: '' },
     acesso: null, tab: '', dialogos: 0,
     bipar: { fila: [], ocupado: false, res: null, hist: [], faltando: [], carregouHist: false, erroHist: '', som: true, ult: 0 },
-    plan: { dia: '', dados: null, carregando: false, erro: '', sel: new Set(), transp: new Set(), q: '', ultima: 0, ultimoIdx: -1, seq: 0, ocupado: false, menuAberto: false, timer: 0 },
+    plan: { dia: '', dados: null, carregando: false, erro: '', sel: new Set(), ordemMarca: [], transp: new Set(), q: '', ultima: 0, ultimoIdx: -1, seq: 0, ocupado: false, menuAberto: false, timer: 0 },
     pod: { de: '', ate: '', preset: '15', transportadora: '', status: '', q: '', pagina: 1, dados: null, carregando: false, erro: '', nomes: new Set(), seq: 0, ult: 0, timer: 0, ajudaAberta: false },
     animado: false
   };
@@ -1054,19 +1055,28 @@
   }
 
   /* --- cabeçalho: dia, resumo --- */
+  /* Total do dia: SEMPRE todos os pedidos bipados no dia (sem filtro, sem seleção) e os mesmos números que saem no topo da lista impressa (totalDia do servidor). */
+  function quadroTotalDia(t, kpi) {
+    const nImp = t.impressos || 0, nNao = t.naoImpressos != null ? t.naoImpressos : Math.max(0, (t.pedidos || 0) - nImp), por = Array.isArray(t.porTransportadora) ? t.porTransportadora : [];
+    return h('section', { class: 'total-dia', 'aria-label': 'Total do dia ' + dataCurtaCompleta(pl.dia) },
+      h('div', { class: 'td-cab' }, h('h3', { text: 'Total do dia ' + dataCurtaCompleta(pl.dia) }), h('span', { class: 'mudo peq', text: 'todos os pedidos bipados no dia, sem filtro' })),
+      h('ul', { class: 'mini-kpis' }, kpi('azul', 'pacote', t.pedidos, t.pedidos === 1 ? 'pedido' : 'pedidos'), kpi('azul', 'caixaEntrada', t.volumes, t.volumes === 1 ? 'volume' : 'volumes'), kpi(t.aguardandoNota ? 'ambar' : 'verde', t.aguardandoNota ? 'relogio' : 'okCirculo', t.aguardandoNota, 'aguardando nota'),
+        kpi('verde', 'impressora', nImp, nImp === 1 ? 'já impresso' : 'já impressos'), kpi(nNao ? 'azul' : 'verde', 'nota', nNao, nNao === 1 ? 'ainda não impresso' : 'ainda não impressos'), kpi('roxo', 'troca', t.trocadas || 0, t.trocadas === 1 ? 'troca de transportadora' : 'trocas de transportadora')),
+      por.length ? h('ul', { class: 'td-transp', 'aria-label': 'Por transportadora' }, por.map((g) => h('li', null, h('b', { text: nomeTr(g.nome) }), h('span', { text: plural(g.pedidos, 'pedido', 'pedidos') + ' · ' + plural(g.volumes, 'volume', 'volumes') + ' · ' + g.impressos + '/' + g.pedidos + ' impressos' })))) : null);
+  }
   function renderPlanCab() {
     const d = pl.dados, dia = pl.dia || hoje(), eHoje = dia === hoje();
-    peca('plCab', ui.plCab, { dia, eHoje, t: d && d.totais, c: pl.carregando, ult: pl.ultima && Math.floor(pl.ultima / 60000) }, () => {
+    peca('plCab', ui.plCab, { dia, eHoje, t: d && d.totais, td: d && d.totalDia, c: pl.carregando, ult: pl.ultima && Math.floor(pl.ultima / 60000) }, () => {
       const navDia = h('div', { class: 'dia-nav', role: 'group', 'aria-label': 'Escolher o dia' },
         h('button', { type: 'button', class: 'btn icone', 'aria-label': 'Dia anterior', title: 'Dia anterior', onclick: () => irParaDia(somar(dia, -1)) }, ic('esq')),
         h('div', { class: 'dia-atual' }, h('label', { class: 'sr', for: 'pl-dia', text: 'Escolher o dia' }),
           h('input', { id: 'pl-dia', class: 'dia-input', type: 'date', value: dia, max: hoje(), onchange: (ev) => { if (ev.target.value) irParaDia(ev.target.value); } }), h('span', { class: 'dia-ext', text: DIA_LONGO[dow(dia)] }), eHoje ? h('span', { class: 'selo-hoje', text: 'hoje' }) : null),
         h('button', { type: 'button', class: 'btn icone', 'aria-label': 'Próximo dia', title: eHoje ? 'Hoje é o último dia' : 'Próximo dia', disabled: eHoje, onclick: () => irParaDia(somar(dia, 1)) }, ic('dir')),
         h('button', { type: 'button', class: 'btn peq', disabled: eHoje, onclick: () => irParaDia(hoje()) }, 'Hoje'));
-      const t = d && d.totais;
+      const t = d && d.totais ? Object.assign({}, d.totais, d.totalDia || {}) : null, td = t; // contagem total do dia (sem filtro): totalDia do servidor; servidor antigo cai nos totais
       const kpi = (cls, icone, valor, rot) => h('li', { class: 'mini-kpi ' + cls }, ic(icone), h('b', { class: 'num', text: num(valor) }), h('span', { text: rot }));
       return [h('div', { class: 'plan-cab' }, h('div', { class: 'plan-tit' }, h('h2', { text: 'Planilha de entrega' }), h('p', { class: 'mudo peq', text: 'Tudo que foi bipado em um dia. Escolha as transportadoras, marque os pedidos e imprima a lista de saída.' })), navDia),
-        t ? h('ul', { class: 'mini-kpis', 'aria-label': 'Resumo do dia' }, kpi('azul', 'pacote', t.pedidos, t.pedidos === 1 ? 'pedido' : 'pedidos'), kpi('azul', 'caixaEntrada', t.volumes, t.volumes === 1 ? 'volume' : 'volumes'), kpi(t.aguardandoNota ? 'ambar' : 'verde', t.aguardandoNota ? 'relogio' : 'okCirculo', t.aguardandoNota, 'aguardando nota'), kpi('roxo', 'troca', t.trocadas, t.trocadas === 1 ? 'troca de transportadora' : 'trocas de transportadora'), kpi('verde', 'impressora', t.impressos, t.impressos === 1 ? 'já impresso' : 'já impressos')) : null];
+        t ? quadroTotalDia(t, kpi) : null];
     });
   }
   /* --- filtros: busca e chips de transportadora --- */
@@ -1124,15 +1134,23 @@
   function marcarLinha(l, marcar, intervalo, i) {
     const vis = linhasFiltradas();
     if (intervalo && pl.ultimoIdx >= 0 && pl.ultimoIdx < vis.length) { const a = Math.min(pl.ultimoIdx, i), b = Math.max(pl.ultimoIdx, i); for (let k = a; k <= b; k++) { if (marcar) pl.sel.add(vis[k].id); else pl.sel.delete(vis[k].id); } } else if (marcar) pl.sel.add(l.id); else pl.sel.delete(l.id);
+    if (marcar) { const novas = intervalo ? vis.slice(Math.min(pl.ultimoIdx < 0 ? i : pl.ultimoIdx, i), Math.max(pl.ultimoIdx < 0 ? i : pl.ultimoIdx, i) + 1) : [l]; for (const x of novas) { const k = chaveTr(x.transportadora); if (pl.sel.has(x.id) && !pl.ordemMarca.some((n) => chaveTr(n) === k)) pl.ordemMarca.push(nomeTr(x.transportadora)); } }
     pl.ultimoIdx = i; sincronizarSelecao();
   }
   function marcarTodos(marcar) { const vis = linhasFiltradas(); for (const l of vis) { if (marcar) pl.sel.add(l.id); else pl.sel.delete(l.id); } sincronizarSelecao(); }
   // atualiza só o que mudou na tela (sem redesenhar a tabela)
   function sincronizarSelecao() {
+    { const ks = new Set(selecionadas().map((x) => chaveTr(x.transportadora))); pl.ordemMarca = pl.ordemMarca.filter((n) => ks.has(chaveTr(n))); } // só continuam na ordem as transportadoras que ainda têm pedido marcado
     if (ui.plCorpo) for (const tr of ui.plCorpo.querySelectorAll('tr.linha-plan')) { const on = pl.sel.has(tr.getAttribute('data-id')); tr.classList.toggle('marcada', on); const c = tr.querySelector('.caixa-sel'); if (c) c.checked = on; }
     const vis = linhasFiltradas(), n = vis.filter((l) => pl.sel.has(l.id)).length;
     if (ui.plTodos) { ui.plTodos.checked = vis.length > 0 && n === vis.length; ui.plTodos.indeterminate = n > 0 && n < vis.length; }
-    renderPlanBarra();
+    resumoFiltro(); renderPlanBarra();
+  }
+  // "Filtrado: n de N" e "Selecionados: n" ficam à parte do quadro do total do dia (que não muda ao filtrar nem ao marcar)
+  function resumoFiltro() {
+    if (!ui.plResumoFiltro || !pl.dados) return;
+    const vis = linhasFiltradas(), total = linhasDoDia().length, filtrando = Boolean(pl.transp.size || pl.q.trim()), nSel = vis.filter((l) => pl.sel.has(l.id)).length;
+    ui.plResumoFiltro.textContent = total ? (filtrando ? 'Filtrado: ' + num(vis.length) + ' de ' + plural(total, 'pedido', 'pedidos') : plural(total, 'pedido', 'pedidos') + ' neste dia') + (nSel ? ' · Selecionados: ' + num(nSel) : '') : '';
   }
   function renderPlanTabela() {
     if (!ui.plTabela) return; const d = pl.dados;
@@ -1140,7 +1158,7 @@
     if (pl.erro && !d) { ui.plTabela.replaceChildren(h('div', { class: 'erro erro-bloco', role: 'alert' }, h('div', { class: 'linha-erro' }, ic('alerta'), pl.erro), botao('Tentar de novo', { class: 'btn peq', onclick: () => carregarPlanilha(false) }, ic('atualizar')))); ui.plResumoFiltro.textContent = ''; return; }
     if (!d) { ui.plTabela.replaceChildren(h('div', { class: 'esq-tab', role: 'status', 'aria-label': 'Carregando a planilha' }, Array.from({ length: 7 }, () => h('div', { class: 'esqueleto', style: 'height:52px;border-radius:12px' })))); ui.plResumoFiltro.textContent = ''; return; }
     const vis = linhasFiltradas(), total = linhasDoDia().length, filtrando = Boolean(pl.transp.size || pl.q.trim());
-    ui.plResumoFiltro.textContent = total ? (filtrando ? num(vis.length) + ' de ' + plural(total, 'pedido', 'pedidos') + ' neste dia' : plural(total, 'pedido', 'pedidos') + ' neste dia') : '';
+    resumoFiltro();
     if (!vis.length) {
       ui.plTabela.replaceChildren(C.vazio(filtrando ? 'busca' : 'caixaEntrada', filtrando ? 'Nenhum pedido com esses filtros' : 'Nenhum pedido bipado ' + (pl.dia === hoje() ? 'hoje' : 'neste dia'), filtrando ? 'Tire alguma transportadora ou confira a busca.' : (pl.dia === hoje() ? 'Quando a expedição bipar os pedidos, eles aparecem aqui sozinhos.' : 'Escolha outro dia nas setas ou volte para hoje.')),
         h('div', { class: 'vazio-acoes' }, filtrando ? botao('Limpar filtros', { class: 'btn', onclick: () => { pl.transp.clear(); pl.q = ''; if (ui.plBusca) ui.plBusca.value = ''; aposFiltro(); } }, ic('fechar')) : null, podeVoltarHoje() ? botao('Ir para hoje', { class: 'btn primario', onclick: () => irParaDia(hoje()) }, ic('calendario')) : null));
@@ -1202,13 +1220,19 @@
   function abrirImprimir() {
     const esc = escopoAcao(), linhas = esc.linhas; if (!linhas.length) return;
     const grupos = new Map(); for (const l of linhas) { const g = grupos.get(l.transportadora) || { nome: l.transportadora || 'Sem transportadora', n: 0, v: 0 }; g.n++; g.v += l.volumes || 0; grupos.set(l.transportadora, g); }
-    const lista = Array.from(grupos.values()).sort((a, b) => T.comparar(a.nome, b.nome));
+    // ORDEM DE SAÍDA: a da seleção. Chips escolhidos primeiro (na ordem em que foram clicados), depois as transportadoras dos pedidos marcados (na ordem em que o primeiro pedido de cada uma foi marcado);
+    // o que sobrar (ex.: "marcar todos", ou nada escolhido = imprimir todas) vem na ordem fixa de sempre (Retira 02, 03, 04, Brasil, São Paulo, TCS...).
+    const ordemSel = []; const jaTem = (n) => ordemSel.some((x) => chaveTr(x) === chaveTr(n));
+    for (const n of [...Array.from(pl.transp), ...pl.ordemMarca]) { if (!jaTem(n) && Array.from(grupos.values()).some((g) => chaveTr(g.nome) === chaveTr(n))) ordemSel.push(Array.from(grupos.values()).find((g) => chaveTr(g.nome) === chaveTr(n)).nome); }
+    const porFixa = Array.from(grupos.values()).sort((a, b) => T.comparar(a.nome, b.nome));
+    const lista = [...ordemSel.map((n) => porFixa.find((g) => chaveTr(g.nome) === chaveTr(n))), ...porFixa.filter((g) => !jaTem(g.nome))];
+    const temOrdem = ordemSel.length > 0;
     const semNota = linhas.filter((l) => !l.nf).length, jaImpr = linhas.filter((l) => l.impressoEm).length, semVol = linhas.filter((l) => l.volumes == null).length;
     const msg = h('p', { class: 'rast-msg', role: 'status' });
     let dlg; const bOk = h('button', { type: 'button', class: 'btn primario grande', onclick: async () => {
       bOk.disabled = true; msgEm(msg, 'Montando a lista…'); pl.ocupado = true;
       try {
-        const corpo = esc.selecionado || pl.q.trim() ? { dia: pl.dia, ids: linhas.map((l) => l.id) } : { dia: pl.dia, transportadoras: lista.map((g) => g.nome) };
+        const corpo = esc.selecionado || pl.q.trim() ? { dia: pl.dia, ids: linhas.map((l) => l.id), ordem: lista.map((g) => g.nome) } : { dia: pl.dia, transportadoras: lista.map((g) => g.nome) }; // as transportadoras vão já NA ORDEM da seleção; o servidor não reordena
         const j = await api('/api/expedicao/lista', { method: 'POST', corpo });
         if (!root.SC9ExpedicaoLista) throw new Error('O módulo de impressão não carregou. Recarregue a página.');
         dlg.fechar(); C.toast('Lista ' + (j.listaId || '') + ' pronta. Abrindo a impressão…');
@@ -1218,8 +1242,8 @@
     } }, ic('impressora'), 'Imprimir ' + plural(linhas.length, 'pedido', 'pedidos'));
     const aviso = (tom, icone, texto) => h('li', { class: 'aviso-lista ' + tom }, ic(icone), h('span', { text: texto }));
     const corpo = h('div', { class: 'imp-corpo' },
-      h('p', { class: 'imp-intro', text: esc.selecionado ? 'Vai imprimir os pedidos que você marcou, uma folha por transportadora, com espaço para a assinatura.' : 'Nenhum pedido marcado: vai imprimir todos os pedidos do filtro atual, uma folha por transportadora.' }),
-      h('ul', { class: 'imp-grupos' }, lista.map((g) => h('li', null, ic('nota'), h('b', { text: g.nome }), h('span', { text: plural(g.n, 'pedido', 'pedidos') + ' · ' + (g.v ? plural(g.v, 'volume', 'volumes') : 'volumes não anotados') })))),
+      h('p', { class: 'imp-intro', text: (esc.selecionado ? 'Vai imprimir os pedidos que você marcou' : 'Nenhum pedido marcado: vai imprimir todos os pedidos do filtro atual') + ', tudo junto numa folha só, com cada transportadora em seguida da outra' + (lista.length > 1 ? (temOrdem ? ', na ordem em que você escolheu:' : ', na ordem de sempre:') : '.') }),
+      h('ol', { class: 'imp-grupos' }, lista.map((g, i) => h('li', null, ic('nota'), h('b', { text: (lista.length > 1 ? (i + 1) + '. ' : '') + g.nome }), h('span', { text: plural(g.n, 'pedido', 'pedidos') + ' · ' + (g.v ? plural(g.v, 'volume', 'volumes') : 'volumes não anotados') })))),
       (semNota || jaImpr || semVol) ? h('ul', { class: 'avisos-lista' },
         semNota ? aviso('ambar', 'relogio', plural(semNota, 'pedido ainda está', 'pedidos ainda estão') + ' aguardando nota. Eles saem na lista escritos "aguardando nota".') : null,
         jaImpr ? aviso('azul', 'info', plural(jaImpr, 'pedido já foi impresso', 'pedidos já foram impressos') + ' antes. Pode imprimir de novo, a gente guarda o registro.') : null,

@@ -63,72 +63,80 @@
     c.append(el('span', 'lista-linha'), el('span', 'lista-rotulo', rotulo));
     return c;
   }
-  function folha(dados, g) {
-    const t = totaisGrupo(g);
-    const f = el('section', 'lista-folha');
+  // Contagem no topo: total do dia (sem filtro), o que está nesta lista e quantos pedidos de cada transportadora (na ordem em que saem).
+  const volTxt = (v) => plural(Math.round((Number(v) || 0) * 100) / 100, 'volume', 'volumes');
+  function contagem(dados) {
+    const grupos = dados.grupos, bloco = el('div', 'lista-contagem');
+    const td = dados.totalDia;
+    if (td && td.pedidos != null) { const p = el('p', 'lista-total-dia'); bloco.append(p); p.append(el('b', null, 'Total do dia ' + dmy(td.dia || dados.dia) + ': '), plural(td.pedidos, 'pedido', 'pedidos') + ' · ' + volTxt(td.volumes) + ' · ' + (Number(td.aguardandoNota) || 0) + ' aguardando nota'); }
+    const geral = grupos.reduce((a, g) => { const t = totaisGrupo(g); a.pedidos += t.pedidos; a.volumes += t.volumes; return a; }, { pedidos: 0, volumes: 0 });
+    const nesta = el('p', 'lista-nesta'); nesta.append(el('b', null, 'Nesta lista: '), plural(geral.pedidos, 'pedido', 'pedidos') + ' · ' + volTxt(geral.volumes));
+    bloco.append(nesta);
+    if (grupos.length > 1) bloco.append(el('p', 'lista-por-transp', grupos.map((g) => (g.transportadora || 'Sem transportadora') + ': ' + totaisGrupo(g).pedidos).join('  ·  ')));
+    return bloco;
+  }
+  // UMA folha contínua: com mais de uma transportadora, tudo na mesma tabela (um cabeçalho de grupo para cada uma, na ordem da seleção),
+  // numeração 01, 02, 03... seguida do começo ao fim e uma linha de "recebido por" compacta ao fim de cada grupo (sem quebrar página).
+  function folha(dados) {
+    const grupos = dados.grupos, varios = grupos.length > 1;
+    const total = grupos.reduce((n, g) => n + (g.linhas || []).length, 0);
+    const f = el('section', 'lista-folha' + (varios ? ' lista-unica' : ''));
     const cab = el('header', 'lista-cab');
-    cab.append(el('p', 'lista-marca', 'Central de Pedidos · Expedição'), el('h1', 'lista-titulo', 'Lista de saída para a transportadora'));
+    cab.append(el('p', 'lista-marca', 'Central de Pedidos · Expedição'), el('h1', 'lista-titulo', varios ? 'Lista de saída para as transportadoras' : 'Lista de saída para a transportadora'));
     const meta = el('div', 'lista-meta');
-    const transp = el('div', 'lista-transp'); transp.append(el('span', null, 'Transportadora'), el('b', null, g.transportadora || 'Sem transportadora'));
+    const transp = el('div', 'lista-transp'); transp.append(el('span', null, varios ? grupos.length + ' transportadoras' : 'Transportadora'), el('b', varios ? 'lista-transp-varias' : null, varios ? grupos.map((g) => g.transportadora || 'Sem transportadora').join(' · ') : (grupos[0].transportadora || 'Sem transportadora')));
     const dl = el('dl', 'lista-dados');
     const par = (k, v) => { const d = el('div'); d.append(el('dt', null, k), el('dd', null, v)); return d; };
+    const t = grupos.reduce((a, g) => { const x = totaisGrupo(g); a.pedidos += x.pedidos; a.volumes += x.volumes; a.semNota += x.semNota; return a; }, { pedidos: 0, volumes: 0, semNota: 0 });
     dl.append(par('Data', diaLongo(dados.dia)), par('Lista nº', dados.listaId || ''), par('Gerada por', (dados.geradoPor || '—') + (dados.geradoEm ? ' · ' + dataHora(dados.geradoEm) : '')), par('Total', plural(t.pedidos, 'pedido', 'pedidos') + ' · ' + plural(t.volumes, 'volume', 'volumes')));
-    const filtro = textoFiltro(dados, dados.grupos && dados.grupos.length > 1);
+    const filtro = varios && dados.escopo && dados.escopo.tipo === 'transportadoras' ? '' : textoFiltro(dados, varios);
     if (filtro) { const d = par('Filtro', filtro); d.className = 'lista-filtro'; dl.append(d); }
     meta.append(transp, dl);
+    f.append(cab, meta, contagem(dados));
 
     const tab = el('table', 'lista-tab');
-    tab.append(el('caption', 'lista-sr', 'Pedidos desta transportadora'));
+    tab.append(el('caption', 'lista-sr', varios ? 'Pedidos de cada transportadora, na ordem escolhida' : 'Pedidos desta transportadora'));
     const cols = [['Nº', 'c-n'], ['Pedido', 'c-ped'], ['Nota fiscal', 'c-nf'], ['Cliente', 'c-cli'], ['Vol.', 'c-vol'], ['Observação', 'c-obs'], ['Assinatura / OK', 'c-ass']];
     const thead = el('thead'), trh = el('tr');
     for (const [nome, cls] of cols) trh.append(el('th', cls, nome, { scope: 'col' }));
     thead.append(trh); tab.append(thead);
-    const tbody = el('tbody');
-    (g.linhas || []).forEach((l, i) => {
-      const tr = el('tr', i % 2 ? 'zebra' : '');
-      const nf = l.aguardandoNota || !l.nf ? el('td', 'c-nf sem-nota', 'aguardando nota') : el('td', 'c-nf', l.nf);
-      tr.append(el('td', 'c-n', numeroOrdem(i + 1, (g.linhas || []).length)), el('td', 'c-ped', l.pedido), nf, el('td', 'c-cli', l.cliente || '—'), el('td', 'c-vol', textoVolumes(l.volumes)), el('td', 'c-obs', l.observacao || ''), el('td', 'c-ass'));
-      tbody.append(tr);
-    });
-    tab.append(tbody);
+    let seq = 0;
+    for (const g of grupos) {
+      const tbody = el('tbody', varios ? 'lista-grupo-corpo' : '');
+      const tg = totaisGrupo(g);
+      if (varios) {
+        const tr = el('tr', 'lista-grupo'), td = el('td', 'lista-grupo-td', null, { colspan: String(cols.length) });
+        td.append(el('b', 'lista-grupo-nome', g.transportadora || 'Sem transportadora'), el('span', 'lista-grupo-cont', plural(tg.pedidos, 'pedido', 'pedidos') + ' · ' + volTxt(tg.volumes)));
+        tr.append(td); tbody.append(tr);
+      }
+      (g.linhas || []).forEach((l) => {
+        const tr = el('tr', seq % 2 ? 'zebra' : '');
+        const nf = l.aguardandoNota || !l.nf ? el('td', 'c-nf sem-nota', 'aguardando nota') : el('td', 'c-nf', l.nf);
+        tr.append(el('td', 'c-n', numeroOrdem(++seq, total)), el('td', 'c-ped', l.pedido), nf, el('td', 'c-cli', l.cliente || '—'), el('td', 'c-vol', textoVolumes(l.volumes)), el('td', 'c-obs', l.observacao || ''), el('td', 'c-ass'));
+        tbody.append(tr);
+      });
+      if (varios) { // quem leva assina aqui mesmo, no fim do próprio grupo (compacto, não quebra a página)
+        const tr = el('tr', 'lista-grupo-ass'), td = el('td', 'lista-grupo-ass-td', null, { colspan: String(cols.length) });
+        td.append(el('span', 'lista-ga-rot', 'Recebido por (' + (g.transportadora || 'Sem transportadora') + '):'), el('span', 'lista-ga-linha'), el('span', 'lista-ga-rot', 'Data e hora:'), el('span', 'lista-ga-linha curta'));
+        tr.append(td); tbody.append(tr);
+      }
+      tab.append(tbody);
+    }
+    f.append(tab);
 
     const tot = el('p', 'lista-totais');
     tot.append(el('b', null, plural(t.pedidos, 'pedido', 'pedidos') + ' · ' + plural(t.volumes, 'volume', 'volumes')), t.semNota ? el('span', null, ' · ' + plural(t.semNota, 'pedido aguardando nota', 'pedidos aguardando nota')) : '');
-    const assin = el('div', 'lista-assin');
-    assin.append(campoAssinatura('Entregue por (expedição)'), campoAssinatura('Recebido por (transportadora)'), campoAssinatura('Data e hora'));
+    const assin = el('div', 'lista-assin' + (varios ? ' lista-assin-unica' : ''));
+    assin.append(campoAssinatura('Entregue por (expedição)'), ...(varios ? [] : [campoAssinatura('Recebido por (transportadora)')]), campoAssinatura('Data e hora'));
     const bloco = el('div', 'lista-fim'); bloco.append(tot, assin);
-    f.append(cab, meta, tab, bloco);
-    return f;
-  }
-  // Capa de resumo (só quando há mais de uma transportadora): nome em destaque, pedidos e volumes de cada uma e o total geral.
-  function resumo(dados) {
-    const f = el('section', 'lista-resumo');
-    const cab = el('header', 'lista-cab');
-    cab.append(el('p', 'lista-marca', 'Central de Pedidos · Expedição'), el('h1', 'lista-titulo', 'Resumo da lista de saída'));
-    const sub = el('p', 'lista-sub', diaLongo(dados.dia) + (dados.listaId ? ' · Lista ' + dados.listaId : '') + (textoFiltro(dados) ? ' · ' + textoFiltro(dados) : ''));
-    const tab = el('table', 'lista-tab lista-tab-resumo');
-    tab.append(el('caption', 'lista-sr', 'Pedidos e volumes por transportadora'));
-    const thead = el('thead'), trh = el('tr');
-    for (const [nome, cls] of [['Nº', 'c-n'], ['Transportadora', 'c-tr'], ['Pedidos', 'c-vol'], ['Volumes', 'c-vol']]) trh.append(el('th', cls, nome, { scope: 'col' }));
-    thead.append(trh); tab.append(thead);
-    const tbody = el('tbody');
-    dados.grupos.forEach((g, i) => {
-      const t = totaisGrupo(g), tr = el('tr', i % 2 ? 'zebra' : '');
-      tr.append(el('td', 'c-n', numeroOrdem(i + 1, dados.grupos.length)), el('td', 'c-tr', g.transportadora || 'Sem transportadora'), el('td', 'c-vol', t.pedidos), el('td', 'c-vol', t.volumes ? textoVolumes(t.volumes) : '—'));
-      tbody.append(tr);
-    });
-    const geral = dados.grupos.reduce((a, g) => { const t = totaisGrupo(g); a.pedidos += t.pedidos; a.volumes += t.volumes; return a; }, { pedidos: 0, volumes: 0 });
-    const tr = el('tr', 'lista-total'); tr.append(el('td', 'c-n', ''), el('td', 'c-tr', 'Total geral'), el('td', 'c-vol', geral.pedidos), el('td', 'c-vol', geral.volumes ? Math.round(geral.volumes * 100) / 100 : '—'));
-    tbody.append(tr); tab.append(tbody);
-    f.append(cab, sub, tab, el('p', 'lista-obs', 'Cada transportadora tem a sua folha, com a numeração começando em 01 e espaço para assinatura.'));
+    f.append(bloco);
     return f;
   }
   function montar(dadosOriginais) {
     validar(dadosOriginais);
     const dados = comNomes(dadosOriginais);
     const raiz = el('div', 'lista-impressao', null, { id: ID_RAIZ, 'aria-hidden': 'true' });
-    if (dados.grupos.length > 1) raiz.append(resumo(dados));
-    for (const g of dados.grupos) raiz.append(folha(dados, g));
+    raiz.append(folha(dados));
     // rodapé fixo: o navegador o repete em todas as páginas impressas
     const rodape = textoRodape(dados);
     raiz.append(el('footer', 'lista-pe', rodape));

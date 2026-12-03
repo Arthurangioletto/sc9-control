@@ -5177,7 +5177,7 @@ async function handleApi(req, res, pathname) {
           const atual = await recebCarregar(body.dia);
           const planilha = await expPlanilhaDoDia(body.dia, hoje, {}, atual.entries);
           const agora = new Date();
-          const m = Exp.montarLista({ dia: body.dia, linhas: planilha.linhas, ids: body.ids, transportadoras: body.transportadoras, agora, geradoPor: sess.nome || sess.usuario, sufixo: crypto.randomBytes(2).toString("hex") });
+          const m = Exp.montarLista({ dia: body.dia, linhas: planilha.linhas, ids: body.ids, transportadoras: body.transportadoras, ordem: body.ordem, totalDia: planilha.totalDia, agora, geradoPor: sess.nome || sess.usuario, sufixo: crypto.randomBytes(2).toString("hex") });
           if (m.erro) return { erro: 400, msg: m.erro };
           const porId = new Map(m.selecionadas.map((x) => [x.id, x]));
           const em = agora.toISOString();
