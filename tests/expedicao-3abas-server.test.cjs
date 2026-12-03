@@ -16,7 +16,7 @@ async function subir() {
   for (const f of fs.readdirSync(path.join(__dirname, '..'))) if (/\.(js|html|css)$/.test(f)) fs.copyFileSync(path.join(__dirname, '..', f), path.join(dir, f));
   fs.mkdirSync(path.join(dir, 'data'));
   delete process.env.SUPABASE_URL; delete process.env.SUPABASE_SERVICE_KEY;
-  process.env.PORT = '0'; process.env.APP_PASSWORD = crypto.randomUUID(); process.env.SESSION_SECRET = crypto.randomUUID(); process.env.NODE_ENV = 'test';
+  process.env.PORT = '0'; process.env.APP_PASSWORD = crypto.randomUUID(); process.env.SESSION_SECRET = crypto.randomUUID(); process.env.NODE_ENV = 'test'; process.env.ENTREGA_ALIMENTA_RECEBIMENTO = '1'; // comportamento ANTIGO (a Entrega também cria entradas); o padrão desligado está em entrega-nao-entra-no-recebimento.test.cjs
   const server = require(path.join(dir, 'server.js'));
   if (!server.listening) await new Promise((r) => server.once('listening', r));
   const base = 'http://127.0.0.1:' + server.address().port;

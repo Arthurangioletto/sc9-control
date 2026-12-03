@@ -1400,6 +1400,16 @@ async function saidaReconciliar(indice) {
 // ---------------------------------------------------------------------------
 const RECEB_DIAS_DUP = 3;      // um pedido já recebido nesses últimos dias não entra de novo
 const RECEB_DIAS_ENTREGA = 10; // a planilha de Entrega confirma recebimentos desses últimos dias
+// Só o BIPE cria entrada no Recebimento (bipe do recebimento no início e coleta/saída). A planilha de Entrega carregada na base é CONTROLE do SC9:
+// ela continua completando o que já foi bipado (nota, transportadora, volume vindo da base, saiu/data de entrega), mas NÃO introduz pedido no Recebimento.
+// ENTREGA_ALIMENTA_RECEBIMENTO=1 (variável de ambiente) volta ao comportamento antigo: a Entrega também CRIA entradas (origem "entrega") ao carregar o SC9 e no botão "Trazer da planilha de Entrega". Padrão: desligado.
+const entregaFlag = (v) => /^(1|true|sim|on|ligado)$/i.test(String(v === undefined || v === null ? "" : v).trim());
+const ENTREGA_ALIMENTA_RECEBIMENTO = entregaFlag(process.env.ENTREGA_ALIMENTA_RECEBIMENTO);
+// Entradas que a importação ANTIGA já criou (origem "entrega") ficam gravadas (nada é apagado), mas somem da leitura do Recebimento. RECEB_MOSTRAR_IMPORTADOS=1 as mostra de novo; com ENTREGA_ALIMENTA_RECEBIMENTO ligado elas também aparecem.
+const RECEB_MOSTRAR_IMPORTADOS = entregaFlag(process.env.RECEB_MOSTRAR_IMPORTADOS);
+const recebMostraImportados = () => ENTREGA_ALIMENTA_RECEBIMENTO || RECEB_MOSTRAR_IMPORTADOS;
+const recebImportada = (e) => Boolean(e) && e.origem === "entrega";
+const recebVisiveis = (entries) => (recebMostraImportados() || !Array.isArray(entries) ? entries : entries.filter((e) => !recebImportada(e))); // SÓ para leitura: quem grava de volta usa a lista completa
 const RECEB_MOTIVOS = ["Sem transportadora/coleta hoje", "Aguardando liberação ou pagamento do cliente", "Pedido incompleto (falta item)", "Alteração de pedido pendente", "Problema de endereço ou cadastro", "Cliente pediu para segurar", "Pedido cancelado ou retirado", "Outro"];
 const RECEB_PESQ_DIAS = 30;      // a pesquisa olha até 30 dias para trás
 const RECEB_PESQ_MAX = 200;      // máximo de recebimentos devolvidos de uma vez
@@ -1528,11 +1538,11 @@ async function expAtrasoSaidas() { // 1ª saída de cada pedido guardada pelo hi
   expAtrasoCache = { at: Date.now(), mapa };
   return mapa;
 }
-async function expRecebDias(de, ate) {
+async function expRecebDias(de, ate, { todos = false } = {}) { // todos: lista COMPLETA (inclui as importadas antigas, escondidas na leitura); só para quem vai gravar de volta
   const dias = Exp.diasEntre(de, ate);
   const lista = await expEmLotes(dias, 8, (d) => recebCarregar(d));
   const porDia = {}, removidosPorDia = {}, versoes = [];
-  dias.forEach((d, i) => { porDia[d] = lista[i].entries; removidosPorDia[d] = lista[i].removidos || []; versoes.push(d.slice(5) + ":" + (lista[i].versao || 0)); });
+  dias.forEach((d, i) => { porDia[d] = todos ? lista[i].entries : recebVisiveis(lista[i].entries); removidosPorDia[d] = lista[i].removidos || []; versoes.push(d.slice(5) + ":" + (lista[i].versao || 0)); });
   return { porDia, removidosPorDia, versoes };
 }
 async function expSaidasJanela(de, ate, hoje) {
@@ -1568,7 +1578,7 @@ async function expExecutarPlano({ de, ate, hoje, entrega, resolver, sess, arquiv
   const receb = await expRecebDias(Exp.addDias(de, -RECEB_DIAS_ENTREGA), hoje); // até hoje: pedido já recebido DEPOIS da data da Entrega não pode ser duplicado
   const saida = await expSaidasJanela(Exp.addDias(de, -EXP_SAIDA_ANTES), ate, hoje);
   const plano = Exp.planejarImportacao({
-    de, ate, agora, entrega, recebPorDia: receb.porDia, removidosPorDia: receb.removidosPorDia, saidaPorDia: saida.porDia, fallbackSaida: await expAtrasoSaidas(), resolver,
+    de, ate, agora, entrega, recebPorDia: receb.porDia, removidosPorDia: receb.removidosPorDia, saidaPorDia: saida.porDia, fallbackSaida: await expAtrasoSaidas(), resolver, criarEntradas: ENTREGA_ALIMENTA_RECEBIMENTO,
     por: sess ? sess.usuario : "sistema", nome, arquivo, gerarId: (ped) => `rx_${ped}_${Date.now().toString(36)}_${crypto.randomBytes(3).toString("hex")}`,
   });
   if (simular) return { plano, gravados: null, porDia: receb.porDia };
@@ -1578,17 +1588,17 @@ async function expExecutarPlano({ de, ate, hoje, entrega, resolver, sess, arquiv
     await recebGravar(a.dia, { ...atual, entries: Exp.aplicarAlteracao(atual.entries, a) });
     diasGravados++;
   }
-  return { plano, gravados: { dias: diasGravados, novos: plano.novos, confirmados: plano.confirmados }, porDia: receb.porDia };
+  return { plano, gravados: { dias: diasGravados, novos: plano.novos, confirmados: plano.confirmados, volumesPreenchidos: plano.volumesPreenchidos }, porDia: receb.porDia };
 }
-// Ao salvar o SC9: nota/cliente/transportadora que faltavam entram nas entradas dos últimos 10 dias, os pedidos da Entrega ainda sem recebimento
-// viram entradas (origem "entrega") e os recebidos são marcados como saídos. Idempotente. Roda na fila do Recebimento.
+// Ao salvar o SC9: nota/cliente/transportadora que faltavam entram nas entradas JÁ BIPADAS dos últimos 10 dias, os recebidos são marcados como saídos pela Entrega
+// (e ganham o volume da base, se vier) e, SOMENTE com ENTREGA_ALIMENTA_RECEBIMENTO ligado, os pedidos da Entrega sem recebimento viram entradas (origem "entrega"). Idempotente. Roda na fila do Recebimento.
 async function expSincronizarAoSalvar(payload, indice) {
   return comFila("recebimento", async () => {
     const hoje = diaSP(), agoraIso = new Date().toISOString();
     const de = diaAnterior(hoje, RECEB_DIAS_ENTREGA - 1);
     const resolver = (p) => expInfoLeve(indice, p);
     const entrega = Exp.normalizarEntrega(payload.entregaInfo);
-    const receb = await expRecebDias(Exp.addDias(de, -RECEB_DIAS_ENTREGA), hoje);
+    const receb = await expRecebDias(Exp.addDias(de, -RECEB_DIAS_ENTREGA), hoje, { todos: true }); // completa: o que for gravado de volta não pode perder as importadas antigas escondidas
     const alterados = new Map();
     let preenchidos = 0;
     for (const dia of Exp.diasEntre(de, hoje)) {
@@ -1598,8 +1608,9 @@ async function expSincronizarAoSalvar(payload, indice) {
     let criados = 0, confirmados = 0;
     if (entrega.size) {
       const saida = await expSaidasJanela(Exp.addDias(de, -EXP_SAIDA_ANTES), hoje, hoje);
+      const visiveisPorDia = {}; for (const dia of Object.keys(receb.porDia)) visiveisPorDia[dia] = recebVisiveis(receb.porDia[dia]); // o plano só enxerga o que o Recebimento mostra
       const plano = Exp.planejarImportacao({
-        de, ate: hoje, agora: new Date(), entrega, recebPorDia: receb.porDia, removidosPorDia: receb.removidosPorDia, saidaPorDia: saida.porDia, fallbackSaida: await expAtrasoSaidas(), resolver,
+        de, ate: hoje, agora: new Date(), entrega, recebPorDia: visiveisPorDia, removidosPorDia: receb.removidosPorDia, saidaPorDia: saida.porDia, fallbackSaida: await expAtrasoSaidas(), resolver, criarEntradas: ENTREGA_ALIMENTA_RECEBIMENTO,
         por: "sistema", nome: "SC9 carregado", arquivo: "SC9 carregado", gerarId: (ped) => `rx_${ped}_${Date.now().toString(36)}_${crypto.randomBytes(3).toString("hex")}`,
       });
       for (const a of plano.alteracoes) alterados.set(a.dia, Exp.aplicarAlteracao(alterados.get(a.dia) || receb.porDia[a.dia] || [], a));
@@ -1660,7 +1671,7 @@ function expTextoBusca(v) {
 }
 // planilha de UM dia: entradas do Recebimento + o que o SC9 mais novo sabe (nota/cliente/transportadora), com a transportadora EFETIVA
 async function expPlanilhaDoDia(dia, hoje, filtros, entriesDoDia) {
-  const d = entriesDoDia ? { entries: entriesDoDia } : await recebCarregar(dia);
+  const d = { entries: recebVisiveis(entriesDoDia || (await recebCarregar(dia)).entries) };
   let indice = null; try { indice = await expIndice(); } catch { /* sem índice: mostra o que a entrada já tem */ }
   let snap = null; try { snap = await expSnapshot(); } catch { /* sem SC9 */ }
   return Exp.planilhaDoDia({ dia, hoje, entries: d.entries, resolver: (p) => expInfoLeve(indice, p), filtros: filtros || {}, geradoEm: new Date().toISOString(), baseEntregaEm: snap ? snap.savedAt || null : null });
@@ -4658,13 +4669,13 @@ async function handleApi(req, res, pathname) {
       const ver = [dia, d.versao || 0, ...versoes, log.uploads.length, ultima ? ultima.em : "", cfg.alertaHoras, indiceExp ? indiceExp.savedAt || "" : ""].join("|");
       if (q.get("v") !== null && q.get("v") === ver) return sendJson(res, 200, { igual: true, versao: ver, hoje });
       const acesso = expAcesso(sess), soBipar = expSoBipar(acesso);
-      let entries = d.entries.map((e) => ({ ...Exp.visaoEntrada(e, expInfoLeve(indiceExp, e.pedido)), desceu: descerResumo(mapa.get(e.pedido)) })); // a nota (e cliente/transportadora) vem do SC9 mais novo, nunca fica congelada
+      let entries = recebVisiveis(d.entries).map((e) => ({ ...Exp.visaoEntrada(e, expInfoLeve(indiceExp, e.pedido)), desceu: descerResumo(mapa.get(e.pedido)) })); // a nota (e cliente/transportadora) vem do SC9 mais novo, nunca fica congelada
       if (soBipar) entries = entries.filter((e) => e.recebidoPorUsuario === sess.usuario).map(expSemInternos); // só o que ELE bipou hoje
       // "desceu" (Saída) nos últimos 2 dias que ainda NÃO foi recebido (em nenhum dos últimos dias)
       let faltando = [];
       if (dia === hoje && !soBipar) {
         const recebidos = new Set();
-        for (const dd of recebDiasJanela(hoje, RECEB_DIAS_DUP)) for (const e of (await recebCarregar(dd)).entries) recebidos.add(e.pedido);
+        for (const dd of recebDiasJanela(hoje, RECEB_DIAS_DUP)) for (const e of recebVisiveis((await recebCarregar(dd)).entries)) recebidos.add(e.pedido);
         for (const [ped, a] of mapa) {
           if (a.dia !== hoje && a.dia !== diaAnterior(hoje, 1)) continue;
           if (recebidos.has(ped)) continue;
@@ -4696,7 +4707,7 @@ async function handleApi(req, res, pathname) {
       const log = await recebEntregasCarregar();
       const ultima = log.uploads.length ? log.uploads[log.uploads.length - 1] : null;
       let indiceF = null; try { indiceF = await expIndice(); } catch { /* sem índice */ }
-      return sendJson(res, 200, { ...require("./fechamento-dia.js").montarFechamento(d.entries.map((e) => Exp.visaoEntrada(e, expInfoLeve(indiceF, e.pedido))), { dia }), hoje, entregaEnviadaEm: ultima ? ultima.em : null });
+      return sendJson(res, 200, { ...require("./fechamento-dia.js").montarFechamento(recebVisiveis(d.entries).map((e) => Exp.visaoEntrada(e, expInfoLeve(indiceF, e.pedido))), { dia }), hoje, entregaEnviadaEm: ultima ? ultima.em : null });
     } catch (e) { return sendJson(res, 500, erroPublico(e, "erro ao montar o fechamento do dia")); }
   }
 
@@ -4725,7 +4736,7 @@ async function handleApi(req, res, pathname) {
       const resultados = []; const recebidos = new Set(); let total = 0;
       let indiceP = null; try { indiceP = await expIndice(); } catch { /* sem índice */ }
       for (const d of dias) {
-        const lista = (await recebCarregar(d)).entries;
+        const lista = recebVisiveis((await recebCarregar(d)).entries);
         for (const e0 of lista) { // já vem da mais nova para a mais antiga
           const e = Exp.visaoEntrada(e0, expInfoLeve(indiceP, e0.pedido));
           recebidos.add(e.pedido);
@@ -4785,7 +4796,7 @@ async function handleApi(req, res, pathname) {
       const r = await comFila("recebimento", async () => {
         let achado = null;
         for (const dia of recebDiasJanela(hoje, RECEB_DIAS_DUP)) {
-          const ex = (await recebCarregar(dia)).entries.find((e) => e.pedido === ped);
+          const ex = recebVisiveis((await recebCarregar(dia)).entries).find((e) => e.pedido === ped); // entrada importada antiga (escondida) não conta: o bipe cria a entrada de verdade e a antiga fica guardada
           if (ex) { achado = { dia, ex }; break; }
         }
         if (achado && achado.ex.origem !== "entrega") return { duplicado: achado.ex };
@@ -4802,7 +4813,7 @@ async function handleApi(req, res, pathname) {
           const atualDia = await recebCarregar(achado.dia);
           const novoDia = { ...atualDia, entries: atualDia.entries.map((x) => (x.id === achado.ex.id ? promovida : x)), removidos: atualDia.removidos };
           await recebGravar(achado.dia, novoDia);
-          return { entry: { ...promovida, desceu }, total: (await recebCarregar(hoje)).entries.length, desceu, promovido: true, larga, base: promovida };
+          return { entry: { ...promovida, desceu }, total: recebVisiveis((await recebCarregar(hoje)).entries).length, desceu, promovido: true, larga, base: promovida };
         }
         const atual = await recebCarregar(hoje);
         const novo = { ...atual, entries: [...atual.entries], removidos: atual.removidos };
@@ -4814,7 +4825,7 @@ async function handleApi(req, res, pathname) {
         };
         novo.entries.unshift(entry);
         await recebGravar(hoje, novo);
-        return { entry: { ...entry, desceu }, total: novo.entries.length, desceu, larga, base: entry };
+        return { entry: { ...entry, desceu }, total: recebVisiveis(novo.entries).length, desceu, larga, base: entry };
       });
       const limpa = expSoBipar(expAcesso(sess)) ? (x) => expSemInternos(Exp.entradaComVolume(Transportadoras.entrada(x))) : (x) => Exp.entradaComVolume(Transportadoras.entrada(x)); // sempre com o NOME da transportadora
       if (r.entregaAnterior) {
@@ -4999,7 +5010,7 @@ async function handleApi(req, res, pathname) {
     const dono = {
       "painel": ["GET", "planilha"], "pedidos": ["GET", "planilha"], "exportar": ["GET", "planilha"], "importar-entrega": ["POST", "despacho"], "rastreio": ["POST", "planilha"],
       "acesso": ["GET", "login"], "planilha": ["GET", "planilha"], "observacao": ["POST", "planilha"], "transportadora": ["POST", "planilha"], "lista": ["POST", "planilha"],
-      "entregas": ["GET", "pod"], "pod": ["POST", "pod"],
+      "entregas": ["GET", "pod"], "pod": ["POST", "pod"], "importados-entrega": ["GET", "planilha"],
     }[rota];
     if (!dono || dono[0] !== method) return sendJson(res, dono ? 405 : 404, { error: dono ? "método não permitido" : "não encontrado" });
     let sess;
@@ -5009,12 +5020,23 @@ async function handleApi(req, res, pathname) {
     } else {
       sess = await exigirRecebimento(req, res, dono[1] === "despacho" ? { despacho: true } : dono[1] === "pod" ? { pod: true } : { planilha: true }); if (!sess) return;
     }
-    const LIMITE_POR_MIN = { "painel": 60, "pedidos": 60, "exportar": 20, "importar-entrega": 10, "rastreio": 60, "acesso": 120, "planilha": 90, "observacao": 60, "transportadora": 40, "lista": 60, "entregas": 60, "pod": 120 };
+    const LIMITE_POR_MIN = { "painel": 60, "pedidos": 60, "exportar": 20, "importar-entrega": 10, "rastreio": 60, "acesso": 120, "planilha": 90, "observacao": 60, "transportadora": 40, "lista": 60, "entregas": 60, "pod": 120, "importados-entrega": 10 };
     if (limiteVendedoras("exp|" + rota + "|" + sess.usuario, LIMITE_POR_MIN[rota], 60000)) return sendJson(res, 429, { error: "Muitas requisições em pouco tempo. Aguarde um instante." });
     res.setHeader("Cache-Control", "no-store");
     const hoje = diaSP();
     const acessoExp = expAcesso(sess);
-    const podeImportar = acessoExp.importar;
+    const podeImportar = acessoExp.importar && ENTREGA_ALIMENTA_RECEBIMENTO; // o botão "Trazer da planilha de Entrega" só existe se a Entrega puder criar entradas
+
+    // Só o administrador: o que a importação antiga da Entrega deixou no Recebimento (somente leitura; nada é apagado nem alterado)
+    if (rota === "importados-entrega") {
+      if (sess.role !== "admin") return sendJson(res, 403, { error: "só o administrador" });
+      try {
+        const q = new URL(req.url, "http://localhost").searchParams;
+        const iv = Exp.intervalo(q.get("de") || "", q.get("ate") || "", hoje); if (iv.erro) return sendJson(res, 400, { error: iv.erro });
+        const receb = await expRecebDias(iv.de, iv.ate, { todos: true });
+        return sendJson(res, 200, { de: iv.de, ate: iv.ate, entregaAlimentaRecebimento: ENTREGA_ALIMENTA_RECEBIMENTO, mostrandoImportados: recebMostraImportados(), ...Exp.resumoImportadas(receb.porDia) });
+      } catch (e) { return sendJson(res, 500, erroPublico(e, "erro ao contar as entradas importadas")); }
+    }
 
     if (rota === "acesso") {
       return sendJson(res, 200, { admin: acessoExp.admin, abas: { bipar: acessoExp.bipar, planilha: acessoExp.planilha, pod: acessoExp.pod, visaoGeral: acessoExp.planilha || acessoExp.admin }, usuario: sess.usuario, nome: sess.nome });
@@ -5087,7 +5109,7 @@ async function handleApi(req, res, pathname) {
         const r = await comFila("recebimento", async () => {
           const exec = await expExecutarPlano({ de: iv.de, ate: iv.ate, hoje, entrega: c.entrega, resolver, sess, nome: sess.nome || sess.usuario, arquivo: Exp.ORIGEM_IMPORTACAO, simular });
           const p = exec.plano;
-          if (!simular && (p.novos || p.confirmados)) {
+          if (!simular && (p.novos || p.confirmados || p.volumesPreenchidos)) {
             const log = await recebEntregasCarregar();
             const registro = { em: new Date().toISOString(), por: sess.usuario, nome: sess.nome, arquivo: Exp.ORIGEM_IMPORTACAO, origem: Exp.ORIGEM_IMPORTACAO, de: iv.de, ate: iv.ate, pedidosNoArquivo: c.entrega.size, confirmados: p.confirmados, jaConfirmados: Math.max(0, p.jaExistiam - p.confirmados - p.anteriores), anteriores: p.anteriores, novos: p.novos };
             const novoLog = { ...log, uploads: [...log.uploads, registro].slice(-30) };
@@ -5101,6 +5123,7 @@ async function handleApi(req, res, pathname) {
         const anteriores = log.bases.filter((b) => b.em !== snap.savedAt), ant = anteriores[anteriores.length - 1] || null;
         return sendJson(res, 200, {
           simulacao: simular, de: iv.de, ate: iv.ate, baseEntregaEm: snap.savedAt || null, pedidosNaEntrega: c.entrega.size, pedidosNaEntregaAnterior: ant ? ant.pedidosNaEntrega : null,
+          criaEntradas: ENTREGA_ALIMENTA_RECEBIMENTO, naoBipados: p.naoBipados, volumesPreenchidos: p.volumesPreenchidos,
           candidatos: p.candidatos, novos: p.novos, jaExistiam: p.jaExistiam, confirmados: p.confirmados, anteriores: p.anteriores, removidosIgnorados: p.removidosIgnorados, semInfoSC9: p.semInfoSC9, porDia: p.porDia, porTransportadora: p.porTransportadora,
           ...(r.gravados ? { gravados: r.gravados } : {}),
         });

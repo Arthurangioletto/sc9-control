@@ -184,8 +184,8 @@ test('importação da Entrega: cria só o que falta, confirma o que já foi bipa
     ['100012', { data: '2026-11-10', transportadora: 'Brasil' }],   // fora do período
     ['100006', { data: '2026-11-24', transportadora: 'TCS' }]       // consta com data ANTES de ser recebido (dia 25): só sinaliza
   ]);
-  const args = { de: '2026-11-20', ate: HOJE, hoje: HOJE, agora: AGORA, entrega, recebPorDia: c.recebPorDia, saidaPorDia: c.saidaPorDia, resolver: c.resolver, por: 'dono', nome: 'Dono', gerarId: (p) => 'rx_' + p };
-  const plano = V.planejarImportacao(args);
+  const args = { criarEntradas: true, de: '2026-11-20', ate: HOJE, hoje: HOJE, agora: AGORA, entrega, recebPorDia: c.recebPorDia, saidaPorDia: c.saidaPorDia, resolver: c.resolver, por: 'dono', nome: 'Dono', gerarId: (p) => 'rx_' + p };
+  const plano = V.planejarImportacao(Object.assign({ criarEntradas: true }, args));
   assert.deepEqual([plano.candidatos, plano.novos, plano.jaExistiam, plano.confirmados, plano.anteriores, plano.semInfoSC9], [6, 3, 3, 1, 1, 2]);
   assert.deepEqual(plano.porDia, [{ dia: '2026-11-20', novos: 1 }, { dia: '2026-11-23', novos: 1 }, { dia: '2026-11-24', novos: 1 }]);
   assert.deepEqual(plano.porTransportadora, [{ nome: 'Brasil', novos: 2 }, { nome: 'TCS', novos: 1 }]);
@@ -214,7 +214,7 @@ test('importação da Entrega: cria só o que falta, confirma o que já foi bipa
 
 test('importação: pedido recebido há mais dias que a janela de duplicado mas dentro de 10 dias só é confirmado (não duplica)', () => {
   const rec = { '2026-11-15': [entrada('z1', '600001', { recebidoEm: '2026-11-15T13:00:00.000Z' })] };
-  const p = V.planejarImportacao({ de: '2026-11-20', ate: HOJE, hoje: HOJE, agora: AGORA, entrega: V.normalizarEntrega([['600001', { data: '2026-11-22' }]]), recebPorDia: rec, saidaPorDia: {}, resolver: () => null });
+  const p = V.planejarImportacao({ criarEntradas: true, de: '2026-11-20', ate: HOJE, hoje: HOJE, agora: AGORA, entrega: V.normalizarEntrega([['600001', { data: '2026-11-22' }]]), recebPorDia: rec, saidaPorDia: {}, resolver: () => null });
   assert.deepEqual([p.novos, p.confirmados], [0, 1]);
   assert.equal(p.alteracoes[0].dia, '2026-11-15');
 });
@@ -239,7 +239,7 @@ async function subir() {
   for (const f of fs.readdirSync(path.join(__dirname, '..'))) if (/\.(js|html|css)$/.test(f)) fs.copyFileSync(path.join(__dirname, '..', f), path.join(dir, f));
   fs.mkdirSync(path.join(dir, 'data'));
   delete process.env.SUPABASE_URL; delete process.env.SUPABASE_SERVICE_KEY;
-  process.env.PORT = '0'; process.env.APP_PASSWORD = crypto.randomUUID(); process.env.SESSION_SECRET = crypto.randomUUID(); process.env.NODE_ENV = 'test';
+  process.env.PORT = '0'; process.env.APP_PASSWORD = crypto.randomUUID(); process.env.SESSION_SECRET = crypto.randomUUID(); process.env.NODE_ENV = 'test'; process.env.ENTREGA_ALIMENTA_RECEBIMENTO = '1'; // estes testes cobrem o comportamento ANTIGO (a Entrega também cria entradas); o padrão desligado está em entrega-nao-entra-no-recebimento.test.cjs
   const server = require(path.join(dir, 'server.js'));
   if (!server.listening) await new Promise((r) => server.once('listening', r));
   const base = 'http://127.0.0.1:' + server.address().port;
@@ -467,7 +467,7 @@ test('importação: Entrega com data bem ANTES do bipe não duplica (qualquer re
   const rec = { '2026-11-20': [entrada('q1', '610001', { recebidoEm: '2026-11-20T13:00:00.000Z' })] };
   const entrega = V.normalizarEntrega([['610001', { data: '2026-11-10', transportadora: 'TCS' }], ['610002', { data: '2026-11-12', transportadora: 'TCS' }], ['610003', { data: '2026-11-13' }]]);
   const rem = { '2026-11-12': [{ id: 'x', pedido: '610002', origem: 'entrega' }] };
-  const p = V.planejarImportacao({ de: '2026-11-01', ate: HOJE, hoje: HOJE, agora: AGORA, entrega, recebPorDia: rec, removidosPorDia: rem, saidaPorDia: {}, resolver: () => null });
+  const p = V.planejarImportacao({ criarEntradas: true, de: '2026-11-01', ate: HOJE, hoje: HOJE, agora: AGORA, entrega, recebPorDia: rec, removidosPorDia: rem, saidaPorDia: {}, resolver: () => null });
   assert.deepEqual([p.candidatos, p.novos, p.confirmados, p.anteriores, p.removidosIgnorados], [3, 1, 0, 1, 1]);
   assert.deepEqual(p.alteracoes.map((a) => a.novas.map((n) => n.pedido)), [['610003']], 'só o 610003 é criado: o 610001 já foi recebido depois e o 610002 foi desfeito');
 });
