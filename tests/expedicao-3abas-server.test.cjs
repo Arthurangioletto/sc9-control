@@ -144,7 +144,7 @@ test('planilha de um dia: colunas, filtro de várias transportadoras, busca, sit
     assert.equal(l1.transportadora, 'Retira 02'); assert.equal(l1.trocada, false); assert.equal(l1.bipadoPor, 'Pessoa rec'); assert.equal(l1.origem, 'bipe'); assert.equal(l1.situacao, 'recebido'); assert.equal(l1.podStatus, 'pendente');
     assert.equal(l1.impressoEm, null); assert.equal(l1.observacao, ''); assert.deepEqual(l1.observacoes, []);
     assert.equal(j.linhas[1].aguardandoNota, true); assert.equal(j.linhas[1].nf, '');
-    assert.deepEqual(j.totais, { pedidos: 6, volumes: 0, aguardandoNota: 4, trocadas: 0, impressos: 0 });
+    assert.deepEqual(j.totais, { pedidos: 6, volumes: 6, aguardandoNota: 4, trocadas: 0, impressos: 0 });
     assert.deepEqual(j.transportadoras.map((t) => [t.nome, t.total]).sort(), [['Brasil', 2], ['Retira 02', 2], ['Retira 03', 1], ['TCE', 1]]);
 
     // várias transportadoras de uma vez (lista separada por vírgula ou parâmetro repetido); os chips continuam mostrando todas
@@ -162,7 +162,7 @@ test('planilha de um dia: colunas, filtro de várias transportadoras, busca, sit
     // volumes entram nos totais
     assert.equal((await rec('/api/recebimento/atualizar', { id: ids['810001'], volumes: 2 })).status, 200);
     assert.equal((await rec('/api/recebimento/atualizar', { id: ids['810004'], volumes: 3 })).status, 200);
-    j = await P(); assert.equal(j.totais.volumes, 5); assert.equal(j.transportadoras.find((t) => t.nome === 'Brasil').volumes, 3);
+    j = await P(); assert.equal(j.totais.volumes, 9); assert.equal(j.transportadoras.find((t) => t.nome === 'Brasil').volumes, 4);
     // outro dia: só o dia pedido (vazio)
     j = await P('?dia=' + ontem); assert.equal(j.dia, ontem); assert.deepEqual(j.linhas, []); assert.equal(j.totais.pedidos, 0);
     // validação

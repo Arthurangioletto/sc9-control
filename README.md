@@ -1009,6 +1009,14 @@ O líder logístico bipa **todos** os pedidos do dia, escolhe quais separadores 
 - **Decisões.** *Numeração:* contínua 01, 02, 03... em toda a lista (uma sequência só; três dígitos acima de 99). *Assinatura:* como cada transportadora levava a sua folha assinada, agora cada grupo termina com uma linha compacta "Recebido por (nome) / Data e hora" (sem quebrar página), e no fim há um único bloco "Entregue por (expedição) / Data e hora". Com uma transportadora só continua o bloco de três assinaturas de antes.
 - **Contagem total do dia.** O servidor devolve `totalDia` na planilha e na lista: `{ dia, pedidos, volumes, aguardandoNota, impressos, naoImpressos, trocadas, porTransportadora[{ nome, pedidos, volumes, impressos }] }`, sempre sobre TODOS os pedidos do dia (sem busca, filtro, situação nem seleção), com as transportadoras na ordem fixa. Na **tela**, o quadro "Total do dia DD/MM/AAAA" fica no topo da Planilha (pedidos, volumes, aguardando nota, já impressos, ainda não impressos, trocas e a contagem por transportadora) e não muda ao filtrar ou marcar; o que muda aparece à parte ("Filtrado: n de N · Selecionados: n"). No **papel**, o topo mostra "Total do dia ...: N pedidos · V volumes · X aguardando nota", "Nesta lista: n pedidos · v volumes" e uma linha com "nome: n" por transportadora na ordem impressa. Os números são os mesmos (mesmo `totalDia`). Testes: `tests/impressao-lista-unica.test.cjs`.
 
+### Volume não preenchido = 1 (`volume-padrao.js`)
+
+Volume vazio, `null`, em branco, 0 ou não numérico vale **1**, automaticamente, em todo lugar onde o volume é lido: planilha, lista impressa, totais do dia e por transportadora, chip "volumes", Entregas, Fechamento do dia, Saída, Excel/CSV e painel.
+
+- Novo bipe grava `volumes: 1` com `volumeAuto: true`. Registro antigo sem volume é lido como 1 **sem reescrever o arquivo**. Volume realmente anotado (2, 3, 10...) nunca muda.
+- Na tela o 1 aparece com um discreto "auto" (dica: "Volume padrão: 1, não informado"); no papel sai só o número. Digitar 0 na edição conta como não preenchido (fica 1, com aviso). A edição manual continua igual (1 a 999) e tira a marca "auto".
+- Módulo puro compartilhado servidor/navegador (`SC9Volume`); testes em `tests/volume-padrao.test.cjs`. A lógica de pedidos bloqueados não foi tocada.
+
 ## Próximos passos
 
 Revisão de 01/12/2026 (telas das vendedoras e do painel em 390×844 e 1440×900, mais o que as revisões de segurança deixaram para depois). Nada aqui está feito, exceto as linhas marcadas com **Feito** (detalhes na subseção "Feito em 01/12/2026", no fim desta seção). Esforço: **P** (horas), **M** (1 a 2 dias), **G** (mais que isso). Risco é o de mexer.

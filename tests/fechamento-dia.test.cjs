@@ -12,9 +12,9 @@ test('fechamento: agrupa por transportadora, soma volumes e separa confirmado, n
     e('1004', 'TCS', { volumes: 3, saiuEntrega: { transportadora: 'TCS TRANSPORTES', dataEntrega: '2026-11-24' } }),
     e('1005', '', { volumes: 1 })
   ], { dia: '2026-11-24' });
-  assert.deepEqual(f.totais, { recebidos: 5, volumes: 7, semVolume: 1, confirmados: 2, naoSai: 1, semConfirmacao: 2, divergencias: 0 });
+  assert.deepEqual(f.totais, { recebidos: 5, volumes: 8, semVolume: 1, confirmados: 2, naoSai: 1, semConfirmacao: 2, divergencias: 0 });
   const r = f.transportadoras.find((g) => g.nome === 'Retira 02');
-  assert.deepEqual([r.recebidos, r.volumes, r.semVolume, r.confirmados, r.naoSai, r.semConfirmacao], [3, 3, 1, 1, 1, 1]);
+  assert.deepEqual([r.recebidos, r.volumes, r.semVolume, r.confirmados, r.naoSai, r.semConfirmacao], [3, 4, 1, 1, 1, 1]);
   assert.equal(r.naoSaiLista[0].motivo, 'falta nota');
   assert.equal(r.semConfirmacaoLista[0].pedido, '1002');
   assert.ok(f.transportadoras.find((g) => g.nome === 'Sem transportadora'), 'pedido sem transportadora não some');

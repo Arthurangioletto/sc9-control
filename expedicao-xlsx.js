@@ -14,6 +14,13 @@
   const nomeTr = (v) => (Transp && Transp.nome ? Transp.nome(v) : String(v == null ? '' : v).trim());
   const comNome = (l) => (l && typeof l === 'object' ? Object.assign({}, l, { transportadora: nomeTr(l.transportadora), transportadoraOriginal: l.transportadoraOriginal ? nomeTr(l.transportadoraOriginal) : l.transportadoraOriginal, saiuEntrega: l.saiuEntrega && l.saiuEntrega.transportadora ? Object.assign({}, l.saiuEntrega, { transportadora: nomeTr(l.saiuEntrega.transportadora) }) : l.saiuEntrega }) : l);
 
+  let Vol = root.SC9Volume || null; // volume não preenchido = 1 (padrão)
+  if (!Vol && typeof require === 'function') { try { Vol = require('./volume-padrao.js'); } catch (e) { Vol = null; } }
+  const volDe = (v) => (Vol ? Vol.volume(v) : (Number(v) > 0 ? Number(v) : 1));
+  // pedido que só desceu do estoque (ou só aparece na Entrega) ainda não foi bipado/recebido: não tem volume, nem o padrão
+  const semRecebimento = (l) => l && l.volumes == null && /^(desceu_nao_recebido|saiu_sem_recebimento)$/.test(String(l.situacao || ''));
+  const volCel = (l) => (semRecebimento(l) ? '' : volDe(l && l.volumes));
+  const volSoma = (l) => (semRecebimento(l) ? 0 : volDe(l && l.volumes));
   const dmy = (d) => (d && /^\d{4}-\d{2}-\d{2}/.test(d) ? d.slice(8, 10) + '/' + d.slice(5, 7) + '/' + d.slice(0, 4) : '');
   const hora = (iso) => (iso ? new Date(iso).toLocaleTimeString('pt-BR', { timeZone: FUSO, hour: '2-digit', minute: '2-digit' }) : '');
   const diaIso = (iso) => (iso ? new Date(iso).toLocaleDateString('sv-SE', { timeZone: FUSO }) : '');
@@ -32,7 +39,7 @@
   const CAB_CSV = ['Dia', 'Pedido', 'Nota', 'Cliente', 'Transportadora', 'Volumes', 'Recebido em', 'Data de saída', 'Situação', 'Rastreio (código)', 'Rastreio (link)', 'Armazém'];
   function linhasCsv(linhas0) {
     const linhas = (linhas0 || []).map(comNome);
-    return linhas.slice().sort((a, b) => (a.transportadora || '').localeCompare(b.transportadora || '', 'pt-BR') || ordenar(a, b)).map((l) => [dmy(l.dia), l.pedido, l.nf || 'Aguardando nota', l.cliente || '', l.transportadora || '', l.volumes == null ? '' : l.volumes, dataHoraReceb(l), dataSaida(l), situacaoTexto(l), l.rastreioCodigo || '', l.rastreioLink || '', l.armazem || '']);
+    return linhas.slice().sort((a, b) => (a.transportadora || '').localeCompare(b.transportadora || '', 'pt-BR') || ordenar(a, b)).map((l) => [dmy(l.dia), l.pedido, l.nf || 'Aguardando nota', l.cliente || '', l.transportadora || '', volCel(l), dataHoraReceb(l), dataSaida(l), situacaoTexto(l), l.rastreioCodigo || '', l.rastreioLink || '', l.armazem || '']);
   }
 
   /* ---------- Excel ---------- */
@@ -54,7 +61,7 @@
     ws.mergeCells(1, 1, 1, n); const t = ws.getCell(1, 1);
     t.value = 'Manifesto de saída · ' + nome; t.font = fonte(16, { bold: true, color: { argb: COR.branco } }); t.fill = solido(COR.azul); t.alignment = { vertical: 'middle', indent: 1 }; ws.getRow(1).height = 30;
     ws.mergeCells(2, 1, 2, n); const s = ws.getCell(2, 1);
-    const vol = linhas.reduce((a, l) => a + (Number(l.volumes) || 0), 0);
+    const vol = linhas.reduce((a, l) => a + volSoma(l), 0);
     s.value = meta.periodo + ' · ' + linhas.length + (linhas.length === 1 ? ' pedido' : ' pedidos') + ' · ' + vol + (vol === 1 ? ' volume' : ' volumes') + (meta.soPendentes ? ' · só o que falta sair' : '') + ' · gerado em ' + meta.geradoEm;
     s.font = fonte(10, { color: { argb: COR.azulEscuro } }); s.fill = solido(COR.azulClaro); s.alignment = { vertical: 'middle', indent: 1 }; ws.getRow(2).height = 20;
     ws.getRow(3).height = 6;
@@ -64,12 +71,12 @@
     for (const l of linhas.slice().sort(ordenar)) { if (!dias.has(l.dia)) dias.set(l.dia, []); dias.get(l.dia).push(l); }
     for (const [dia, lista] of dias) {
       ws.mergeCells(r, 1, r, n); const d = ws.getCell(r, 1);
-      const v = lista.reduce((a, l) => a + (Number(l.volumes) || 0), 0);
+      const v = lista.reduce((a, l) => a + volSoma(l), 0);
       d.value = nomeDia(dia) + ', ' + dmy(dia) + ' · ' + lista.length + (lista.length === 1 ? ' pedido' : ' pedidos') + ' · ' + v + (v === 1 ? ' volume' : ' volumes');
       d.font = fonte(11, { bold: true, color: { argb: COR.azulEscuro } }); d.fill = solido(COR.azulClaro); d.alignment = { vertical: 'middle', indent: 1 }; ws.getRow(r).height = 22; r++;
       lista.forEach((l, i) => {
         const row = ws.getRow(r); row.height = 20;
-        const vals = [dmy(l.dia), l.pedido, l.nf || 'Aguardando nota', l.cliente || '', l.volumes == null ? '' : Number(l.volumes), situacaoTexto(l), dataSaida(l), l.rastreioCodigo || '', l.rastreioLink || '', ''];
+        const vals = [dmy(l.dia), l.pedido, l.nf || 'Aguardando nota', l.cliente || '', volCel(l), situacaoTexto(l), dataSaida(l), l.rastreioCodigo || '', l.rastreioLink || '', ''];
         vals.forEach((v2, k) => {
           const c = row.getCell(k + 1); c.value = v2; c.border = bordas; c.font = fonte(10, k === 1 ? { bold: true } : (k === 2 && !l.nf ? { italic: true, color: { argb: COR.mudo } } : {}));
           c.alignment = { vertical: 'middle', horizontal: [4, 6, 8, 9].includes(k + 1) ? 'left' : 'center', wrapText: k === 3 || k === 5 };
@@ -96,7 +103,7 @@
     ['Transportadora', 'Pedidos', 'Volumes', 'Saíram', 'Faltam sair'].forEach((x, i) => { const c = cab.getCell(i + 1); c.value = x; c.font = fonte(10, { bold: true, color: { argb: COR.branco } }); c.fill = solido(COR.azulEscuro); c.border = bordas; c.alignment = { horizontal: i ? 'center' : 'left', vertical: 'middle' }; });
     let r = 5, ts = [0, 0, 0, 0];
     for (const [nome, linhas] of grupos) {
-      const vol = linhas.reduce((a, l) => a + (Number(l.volumes) || 0), 0), saiu = linhas.filter((l) => l.situacao === 'saiu').length;
+      const vol = linhas.reduce((a, l) => a + volSoma(l), 0), saiu = linhas.filter((l) => l.situacao === 'saiu').length;
       [nome, linhas.length, vol, saiu, linhas.length - saiu].forEach((v, i) => { const c = ws.getCell(r, i + 1); c.value = v; c.border = bordas; c.font = fonte(10, i === 0 ? { bold: true } : {}); c.alignment = { horizontal: i ? 'center' : 'left', vertical: 'middle' }; });
       ts[0] += linhas.length; ts[1] += vol; ts[2] += saiu; ts[3] += linhas.length - saiu; r++;
     }
@@ -122,7 +129,7 @@
   const trocaTxt = (l) => (l.trocada ? 'Era ' + (l.transportadoraOriginal || '') + ', saiu como ' + (l.transportadora || '') : '');
   function linhasPlanilha(linhas0) {
     const linhas = (linhas0 || []).map(comNome);
-    return linhas.map((l) => [dataPlan(l), l.pedido, l.cliente || '', l.nf || 'Aguardando nota', l.transportadora || '', l.armazem || '', l.volumes == null ? '' : Number(l.volumes), l.observacao || '', hora(l.bipadoEm), l.bipadoPor || '', l.saiuEntrega ? 'Saiu' : 'Na expedição', trocaTxt(l), hora(l.impressoEm)]);
+    return linhas.map((l) => [dataPlan(l), l.pedido, l.cliente || '', l.nf || 'Aguardando nota', l.transportadora || '', l.armazem || '', volDe(l.volumes), l.observacao || '', hora(l.bipadoEm), l.bipadoPor || '', l.saiuEntrega ? 'Saiu' : 'Na expedição', trocaTxt(l), hora(l.impressoEm)]);
   }
   async function gerarPlanilha(ExcelJS, dados, opcoes) {
     if (!ExcelJS) throw new Error('A biblioteca do Excel não carregou.');
@@ -131,7 +138,7 @@
     const ws = wb.addWorksheet('Planilha de entrega', { views: [{ state: 'frozen', ySplit: 3, showGridLines: false }], pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 } });
     const larg = [11, 12, 38, 14, 18, 14, 9, 40, 11, 18, 14, 30, 11];
     larg.forEach((w, i) => { ws.getColumn(i + 1).width = w; });
-    const n = CAB_PLAN.length, vol = linhas.reduce((a, l) => a + (Number(l.volumes) || 0), 0);
+    const n = CAB_PLAN.length, vol = linhas.reduce((a, l) => a + volSoma(l), 0);
     ws.mergeCells(1, 1, 1, n); const t = ws.getCell(1, 1);
     t.value = 'Planilha de entrega · ' + (o.diaTexto || dmy(dados.dia)) + ' · ' + linhas.length + (linhas.length === 1 ? ' pedido' : ' pedidos') + ' · ' + vol + (vol === 1 ? ' volume' : ' volumes');
     t.font = fonte(14, { bold: true, color: { argb: COR.branco } }); t.fill = solido(COR.azul); t.alignment = { vertical: 'middle', indent: 1 }; ws.getRow(1).height = 28;

@@ -8,6 +8,11 @@
   // código -> NOME, ordem e numeração 01, 02, 03... (mesma fonte do servidor: transportadoras.js); sem o módulo, a tela continua com o que o servidor mandou
   const T = root.SC9Transportadoras || { nome: (v) => String(v == null ? '' : v), comparar: (a, b) => String(a).localeCompare(String(b), 'pt-BR'), numeroOrdem: (i, n) => String(i).padStart(Math.max(2, String(n || 0).length), '0'), ORDEM: [] };
   const doc = root.document;
+  // volume não preenchido = 1 (padrão, mesma regra do servidor: volume-padrao.js); na tela, um discreto "auto" avisa que o 1 não foi anotado
+  const V = root.SC9Volume || { volume: (v) => (Number(v) > 0 ? Number(v) : 1) };
+  const volTxt = (n) => plural(V.volume(n), 'volume', 'volumes');
+  const AJUDA_VOL_AUTO = 'Volume padrão: 1, não informado. Quando o volume não é anotado (ou fica 0), vale 1.';
+  const marcaAuto = (auto) => (auto ? h('span', { class: 'vol-auto', title: AJUDA_VOL_AUTO, text: 'auto' }) : null);
   /* Colunas da aba "Planilha de entrega", na ordem e com os nomes da planilha de Entrega que o SC9 carrega.
    * Para trocar o nome ou a ordem de uma coluna, mexa SÓ aqui (k = qual dado a coluna mostra; nome = o que aparece no cabeçalho).
    * As três últimas são mais discretas (cls "discreta"). Os mesmos nomes saem no Excel/CSV baixado. */
@@ -598,7 +603,7 @@
       h('div', { class: 'det-info' },
         l.motivo ? h('p', { class: 'det-aviso' }, ic('relogio'), h('span', null, h('b', { text: 'Motivo de não sair hoje: ' }), l.motivo)) : null,
         l.transportadoraDiferente ? h('p', { class: 'det-aviso' }, ic('alerta'), h('span', null, 'A transportadora do SC9 é diferente da que consta na Entrega' + (l.transportadoraEntrega ? ' (' + l.transportadoraEntrega + ')' : '') + '.')) : null,
-        h('p', { class: 'mudo peq', text: [l.armazem ? 'Armazém: ' + l.armazem : '', l.volumes != null ? plural(l.volumes, 'volume', 'volumes') : 'Volumes não informados'].filter(Boolean).join(' · ') })),
+        h('p', { class: 'mudo peq', text: [l.armazem ? 'Armazém: ' + l.armazem : '', l.volumes != null ? volTxt(l.volumes) + (l.volumeAuto ? ' (padrão)' : '') : ''].filter(Boolean).join(' · ') })),
       l.id ? h('form', { class: 'det-rast', onsubmit: (ev) => { ev.preventDefault(); salvarRastreio(l, f.cod.value, f.link.value, msg, salvarBtn); } },
         h('h4', null, ic('pino'), 'Rastreio da transportadora'),
         h('p', { class: 'mudo peq', text: 'Cole aqui o código ou o link que a transportadora passou. Se colar o link no campo do código, a gente separa para você.' }),
@@ -627,7 +632,7 @@
       h('th', { scope: 'row', class: 'c-ped', 'data-label': 'Pedido' }, h('button', { type: 'button', class: 'abre-linha', 'aria-expanded': String(aberto), 'aria-label': (aberto ? 'Fechar' : 'Abrir') + ' detalhes do pedido ' + l.pedido, onclick: () => alternarLinha(l, false) }, ic('chevron'), h('b', { class: 'num', text: l.pedido })), h('span', { class: 'sub num', text: dm(l.dia) })),
       celula('Nota', celNota(l)),
       celula('Cliente', h('span', { class: 'cli', text: l.cliente || 'Cliente não informado' }), l.armazem ? h('span', { class: 'sub', text: l.armazem }) : null),
-      celula('Transportadora', h('span', { text: l.transportadora || '—' }), h('span', { class: 'sub' }, l.volumes == null ? 'volumes não informados' : plural(l.volumes, 'volume', 'volumes')), l.transportadoraDiferente ? h('span', { class: 'sub alerta-t', title: 'A transportadora do SC9 é diferente da que consta na Entrega' }, 'diferente da Entrega') : null),
+      celula('Transportadora', h('span', { text: l.transportadora || '—' }), h('span', { class: 'sub' }, l.volumes == null ? '' : volTxt(l.volumes) + (l.volumeAuto ? ' (padrão)' : '')), l.transportadoraDiferente ? h('span', { class: 'sub alerta-t', title: 'A transportadora do SC9 é diferente da que consta na Entrega' }, 'diferente da Entrega') : null),
       celula('Desceu', celDesceu(l)),
       celula('Recebido', celRecebido(l)),
       celula('Saída', l.dataEntrega ? h('b', { class: 'num', text: dataCurta(l.dataEntrega) }) : h('span', { class: 'mudo peq', text: '—' })),
@@ -870,7 +875,7 @@
       id: e.id || '', pedido: e.pedido || R.pedido || '', cliente: R.cliente || I.cliente || '', transportadora: R.transportadora || I.transportadora || '', armazem: R.armazem || I.armazem || '',
       linhas: R.linhas != null ? R.linhas : I.linhas, pecas: R.pecas != null ? R.pecas : I.pecas, conferente: R.conferente || I.conferente || '', nf,
       semDado: Boolean(R.semDadoSC9 != null ? R.semDadoSC9 : e.semDadoSC9) || (!I.cliente && !I.transportadora && !nf),
-      desceuEm, desceuPor: R.desceuPor || (d.status === 'ok' ? d.saidaPor : '') || '', minutos, recebidoEm: e.recebidoEm || '', recebidoPor: e.recebidoPorNome || '', volumes: e.volumes == null ? null : e.volumes, origem: e.origem || R.origem || 'bipe'
+      desceuEm, desceuPor: R.desceuPor || (d.status === 'ok' ? d.saidaPor : '') || '', minutos, recebidoEm: e.recebidoEm || '', recebidoPor: e.recebidoPorNome || '', volumes: e.volumes == null ? 1 : V.volume(e.volumes), volumeAuto: e.volumeAuto !== false && (e.volumeAuto === true || e.volumes == null || !(Number(e.volumes) > 0)), origem: e.origem || R.origem || 'bipe'
     };
   }
   async function biparUm(ped) {
@@ -939,24 +944,26 @@
   }
   async function guardarVolumes(r, valor, msg, botoes) {
     const v = String(valor == null ? '' : valor).trim();
-    if (v && (!/^\d{1,3}$/.test(v) || Number(v) < 1)) { msgEm(msg, 'Volumes: digite um número de 1 a 999.', 'erro'); return; }
+    if (v && !/^\d{1,3}$/.test(v)) { msgEm(msg, 'Volumes: digite um número de 1 a 999.', 'erro'); return; }
+    const zero = v !== '' && Number(v) === 0; // 0 digitado conta como não preenchido: fica o padrão (1)
     if (!r.c.id) return;
     botoes.forEach((x) => { x.disabled = true; }); msgEm(msg, 'Guardando…');
     try {
-      await api('/api/recebimento/atualizar', { method: 'POST', corpo: { id: r.c.id, volumes: v ? Number(v) : null } });
-      r.c.volumes = v ? Number(v) : null; bp.hist = bp.hist.map((x) => (x.id === r.c.id ? Object.assign({}, x, { volumes: r.c.volumes }) : x));
+      await api('/api/recebimento/atualizar', { method: 'POST', corpo: { id: r.c.id, volumes: v && !zero ? Number(v) : null } });
+      r.c.volumes = v && !zero ? Number(v) : 1; r.c.volumeAuto = !(v && !zero); bp.hist = bp.hist.map((x) => (x.id === r.c.id ? Object.assign({}, x, { volumes: r.c.volumes, volumeAuto: r.c.volumeAuto }) : x));
+      if (zero) C.toast('Zero conta como não preenchido: ficou 1 volume (padrão).');
       renderBipeRes(); focarBipe(); if (ui.geralMontada) carregarPainel().then(() => { renderKpis(); renderTransp(); });
       const t = ui.bipeRes.querySelector('.vol-salvo'); if (t) t.classList.add('pop');
     } catch (e) { if (!seSessaoCaiu(e)) { botoes.forEach((x) => { x.disabled = false; }); msgEm(msg, e.message, 'erro'); } }
   }
   function blocoVolumes(r) {
-    if (r.c.volumes) return h('div', { class: 'vol-salvo' }, ic('caixaEntrada'), h('span', null, h('b', { text: plural(r.c.volumes, 'volume', 'volumes') }), ' anotados'), h('button', { type: 'button', class: 'link-botao', onclick: () => { r.c.volumes = null; renderBipeRes(); const x = doc.getElementById('vol'); if (x) x.focus(); }, text: 'Mudar' }));
+    if (r.c.volumes && !r.c.volumeAuto) return h('div', { class: 'vol-salvo' }, ic('caixaEntrada'), h('span', null, h('b', { text: plural(r.c.volumes, 'volume', 'volumes') }), ' anotados'), h('button', { type: 'button', class: 'link-botao', onclick: () => { r.c.volumeAuto = true; renderBipeRes(); const x = doc.getElementById('vol'); if (x) x.focus(); }, text: 'Mudar' }));
     const msg = h('p', { class: 'rast-msg', role: 'status' }), botoes = [];
     const campo = h('input', { id: 'vol', class: 'entrada vol-campo', type: 'text', inputmode: 'numeric', maxlength: '3', placeholder: 'Outro', autocomplete: 'off', 'aria-label': 'Quantidade de volumes (opcional)' });
     const chips = [1, 2, 3, 4, 5].map((n) => { const b = h('button', { type: 'button', class: 'chip-vol', 'aria-label': n + (n === 1 ? ' volume' : ' volumes'), onclick: () => guardarVolumes(r, n, msg, botoes) }, String(n)); botoes.push(b); return b; });
     const ok = h('button', { type: 'button', class: 'btn peq', onclick: () => guardarVolumes(r, campo.value, msg, botoes) }, 'Guardar'); botoes.push(ok);
     campo.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); if (campo.value.trim()) guardarVolumes(r, campo.value, msg, botoes); else focarBipe(); } });
-    return h('div', { class: 'vol-bloco' }, h('span', { class: 'rotulo', id: 'vol-rot', text: 'Quantos volumes? (se quiser anotar agora)' }), h('div', { class: 'vol-linha', role: 'group', 'aria-labelledby': 'vol-rot' }, h('div', { class: 'chips-vol' }, chips), campo, ok), msg);
+    return h('div', { class: 'vol-bloco' }, h('span', { class: 'rotulo', id: 'vol-rot', text: 'Quantos volumes? (sem anotar, fica 1)' }), h('div', { class: 'vol-linha', role: 'group', 'aria-labelledby': 'vol-rot' }, h('div', { class: 'chips-vol' }, chips), campo, ok), msg);
   }
   function renderBipeRes() {
     if (!ui.bipeRes) return; const r = bp.res;
@@ -1056,11 +1063,12 @@
 
   /* --- cabeçalho: dia, resumo --- */
   /* Total do dia: SEMPRE todos os pedidos bipados no dia (sem filtro, sem seleção) e os mesmos números que saem no topo da lista impressa (totalDia do servidor). */
+  const comDica = (el, texto) => { if (texto) el.title = texto; return el; };
   function quadroTotalDia(t, kpi) {
     const nImp = t.impressos || 0, nNao = t.naoImpressos != null ? t.naoImpressos : Math.max(0, (t.pedidos || 0) - nImp), por = Array.isArray(t.porTransportadora) ? t.porTransportadora : [];
     return h('section', { class: 'total-dia', 'aria-label': 'Total do dia ' + dataCurtaCompleta(pl.dia) },
       h('div', { class: 'td-cab' }, h('h3', { text: 'Total do dia ' + dataCurtaCompleta(pl.dia) }), h('span', { class: 'mudo peq', text: 'todos os pedidos bipados no dia, sem filtro' })),
-      h('ul', { class: 'mini-kpis' }, kpi('azul', 'pacote', t.pedidos, t.pedidos === 1 ? 'pedido' : 'pedidos'), kpi('azul', 'caixaEntrada', t.volumes, t.volumes === 1 ? 'volume' : 'volumes'), kpi(t.aguardandoNota ? 'ambar' : 'verde', t.aguardandoNota ? 'relogio' : 'okCirculo', t.aguardandoNota, 'aguardando nota'),
+      h('ul', { class: 'mini-kpis' }, kpi('azul', 'pacote', t.pedidos, t.pedidos === 1 ? 'pedido' : 'pedidos'), comDica(kpi('azul', 'caixaEntrada', t.volumes, t.volumes === 1 ? 'volume' : 'volumes'), t.volumesPadrao ? t.volumesPadrao + (t.volumesPadrao === 1 ? ' pedido sem volume anotado conta' : ' pedidos sem volume anotado contam') + ' 1 volume (padrão): a soma já inclui' : ''), kpi(t.aguardandoNota ? 'ambar' : 'verde', t.aguardandoNota ? 'relogio' : 'okCirculo', t.aguardandoNota, 'aguardando nota'),
         kpi('verde', 'impressora', nImp, nImp === 1 ? 'já impresso' : 'já impressos'), kpi(nNao ? 'azul' : 'verde', 'nota', nNao, nNao === 1 ? 'ainda não impresso' : 'ainda não impressos'), kpi('roxo', 'troca', t.trocadas || 0, t.trocadas === 1 ? 'troca de transportadora' : 'trocas de transportadora')),
       por.length ? h('ul', { class: 'td-transp', 'aria-label': 'Por transportadora' }, por.map((g) => h('li', null, h('b', { text: nomeTr(g.nome) }), h('span', { text: plural(g.pedidos, 'pedido', 'pedidos') + ' · ' + plural(g.volumes, 'volume', 'volumes') + ' · ' + g.impressos + '/' + g.pedidos + ' impressos' })))) : null);
   }
@@ -1113,7 +1121,7 @@
       case 'nf': return h('td', base, celNotaPlan(l));
       case 'transportadora': return h('td', base, celTranspPlan(l));
       case 'armazem': return h('td', base, h('span', { text: l.armazem || '' }));
-      case 'volumes': return h('td', base, h('span', { class: 'num', text: l.volumes == null ? '' : String(l.volumes) }));
+      case 'volumes': return h('td', base, h('span', { class: 'num', text: String(V.volume(l.volumes)) }), marcaAuto(l.volumeAuto));
       case 'obs': return h('td', base, celObsPlan(l));
       case 'bipadoEm': return h('td', base, h('span', { class: 'num', text: horaDe(l.bipadoEm) }));
       case 'bipadoPor': return h('td', base, h('span', { text: primeiroNome(l.bipadoPor) }));
@@ -1227,7 +1235,7 @@
     const porFixa = Array.from(grupos.values()).sort((a, b) => T.comparar(a.nome, b.nome));
     const lista = [...ordemSel.map((n) => porFixa.find((g) => chaveTr(g.nome) === chaveTr(n))), ...porFixa.filter((g) => !jaTem(g.nome))];
     const temOrdem = ordemSel.length > 0;
-    const semNota = linhas.filter((l) => !l.nf).length, jaImpr = linhas.filter((l) => l.impressoEm).length, semVol = linhas.filter((l) => l.volumes == null).length;
+    const semNota = linhas.filter((l) => !l.nf).length, jaImpr = linhas.filter((l) => l.impressoEm).length, semVol = linhas.filter((l) => l.volumeAuto || l.volumes == null).length;
     const msg = h('p', { class: 'rast-msg', role: 'status' });
     let dlg; const bOk = h('button', { type: 'button', class: 'btn primario grande', onclick: async () => {
       bOk.disabled = true; msgEm(msg, 'Montando a lista…'); pl.ocupado = true;
@@ -1247,7 +1255,7 @@
       (semNota || jaImpr || semVol) ? h('ul', { class: 'avisos-lista' },
         semNota ? aviso('ambar', 'relogio', plural(semNota, 'pedido ainda está', 'pedidos ainda estão') + ' aguardando nota. Eles saem na lista escritos "aguardando nota".') : null,
         jaImpr ? aviso('azul', 'info', plural(jaImpr, 'pedido já foi impresso', 'pedidos já foram impressos') + ' antes. Pode imprimir de novo, a gente guarda o registro.') : null,
-        semVol ? aviso('suave', 'info', plural(semVol, 'pedido está', 'pedidos estão') + ' sem a quantidade de volumes anotada.') : null) : null,
+        semVol ? aviso('suave', 'info', plural(semVol, 'pedido está', 'pedidos estão') + ' sem volume anotado e sai' + (semVol === 1 ? '' : 'em') + ' com 1 volume (padrão).') : null) : null,
       msg);
     dlg = abrirDialogo({ titulo: 'Imprimir lista de saída', sub: diaLongoTxt(pl.dia), corpo, rodape: [h('button', { type: 'button', class: 'btn', onclick: () => dlg.fechar() }, 'Cancelar'), bOk], foco: '.primario' });
   }
@@ -1399,7 +1407,7 @@
     return h('tr', { class: 'linha-pod tom-' + m.tom, 'data-id': l.id },
       h('th', { scope: 'row', class: 'c-ped', 'data-label': 'Pedido' }, h('b', { class: 'num', text: l.pedido }), h('span', { class: 'sub num', text: l.nf ? 'NF ' + l.nf : 'aguardando nota' })),
       h('td', { class: 'c-cli', 'data-label': 'Cliente' }, h('span', { class: 'cli', text: l.cliente || 'Sem dado do SC9' }), l.observacao ? h('span', { class: 'sub', text: l.observacao }) : null),
-      h('td', { class: 'c-tr', 'data-label': 'Transportadora' }, h('b', { text: l.transportadora || '—' }), h('span', { class: 'sub', text: (l.volumes == null ? 'volumes não informados' : plural(l.volumes, 'volume', 'volumes')) })),
+      h('td', { class: 'c-tr', 'data-label': 'Transportadora' }, h('b', { text: l.transportadora || '—' }), h('span', { class: 'sub', text: (l.volumes == null ? '' : volTxt(l.volumes) + (l.volumeAuto ? ' (padrão)' : '')) })),
       h('td', { class: 'c-saida', 'data-label': 'Saiu em' }, h('span', { class: 'num', text: l.dataSaida ? dataCurta(l.dataSaida) : dm(l.dia) })),
       h('td', { class: 'c-link', 'data-label': 'Link da transportadora' }, celLinkPod(l)),
       h('td', { class: 'c-res', 'data-label': 'Resultado' }, seloPod(s)),
@@ -1466,7 +1474,7 @@
         await carregarEntregas(true);
       } catch (e) { if (!seSessaoCaiu(e)) { bs.forEach((b) => { b.disabled = false; }); msgEm(msg, e.message, 'erro'); } }
     }
-    const resumoPedido = h('div', { class: 'pod-pedido' }, h('div', null, h('b', { class: 'res-ped num', text: l.pedido }), h('span', { class: 'sub', text: l.nf ? 'Nota fiscal ' + l.nf : 'Aguardando nota' })), h('div', { class: 'pod-pedido-info' }, h('b', { text: l.cliente || 'Sem dado do SC9' }), h('span', { text: [l.transportadora, l.dataSaida ? 'saiu em ' + dataCurta(l.dataSaida) : '', l.volumes != null ? plural(l.volumes, 'volume', 'volumes') : ''].filter(Boolean).join(' · ') }), l.observacao ? h('span', { class: 'sub', text: 'Obs.: ' + l.observacao }) : null), seloPod(statusPod(l)));
+    const resumoPedido = h('div', { class: 'pod-pedido' }, h('div', null, h('b', { class: 'res-ped num', text: l.pedido }), h('span', { class: 'sub', text: l.nf ? 'Nota fiscal ' + l.nf : 'Aguardando nota' })), h('div', { class: 'pod-pedido-info' }, h('b', { text: l.cliente || 'Sem dado do SC9' }), h('span', { text: [l.transportadora, l.dataSaida ? 'saiu em ' + dataCurta(l.dataSaida) : '', l.volumes != null ? volTxt(l.volumes) : ''].filter(Boolean).join(' · ') }), l.observacao ? h('span', { class: 'sub', text: 'Obs.: ' + l.observacao }) : null), seloPod(statusPod(l)));
     const corpo = h('div', { class: 'pod-corpo' }, resumoPedido,
       h('section', { class: 'pod-passo' }, h('h4', null, h('span', { class: 'passo-n', 'aria-hidden': 'true', text: '1' }), 'Abra o link da transportadora'),
         h('div', { class: 'link-linha' }, h('div', { class: 'link-campo' }, h('label', { class: 'sr', for: 'pod-link', text: 'Link da transportadora' }), campoLink), abrirBtn),

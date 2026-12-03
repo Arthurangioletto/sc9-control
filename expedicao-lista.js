@@ -27,13 +27,17 @@
   const hora = (iso) => { const t = iso ? new Date(iso) : null; return t && !isNaN(t) ? t.toLocaleTimeString('pt-BR', { timeZone: FUSO, hour: '2-digit', minute: '2-digit' }) : ''; };
   const dataHora = (iso) => { const t = iso ? new Date(iso) : null; return t && !isNaN(t) ? t.toLocaleDateString('pt-BR', { timeZone: FUSO }) + ' às ' + hora(iso) : ''; };
   const plural = (n, um, varios) => Number(n || 0).toLocaleString('pt-BR') + ' ' + (Number(n) === 1 ? um : varios);
-  const textoVolumes = (v) => (v == null || v === '' ? '' : String(v));
+  // volume não preenchido = 1 (padrão): no papel sai só o número, sem marcador
+  let Vol = root.SC9Volume || null;
+  if (!Vol && typeof require === 'function') { try { Vol = require('./volume-padrao.js'); } catch (e) { Vol = null; } }
+  const volDe = (v) => (Vol ? Vol.volume(v) : (Number(v) > 0 ? Number(v) : 1));
+  const textoVolumes = (v) => String(volDe(v));
   const slug = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'transportadora';
   // Nome sugerido ao salvar em PDF: "Lista de saida - retira-3 - 2026-11-25"
   const nomeDocumento = (dados, grupo) => 'Lista de saida - ' + slug(nomeTr(grupo && grupo.transportadora)) + ' - ' + String((dados && dados.dia) || '');
   const totaisGrupo = (g) => {
     const linhas = (g && g.linhas) || [];
-    return { pedidos: g && g.totalPedidos != null ? g.totalPedidos : linhas.length, volumes: g && g.totalVolumes != null ? g.totalVolumes : linhas.reduce((a, l) => a + (Number(l.volumes) || 0), 0), semNota: linhas.filter((l) => l.aguardandoNota || !l.nf).length };
+    return { pedidos: g && g.totalPedidos != null ? g.totalPedidos : linhas.length, volumes: g && g.totalVolumes != null ? g.totalVolumes : linhas.reduce((a, l) => a + volDe(l.volumes), 0), semNota: linhas.filter((l) => l.aguardandoNota || !l.nf).length };
   };
   // Texto do "Filtro" no cabeçalho: o que foi impresso (pedidos marcados ou transportadoras escolhidas).
   function textoFiltro(dados, compacto) {
