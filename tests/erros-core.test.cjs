@@ -263,3 +263,106 @@ test('período curto: menos de 5 dias com conferência é leitura indicativa, me
   const longo = C.montarPainel({ registros: Array.from({ length: 40 }, (_, i) => reg(dias[i % 5], [L(1, 10, ANA)])), cfg: CFG, filtros: { de: '2026-12-01', ate: '2026-12-07' }, base: null }).geral;
   assert.equal(longo.periodoCurto, false); assert.equal(longo.diasComConferencia, 5);
 });
+
+/* ---------- denominador = pedidos conferidos no SC9 (regra do líder: só se lança erro) ---------- */
+const itSC9 = (ped, sep, conf, extra) => Object.assign({ armazem: 'Cambuci', pedido: String(ped), produto: 'P1', qt: 10, lote: 'L1', separador: sep, conferente: conf === undefined ? 'carla.avelino' : conf, pickEnd: '2026-12-01T15:00:00Z', confEnd: '2026-12-01T16:00:00Z' }, extra || {});
+const regErro = (ped, n, erros, extra) => Object.assign({ id: 'r' + ped, pedido: String(ped), dia: '2026-12-01', em: '2026-12-01T17:00:00Z', conferente: { usuario: 'carla', nome: 'Carla' }, linhas: [{ n, a: 'Cambuci', p: 'P1', q: 10, l: 'L1', s: 'qualquer', sk: 'qualquer', erros: erros || [ERRO('qtd_menos', 1)] }], resultado: 'com_erros' }, extra || {});
+const painelSC9 = (items, registros, extra) => C.montarPainelConferidos(Object.assign({ registros, cfg: CFG, filtros: { de: '2026-12-01', ate: '2026-12-01' }, sc9: C.baseConferidos({ savedAt: '2026-12-02T12:00:00Z', items, bloqueioPorPedido: [] }), saidas: new Map() }, extra || {}));
+
+test('separou 50 e 1 pedido com erro x separou 3 e 1 com erro: o denominador é do SC9 e a amostra pequena nunca vira o pior sem aviso', () => {
+  const items = [];
+  for (let i = 0; i < 50; i++) items.push(itSC9(200000 + i, 'Ana Souza'));
+  for (let i = 0; i < 3; i++) items.push(itSC9(300000 + i, 'Bia Lima'));
+  for (let i = 0; i < 300; i++) items.push(itSC9(500000 + i, 'Caio Reis'));
+  const regs = [regErro(200000, 1), regErro(300000, 1)].concat(Array.from({ length: 5 }, (_, i) => regErro(500000 + i, 1)));
+  const p = painelSC9(items, regs);
+  const ana = p.comparativo.separadores.find((x) => x.nome === 'Ana Souza'), bia = p.comparativo.separadores.find((x) => x.nome === 'Bia Lima'), caio = p.comparativo.separadores.find((x) => x.nome === 'Caio Reis');
+  assert.equal(ana.pedidos, 50); assert.equal(ana.pedidosComErro, 1); assert.equal(ana.taxaPedidos, 0.02); assert.equal(ana.intervalo, 'entre 0,4% e 10,5%');
+  assert.match(ana.leitura, /^Separou 50 pedidos e teve 1 com erro \(2,0%\): dentro da meta de pedidos/);
+  assert.equal(bia.pedidos, 3); assert.equal(bia.taxaPedidos, 1 / 3); assert.equal(bia.intervalo, 'entre 6,1% e 79,2%'); assert.equal(bia.amostraPequena, true); assert.equal(bia.posicao, null);
+  assert.match(bia.leitura, /Amostra pequena \(menos de 30 pedidos\): não concluir\.$/);
+  assert.equal(caio.pedidos, 300); assert.equal(caio.pedidosComErro, 5); assert.equal(caio.amostraPequena, false);
+  // ordenação por maior taxa: 1 em 3 (33%) NÃO fica no topo acima de 5 em 300 (1,7%): amostra pequena vai depois, com o aviso
+  const porTaxa = C.ordenarComparativo(p.comparativo.separadores, 'taxa', 'separador').map((x) => x.nome);
+  assert.deepEqual(porTaxa, ['Ana Souza', 'Caio Reis', 'Bia Lima']);
+  assert.deepEqual(C.ordenarComparativo(p.comparativo.separadores, 'erros', 'separador').map((x) => x.nome), ['Caio Reis', 'Ana Souza', 'Bia Lima']);
+  assert.deepEqual(C.ordenarComparativo(p.comparativo.separadores, 'pedidos', 'separador').map((x) => x.nome), ['Caio Reis', 'Ana Souza', 'Bia Lima']);
+  // diferença para a média da equipe (pontos percentuais): taxa da pessoa menos a taxa geral
+  assert.equal(p.geral.pedidos, 353); assert.equal(p.geral.pedidosComErro, 7);
+  assert.equal(ana.difEquipePP, Math.round((0.02 - 7 / 353) * 10000) / 100);
+});
+
+test('pedido conferido sem lançamento conta como SEM erro: o denominador não depende do que foi lançado na aba', () => {
+  const items = Array.from({ length: 40 }, (_, i) => itSC9(210000 + i, 'Ana Souza'));
+  const sem = painelSC9(items, []);
+  assert.equal(sem.geral.pedidos, 40); assert.equal(sem.geral.pedidosComErro, 0); assert.equal(sem.geral.taxaPedidos, 0); assert.equal(sem.geral.semaforo, 'verde'); assert.equal(sem.geral.acuracia, 1);
+  const um = painelSC9(items, [regErro(210001, 1)]);
+  assert.equal(um.geral.pedidos, 40); assert.equal(um.geral.taxaPedidos, 1 / 40);
+  assert.equal(um.geral.linhas, 40); assert.equal(um.geral.pecas, 400); assert.equal(um.geral.pecasDivergentes, 1); assert.equal(um.geral.pecasPorMil, 2.5);
+});
+
+test('erro sem SC9 (pedido fora da base, ainda sem conferência, bloqueado, linha não localizada) não entra na taxa e vira pendência de dado', () => {
+  const items = [itSC9(220001, 'Ana Souza'), itSC9(220002, 'Ana Souza', '0', { confEnd: null }), itSC9(220003, 'Ana Souza')];
+  const snap = { savedAt: '2026-12-02T12:00:00Z', items, bloqueioPorPedido: [['220003', { c: ['01'], e: [] }]] };
+  const regs = [regErro(220001, 1), regErro(220002, 1), regErro(220003, 1), regErro(999991, 1)];
+  const p = C.montarPainelConferidos({ registros: regs, cfg: CFG, filtros: { de: '2026-12-01', ate: '2026-12-01' }, sc9: C.baseConferidos(snap), saidas: new Map() });
+  assert.equal(p.geral.pedidos, 1, 'só o 220001 está conferido e sem bloqueio'); assert.equal(p.geral.pedidosComErro, 1);
+  const q = p.geral.qualidadeDado;
+  assert.equal(q.errosForaDoSC9, 3); assert.deepEqual(q.pendencias.map((x) => [x.pedido, x.motivo]).sort(), [['220002', 'aguardando'], ['220003', 'bloqueado'], ['999991', 'nao_na_base']]);
+  assert.equal(q.bloqueadosFora, 1); assert.equal(q.alerta, true);
+  // linha do erro que não existe no pedido do SC9
+  const r = regErro(220001, 7, [ERRO('qtd_menos', 1)]); r.linhas[0].p = 'PX';
+  const p2 = C.montarPainelConferidos({ registros: [r], cfg: CFG, filtros: { de: '2026-12-01', ate: '2026-12-01' }, sc9: C.baseConferidos({ savedAt: '2026-12-02T12:00:00Z', items: [itSC9(220001, 'Ana Souza')] }), saidas: new Map() });
+  assert.equal(p2.geral.pedidosComErro, 0); assert.equal(p2.geral.qualidadeDado.pendencias[0].motivo, 'linha_nao_localizada');
+  // sem base nenhuma: nada conferido, tudo é pendência
+  const p3 = C.montarPainelConferidos({ registros: [regErro(220001, 1)], cfg: CFG, filtros: { de: '2026-12-01', ate: '2026-12-01' }, sc9: null, saidas: new Map() });
+  assert.equal(p3.geral.pedidos, 0); assert.equal(p3.geral.qualidadeDado.semBase, true); assert.equal(p3.geral.qualidadeDado.errosForaDoSC9, 1);
+});
+
+test('a Saída p/ Expedição vale como prova de conferência quando o SC9 ainda não reflete; o dia é o da saída', () => {
+  const items = [itSC9(230001, 'Ana Souza', '0', { confEnd: null }), itSC9(230002, 'Ana Souza', '0', { confEnd: null })];
+  const base = C.baseConferidos({ savedAt: '2026-12-02T12:00:00Z', items });
+  const sem = C.montarPainelConferidos({ registros: [], cfg: CFG, filtros: { de: '2026-12-01', ate: '2026-12-02' }, sc9: base, saidas: new Map() });
+  assert.equal(sem.geral.pedidos, 0);
+  const com = C.montarPainelConferidos({ registros: [regErro(230001, 1)], cfg: CFG, filtros: { de: '2026-12-01', ate: '2026-12-02' }, sc9: base, saidas: new Map([['230001', '2026-12-02T14:00:00Z']]) });
+  assert.equal(com.geral.pedidos, 1); assert.equal(com.geral.pedidosComErro, 1); assert.equal(com.comparativo.dia[0].chave, '2026-12-02'); assert.equal(com.geral.qualidadeDado.pedidosViaSaida, 1);
+});
+
+test('linhas e pedidos bloqueados por crédito/estoque ficam fora de toda conta; armazém filtra a conta inteira', () => {
+  const items = [itSC9(240001, 'Ana Souza'), itSC9(240002, 'Ana Souza'), itSC9(240003, 'Ana Souza', 'carla.avelino', { armazem: 'Tambore' })];
+  const snap = { savedAt: '2026-12-02T12:00:00Z', items, bloqueioPorPedido: [['240002', { c: [], e: ['02'] }]] };
+  const todos = C.montarPainelConferidos({ registros: [], cfg: CFG, filtros: { de: '2026-12-01', ate: '2026-12-01' }, sc9: C.baseConferidos(snap), saidas: new Map() });
+  assert.equal(todos.geral.pedidos, 2); assert.equal(todos.geral.linhas, 2);
+  const cambuci = C.montarPainelConferidos({ registros: [], cfg: CFG, filtros: { de: '2026-12-01', ate: '2026-12-01', armazem: 'Cambuci' }, sc9: C.baseConferidos(snap), saidas: new Map() });
+  assert.equal(cambuci.geral.pedidos, 1);
+});
+
+test('o erro vai para o separador DA LINHA no SC9 (não para o texto do registro) e o numerador é sempre parte do denominador; por conferente e por dia', () => {
+  const items = [itSC9(250001, 'Ana Souza', 'carla.avelino'), itSC9(250001, 'Bia Lima', 'carla.avelino', { produto: 'P2', lote: 'L2' }), itSC9(250002, 'Bia Lima', 'dina.souza', { confEnd: '2026-12-02T10:00:00Z' })];
+  const r = regErro(250001, 2, [ERRO('lote_errado', 2)]); r.linhas[0].p = 'P2'; r.linhas[0].l = 'L2'; r.linhas[0].s = 'Fulano de Tal'; r.linhas[0].sk = 'fulano de tal';
+  const p = C.montarPainelConferidos({ registros: [r], cfg: CFG, filtros: { de: '2026-12-01', ate: '2026-12-02' }, sc9: C.baseConferidos({ savedAt: '2026-12-03T12:00:00Z', items }), saidas: new Map() });
+  const por = Object.fromEntries(p.comparativo.separadores.map((x) => [x.chave, x]));
+  assert.equal(por['bia lima'].pedidosComErro, 1); assert.equal(por['bia lima'].pedidos, 2); assert.equal(por['ana souza'].pedidosComErro, 0); assert.equal(por['ana souza'].pedidos, 1); assert.ok(!por['fulano de tal']);
+  for (const x of p.comparativo.separadores) assert.ok(x.pedidosComErro <= x.pedidos && x.linhasComErro <= x.linhas);
+  const conf = Object.fromEntries(p.comparativo.conferentes.map((x) => [x.chave, x]));
+  assert.equal(conf['carla avelino'].pedidos, 1); assert.equal(conf['carla avelino'].pedidosComErro, 1); assert.equal(conf['dina souza'].pedidos, 1);
+  assert.deepEqual(p.comparativo.dia.map((x) => [x.chave, x.pedidos, x.pedidosComErro]), [['2026-12-01', 1, 1], ['2026-12-02', 1, 0]]);
+  // média por dia trabalhado (dia com conferência)
+  assert.equal(p.geral.diasTrabalhados, 2); assert.equal(p.geral.mediaPedidosDia, 1); assert.equal(p.geral.mediaErrosDia, 0.5);
+  assert.equal(por['bia lima'].diasTrabalhados, 2);
+});
+
+test('registros antigos "sem erros" são só informação: não entram em taxa nenhuma e não são reescritos', () => {
+  const items = Array.from({ length: 3 }, (_, i) => itSC9(260001 + i, 'Ana Souza'));
+  const antigo = { id: 'old', pedido: '260001', dia: '2026-12-01', em: '2026-12-01T17:00:00Z', conferente: { usuario: 'carla', nome: 'Carla' }, linhas: [{ n: 1, a: 'Cambuci', p: 'P1', q: 10, l: 'L1', s: '', sk: '', erros: [] }], resultado: 'sem_erros' };
+  const copia = JSON.stringify(antigo);
+  const p = painelSC9(items, [antigo]);
+  assert.equal(p.geral.pedidos, 3); assert.equal(p.geral.pedidosComErro, 0); assert.equal(p.geral.qualidadeDado.registrosSemErroAntigos, 1); assert.equal(JSON.stringify(antigo), copia);
+});
+
+test('leitura em linguagem simples: conferente, período e semáforo', () => {
+  const base = { pedidos: 100, pedidosComErro: 1, taxaPedidos: 0.01, amostraPequena: false, amostraMinima: 30, semaforo: 'verde', semaforos: { pedidos: 'verde' }, metaPedidos: 3, conclusivo: false };
+  assert.equal(C.leituraDe(base, 'conferente'), 'Conferiu 100 pedidos e 1 teve erro lançado (1,0%): dentro da meta de pedidos (3,0%).');
+  assert.equal(C.leituraDe(Object.assign({}, base, { pedidosComErro: 0, taxaPedidos: 0 }), 'periodo'), '100 pedidos conferidos, nenhum com erro (0,0%): dentro da meta de pedidos (3,0%).');
+  assert.equal(C.leituraDe({ pedidos: 0 }, 'separador'), 'Sem pedidos conferidos no período.');
+});

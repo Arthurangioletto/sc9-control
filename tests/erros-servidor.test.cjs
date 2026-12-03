@@ -169,40 +169,78 @@ test('concorrência: dois conferentes registram o MESMO pedido ao mesmo tempo, s
   } finally { await fechar(); }
 });
 
-test('painel: ranking com amostra mínima, cobertura, ETag/304, filtros, lista de pedidos com erro, histórico do pedido e dia antigo em formato mínimo (retrocompatível)', async () => {
+test('painel (denominador = pedidos conferidos no SC9): erro lançado é o numerador, pedido sem lançamento conta como sem erro, erro sem SC9 vira pendência, registros antigos preservados, ETag/304, filtros e histórico', async () => {
   const dia = add(hojeSP(), -3);
   const L = (n, sep, erros) => ({ n, a: 'Cambuci', p: 'P' + n, q: 2, l: 'L' + n, s: sep, sk: sep.toLowerCase(), erros: erros || [] });
   const antigos = Array.from({ length: 35 }, (_, i) => ({ id: 'old' + i, pedido: String(200000 + i), dia, em: dia + 'T15:00:00.000Z', conferente: { usuario: 'conf.velho', nome: 'Velho' }, armazens: ['Cambuci'], linhas: [L(1, 'Ana Souza', i === 0 ? [{ tipo: 'avaria', qt: 1, obs: '' }] : []), L(2, 'Ana Souza')], resultado: i === 0 ? 'com_erros' : 'sem_erros' }));
-  const { call, admin, equipe, fechar } = await subir((data) => { fs.writeFileSync(path.join(data, 'erros-separacao-' + dia + '.json'), JSON.stringify({ registros: antigos })); fs.writeFileSync(path.join(data, 'erros-separacao-dias.json'), JSON.stringify({ dias: [dia] })); });
+  const { call, admin, equipe, fechar, data } = await subir((data) => { fs.writeFileSync(path.join(data, 'erros-separacao-' + dia + '.json'), JSON.stringify({ registros: antigos })); fs.writeFileSync(path.join(data, 'erros-separacao-dias.json'), JSON.stringify({ dias: [dia] })); });
   try {
-    const conf = await equipe('conf.carla', ['conferencia_erros']), lider = await equipe('lider.x', ['ocorrencias']);
+    const conf = await equipe('conf.carla', ['conferencia_erros']);
+    const antesArquivo = fs.readFileSync(path.join(data, 'erros-separacao-' + dia + '.json'), 'utf8');
     const reg = (p, r, m) => call('/api/erros/registrar', { pedido: p, resultado: r, marcacoes: m || [], aceitaSemPick: true }, { cookie: conf });
-    assert.equal((await reg('345001', 'com_erros', [M(1, 'qtd_menos', 3), M(2, 'produto_trocado', 4)])).status, 200); assert.equal((await reg('345003', 'sem_erros')).status, 200);
+    assert.equal((await reg('345001', 'com_erros', [M(1, 'qtd_menos', 3), M(2, 'produto_trocado', 4)])).status, 200);
+    assert.equal((await reg('345003', 'sem_erros')).status, 200, 'o registro "sem erros" antigo continua aceito');
     const p = await call('/api/erros/painel?de=' + dia + '&ate=' + hojeSP(), null, { cookie: admin }); assert.equal(p.status, 200);
-    const d = p.data; assert.equal(d.geral.pedidos, 37); assert.equal(d.geral.pedidosComErro, 2);
-    const ana = d.separadores.find((s) => s.nome === 'Ana Souza'); assert.equal(ana.pedidos, 35); assert.equal(ana.pedidosComErro, 1); assert.equal(ana.posicao, 1); assert.equal(ana.semaforos.pedidos, 'verde', '1 em 35 = 2,9%, dentro da meta de 3%'); assert.equal(d.config.metaPedidos, 3);
-    assert.equal(d.separadores.find((s) => s.chave === 'sergio carlos').posicao, null, 'amostra insuficiente: fora do ranking');
-    assert.ok(d.separadores.some((s) => s.nome === 'Sem separador')); assert.equal(d.conferentes.length, 2);
-    assert.equal(d.geral.cobertura.separados, 6, 'pedidos com todas as linhas com fim de pick no SC9 (hoje)'); assert.equal(d.geral.cobertura.conferidos, 2, 'dos 6 separados, 2 já têm conferência (os pedidos antigos não estão na base)');
+    const d = p.data; assert.equal(d.definicao, 'universo_sc9');
+    // denominador: os 7 pedidos do SC9 com conferência concluída (345099 bloqueado fica fora); numerador: só 345001 tem erro lançado
+    assert.equal(d.geral.pedidos, 7); assert.equal(d.geral.pedidosComErro, 1); assert.equal(d.geral.erros, 2);
+    const sg = d.separadores.find((s) => s.chave === 'sergio carlos'), bia = d.separadores.find((s) => s.chave === 'bia lima');
+    assert.equal(sg.pedidos, 2); assert.equal(sg.pedidosComErro, 1); assert.equal(sg.posicao, null, 'amostra insuficiente: fora da posição');
+    assert.equal(bia.pedidos, 6); assert.equal(bia.pedidosComErro, 1); assert.equal(bia.linhas, 6 + 0);
+    assert.ok(d.separadores.some((s) => s.nome === 'Sem separador'));
+    assert.equal(d.conferentes.length, 1); assert.equal(d.conferentes[0].pedidos, 7);
+    // comparativo lado a lado e leitura em linguagem simples
+    const cs = d.comparativo.separadores.find((s) => s.chave === 'sergio carlos'); assert.ok(/Separou 2 pedidos e teve 1 com erro/.test(cs.leitura)); assert.ok(/Amostra pequena \(menos de 30 pedidos\): não concluir/.test(cs.leitura)); assert.ok(/^entre /.test(cs.intervalo)); assert.equal(typeof cs.difEquipePP, 'number');
+    assert.equal(d.comparativo.equipe.pedidos, 7); assert.equal(d.comparativo.dia.length >= 1, true);
+    // qualidade do dado: o erro dos pedidos antigos não está no SC9 carregado, então não entra na taxa e aparece como pendência
+    const q = d.geral.qualidadeDado; assert.equal(q.errosForaDoSC9, 1); assert.equal(q.pendencias[0].pedido, '200000'); assert.equal(q.pendencias[0].motivo, 'nao_na_base');
+    assert.equal(q.conferidosSemSeparador, 1); assert.equal(q.registrosSemErroAntigos, 35, '34 antigos + 1 registro "sem erros" de hoje: só informação');
+    assert.ok(d.sc9.cargaEm); assert.ok(d.sc9.primeiroDia);
     assert.ok(d.tipos.itens.some((t) => t.chave === 'qtd_menos')); assert.equal(d.config.metaPedidos, 3);
-    // ETag: mesma consulta sem mudança = 304; um novo registro muda o corpo
+    // os registros gravados antes NUNCA são reescritos
+    assert.equal(JSON.parse(fs.readFileSync(path.join(data, 'erros-separacao-' + dia + '.json'), 'utf8')).registros.length, 35); assert.equal(fs.readFileSync(path.join(data, 'erros-separacao-' + dia + '.json'), 'utf8'), antesArquivo);
+    // período padrão = todos os dias de conferência do SC9 carregado
+    const pad = (await call('/api/erros/painel', null, { cookie: admin })).data; assert.equal(pad.periodo.de, pad.sc9.primeiroDia); assert.equal(pad.geral.pedidos, 7);
+    // ETag: mesma consulta sem mudança = 304; um novo lançamento muda o corpo
     const url = '/api/erros/painel?de=' + dia + '&ate=' + hojeSP();
     const et = p.headers.get('etag'); assert.equal((await call(url, null, { cookie: admin, headers: { 'If-None-Match': et } })).status, 304);
     assert.equal((await reg('345004', 'sem_erros')).status, 200);
     assert.equal((await call(url, null, { cookie: admin, headers: { 'If-None-Match': et } })).status, 200, 'dado novo: corpo novo');
-    // filtros: separador e armazém
-    const f = (await call('/api/erros/painel?separador=' + encodeURIComponent('bia lima'), null, { cookie: admin })).data; assert.ok(f.geral.pedidos >= 1); assert.ok(f.separadores.every((s) => s.chave === 'bia lima'));
+    // filtros: separador, conferente (do SC9) e armazém
+    const f = (await call('/api/erros/painel?separador=' + encodeURIComponent('bia lima'), null, { cookie: admin })).data; assert.equal(f.geral.pedidos, 6); assert.ok(f.separadores.every((s) => s.chave === 'bia lima'));
+    assert.equal((await call('/api/erros/painel?conferente=' + encodeURIComponent('carla avelino'), null, { cookie: admin })).data.geral.pedidos, 7);
     assert.equal((await call('/api/erros/painel?armazem=Tambore', null, { cookie: admin })).data.geral.pedidos, 0);
     // pedidos com erro: itens, lotes, tipo e quem conferiu
     const lista = (await call('/api/erros/lista?de=' + hojeSP() + '&ate=' + hojeSP(), null, { cookie: admin })).data; assert.equal(lista.total, 1); const x = lista.itens.find((i) => i.pedido === '345001');
     assert.equal(x.conferente, 'Pessoa conf.carla'); assert.deepEqual(x.erros.map((e) => [e.lote, e.tipo, e.qt, e.separador]), [['L100', 'qtd_menos', 3, 'Sergio Carlos'], ['L200', 'produto_trocado', 4, 'Bia Lima']]);
-    assert.equal((await call('/api/erros/lista', null, { cookie: admin })).data.total, 2, 'padrão: últimos 30 dias (inclui o dia antigo)');
+    assert.equal((await call('/api/erros/lista?de=' + dia + '&ate=' + hojeSP(), null, { cookie: admin })).data.total, 2, 'o lançamento antigo continua na lista de erros');
     // histórico do pedido: separador, conferente e horários por linha, mais o registro de erros
     const h = (await call('/api/erros/historico?pedido=345001', null, { cookie: admin })).data; assert.equal(h.achado, true); assert.equal(h.linhas.length, 3); assert.equal(h.linhas[0].separador, 'Sergio Carlos'); assert.equal(h.linhas[0].conferente, 'Carla Avelino'); assert.ok(h.linhas[0].fimPick); assert.ok(h.etapas.length >= 4); assert.equal(h.conferenciaErros.resultado, 'com_erros');
     assert.equal((await call('/api/erros/historico?pedido=555555', null, { cookie: admin })).data.achado, false);
     // limite de taxa: o painel não aceita rajadas (passou de 60 por minuto = 429)
     const rs = []; for (let i = 0; i < 65; i++) rs.push((await call(url, null, { cookie: admin, headers: { 'If-None-Match': et } })).status);
     assert.ok(rs.includes(429), 'passou de 60 por minuto: 429');
+  } finally { await fechar(); }
+});
+
+test('Saída p/ Expedição vale como prova de conferência quando o SC9 ainda não reflete; erro lançado sem conferência no SC9 é pendência até lá', async () => {
+  const { call, admin, equipe, fechar } = await subir();
+  try {
+    const ext = ['345010', '345011'].map((pedido) => it(pedido, 'P1', 5, 'L100', 'Bia Lima', { confEnd: null, confStart: null, conferente: '0' }));
+    const sn = SNAP(); sn.items = ITENS.concat(ext); sn.orders = ORDERS.concat(ext.map((e) => Object.assign({}, ORDERS[0], { pedido: e.pedido })));
+    assert.equal((await call('/api/save', sn, { cookie: admin })).status, 200);
+    const conf = await equipe('conf.dina', ['conferencia_erros']);
+    const hoje = hojeSP(), url = '/api/erros/painel?de=' + hoje + '&ate=' + hoje;
+    const d0 = (await call(url, null, { cookie: admin })).data;
+    assert.equal(d0.geral.pedidos, 7, 'os dois pedidos sem conferência no SC9 e sem saída não entram');
+    // erro lançado em pedido ainda sem conferência no SC9: não entra na taxa, vira pendência
+    assert.equal((await call('/api/erros/registrar', { pedido: '345010', resultado: 'com_erros', marcacoes: [M(1, 'qtd_mais', 1)], aceitaSemPick: true }, { cookie: conf })).status, 200);
+    const d1 = (await call(url, null, { cookie: admin })).data;
+    assert.equal(d1.geral.pedidos, 7); assert.equal(d1.geral.pedidosComErro, 0); assert.equal(d1.geral.qualidadeDado.errosForaDoSC9, 1); assert.equal(d1.geral.qualidadeDado.pendencias[0].motivo, 'aguardando');
+    // desce para a expedição: passa a ser conferido (prova pela Saída) e o erro entra na taxa
+    assert.equal((await call('/api/saida/bipar', { pedido: '345010' }, { cookie: admin })).status, 200);
+    const d2 = (await call(url + '&x=1', null, { cookie: admin })).data;
+    assert.equal(d2.geral.pedidos, 8); assert.equal(d2.geral.pedidosComErro, 1); assert.equal(d2.geral.qualidadeDado.errosForaDoSC9, 0); assert.equal(d2.geral.qualidadeDado.pedidosViaSaida, 1);
   } finally { await fechar(); }
 });
 

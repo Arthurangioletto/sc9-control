@@ -154,3 +154,26 @@ details.er-det > summary { cursor: pointer; font-weight: 800; font-size: 15px; m
 body.embed .topo { display: none; }
 body.embed, html:has(body.embed) { background: transparent; }
 body.er.embed .pagina { padding-top: 12px; }
+
+/* Comparativo (administrador): barras horizontais com a meta e a média da equipe, e a leitura em linguagem simples por linha */
+.er-comp { font-size: 12px; }
+.er-comp th, .er-comp td { padding: 6px 4px; }
+.er-comp th { font-size: 11.5px; line-height: 1.25; vertical-align: bottom; white-space: normal; }
+.er-comp td.num { white-space: nowrap; }
+.er-comp td.nome-comp { white-space: nowrap; }
+.er-comp tr.er-leitura td { padding: 2px 8px 12px; font-size: 13px; color: var(--texto); background: var(--suave); border-top: 0; }
+.er-comp tr.er-leitura .rot { font-weight: 700; color: var(--mudo); }
+.er-comp tr.er-leitura.fraca td { color: var(--mudo); }
+.er-comp-barra { position: relative; height: 12px; min-width: 160px; max-width: 420px; border-radius: 999px; background: var(--suave); border: 1px solid var(--linha); }
+.er-comp-barra i { display: block; height: 100%; border-radius: 999px; background: #3a6cf5; }
+.er-comp-barra.verde i { background: #1f9d63; } .er-comp-barra.amarelo i { background: #e49a2e; } .er-comp-barra.vermelho i { background: #d02d20; } .er-comp-barra.cinza i { background: #aab0bd; }
+.er-comp-barra .marca { position: absolute; top: -4px; bottom: -4px; width: 2px; }
+.er-comp-barra .marca.meta { background: #1b3fb4; } .er-comp-barra .marca.media { background: #111; }
+.er-comp-eq { margin: 10px 0 4px; font-size: 13.5px; }
+.er-comp-eq .leg { font-size: 12px; font-weight: 700; padding: 1px 8px; border-radius: 999px; background: var(--suave); }
+.er-comp-eq .leg.meta { color: #1b3fb4; } .er-comp-eq .leg.media { color: #111; }
+.er-periodo .er-fatos { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+@media (max-width: 760px) {
+  .er-tabela-cartoes tr.er-leitura { margin: -11px 0 10px; border-top: 0; border-radius: 0 0 var(--raio-md) var(--raio-md); background: var(--suave); }
+  .er-comp tr.er-leitura td { display: block; padding: 4px 0 6px; }
+}

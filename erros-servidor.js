@@ -160,7 +160,7 @@ module.exports = function criar(d) {
         ? { nivel: 'erro', texto: 'Pedido bloqueado no Protheus por ' + [bq.credito.length ? 'crédito (código ' + bq.credito.join(', ') + ')' : '', bq.estoque.length ? 'estoque (código ' + bq.estoque.join(', ') + ')' : ''].filter(Boolean).join(' e ') + '. Ele não entra na conferência até ser liberado.' }
         : { nivel: 'erro', texto: 'Pedido não encontrado na base SC9 carregada. Confira o número ou aguarde a próxima carga do SC9.' });
     } else {
-      if (bq) avisos.push({ nivel: 'aviso', texto: 'Este pedido tem outras linhas bloqueadas no Protheus (crédito/estoque). Elas não aparecem aqui nem entram nas contas.' });
+      if (bq) avisos.push({ nivel: 'aviso', texto: 'Este pedido tem outras linhas bloqueadas no Protheus (crédito/estoque). Elas não aparecem aqui e o pedido fica fora das contas de medição.' });
       if (!p.separado) avisos.push({ nivel: 'aviso', texto: 'O SC9 ainda não registra o fim do pick de ' + (p.linhas.every((l) => !l.fimPick) ? 'nenhuma linha' : 'todas as linhas') + ' deste pedido. Ele pode não ter sido separado, ou a carga do SC9 está desatualizada.' });
       if (!saida) avisos.push({ nivel: 'info', texto: 'Este pedido ainda não consta como descido para a expedição (Saída p/ Expedição).' });
       if (jaCon) { estado = 'ja_conferido'; avisos.push({ nivel: 'aviso', texto: 'Pedido já conferido. O registro original não pode ser alterado: use o ajuste, com justificativa.' }); }
@@ -190,9 +190,9 @@ module.exports = function criar(d) {
     if (corpo.assinatura && corpo.assinatura !== assinaturaDe(p)) return { status: 409, body: { error: 'As linhas deste pedido mudaram na base SC9 desde que você abriu a conferência. Busque o pedido de novo.', codigo: 'base_mudou' } };
     const v = C.validarMarcacoes(p.linhas, corpo.marcacoes || []); if (v.erro) return { status: 400, body: { error: v.erro } };
     const total = [...v.marcadas.values()].reduce((s, e) => s + e.length, 0);
-    if (corpo.resultado !== 'sem_erros' && corpo.resultado !== 'com_erros') return { status: 400, body: { error: 'Escolha como concluir: "Conferido sem erros" ou "Conferido com erro(s)".' } };
+    if (corpo.resultado !== 'sem_erros' && corpo.resultado !== 'com_erros') return { status: 400, body: { error: 'Resultado inválido. Só lance quando houver erro: marque o item com erro e registre.' } };
     if (corpo.resultado === 'sem_erros' && total > 0) return { status: 400, body: { error: 'Há erros marcados: conclua como "Conferido com erro(s)" ou remova as marcações.' } };
-    if (corpo.resultado === 'com_erros' && total === 0) return { status: 400, body: { error: 'Nenhum erro foi marcado: conclua como "Conferido sem erros" ou marque o item com erro.' } };
+    if (corpo.resultado === 'com_erros' && total === 0) return { status: 400, body: { error: 'Marque o item com erro antes de registrar. Pedido sem erro não precisa ser lançado: segue para a Saída p/ Expedição.' } };
     if (p.linhas.length > C.LIMITES.linhasPedido) return { status: 400, body: { error: 'Pedido com linhas demais para registrar (máximo ' + C.LIMITES.linhasPedido + ').' } };
     if (!p.separado && corpo.aceitaSemPick !== true) return { status: 409, body: { error: 'O SC9 ainda não registra o fim do pick deste pedido. Confirme para registrar mesmo assim.', codigo: 'sem_pick' } };
     const designado = await designadoDe(ped);
@@ -239,14 +239,16 @@ module.exports = function criar(d) {
   }
 
   /* ---------- painel ---------- */
-  function lerFiltros(consulta) {
+  // Período padrão = TODOS os dias de conferência da base SC9 carregada (no máximo 366 dias até hoje); quem informa de/ate manda.
+  function lerFiltros(consulta, base) {
     const hoje = hojeSP();
     let ate = String(consulta.get('ate') || '').slice(0, 10); if (!C.DIA_RE.test(ate) || ate > hoje) ate = hoje;
-    let de = String(consulta.get('de') || '').slice(0, 10); if (!C.DIA_RE.test(de)) de = C.somaDias(ate, -29);
+    let de = String(consulta.get('de') || '').slice(0, 10);
+    if (!C.DIA_RE.test(de)) de = base && base.diaMin && base.diaMin <= ate ? base.diaMin : C.somaDias(ate, -29);
     if (de > ate) de = ate;
     if (C.diasEntre(de, ate) > C.LIMITES.diasPainel) de = C.somaDias(ate, -C.LIMITES.diasPainel);
     const sep = consulta.get('separador');
-    return { de, ate, armazem: C.texto(consulta.get('armazem'), 20), sk: sep == null || sep === '' || sep === '*' ? null : sep === '__sem__' ? '' : C.texto(sep, 80), conferente: C.texto(consulta.get('conferente'), 40) };
+    return { de, ate, armazem: C.texto(consulta.get('armazem'), 20), sk: sep == null || sep === '' || sep === '*' ? null : sep === '__sem__' ? '' : C.texto(sep, 80), conferente: C.texto(consulta.get('conferente'), 80) };
   }
   async function registrosEfetivos(de, ate) {
     const idx = await carregarIndice();
@@ -254,14 +256,19 @@ module.exports = function criar(d) {
     for (const dia of lista) { const doc = await carregarDia(dia); for (const r of doc.registros) saida.push(C.efetivo(r, doc.ajustes)); }
     return { registros: saida, assinatura: lista.map((x) => x + ':' + ((dias.get(x) || { doc: {} }).doc.versao || 0)).join(',') };
   }
+  async function saidasDe(de, ate) { return typeof d.saidasDoPeriodo === 'function' ? await d.saidasDoPeriodo(de, ate).catch(() => new Map()) : new Map(); }
   async function painel(filtros) {
     const cfg = await config(), snap = await d.loadSnapshot().catch(() => null);
     const inicio = C.somaDias(filtros.ate, -59) < filtros.de ? C.somaDias(filtros.ate, -59) : filtros.de;
-    const { registros, assinatura } = await registrosEfetivos(inicio, filtros.ate);
-    const chave = JSON.stringify([filtros, assinatura, cfg.versao, snap ? snap.savedAt : '']);
+    // os lançamentos são lidos até HOJE e a partir de 3 dias antes: o erro pode ser lançado um pouco antes ou depois de o SC9 refletir a conferência
+    const { registros, assinatura } = await registrosEfetivos(C.somaDias(inicio, -3), hojeSP());
+    const saidas = await saidasDe(inicio, filtros.ate);
+    const chave = JSON.stringify([filtros, assinatura, cfg.versao, snap ? snap.savedAt : '', saidas.size, Math.floor(Date.now() / MIN)]);
     const memo = painelCache.get(chave); if (memo) return memo;
-    const out = C.montarPainel({ registros, cfg, filtros, base: snap ? C.baseSeparados(snap) : null });
+    const sc9 = snap ? C.baseConferidos(snap) : null;
+    const out = C.montarPainelConferidos({ registros, cfg, filtros, sc9, saidas });
     out.atualizadoBase = snap ? C.texto(snap.savedAt, 40) : '';
+    out.sc9 = { cargaEm: out.atualizadoBase, primeiroDia: sc9 ? sc9.diaMin : '', ultimoDia: sc9 ? sc9.diaMax : '', pedidos: sc9 ? sc9.pedidos.length : 0 };
     if (painelCache.size > 30) painelCache.clear();
     painelCache.set(chave, out);
     return out;
@@ -328,11 +335,14 @@ module.exports = function criar(d) {
       if ((pathname === '/api/erros/painel' || pathname === '/api/erros/lista') && method === 'GET') {
         const a = await exigirPapel(req, res, ['painel']); if (!a) return true;
         if (limitado(res, 'erros|painel|' + a.s.usuario, 60, MIN)) return true;
-        const f = lerFiltros(q);
+        const snapF = await d.loadSnapshot().catch(() => null);
+        const f = lerFiltros(q, snapF ? C.baseConferidos(snapF) : null);
         if (pathname === '/api/erros/painel') return jsonComEtag(req, res, await painel(f));
         const { registros } = await registrosEfetivos(f.de, f.ate);
         const lim = Math.min(500, Math.max(1, Math.floor(Number(q.get('limite')) || 300)));
-        return jsonComEtag(req, res, Object.assign({ periodo: { de: f.de, ate: f.ate } }, C.listaComErro(registros, f, lim)));
+        // o filtro de conferente é o do SC9 (chave do nome); o registro guarda quem lançou e os conferentes do SC9
+        const doConferente = f.conferente ? registros.filter((r) => [r.conferente && r.conferente.usuario].concat(r.conferentesSC9 || []).some((x) => C.chavePessoa(x) === f.conferente)) : registros;
+        return jsonComEtag(req, res, Object.assign({ periodo: { de: f.de, ate: f.ate } }, C.listaComErro(doConferente, Object.assign({}, f, { conferente: '' }), lim)));
       }
       if (pathname === '/api/erros/config' && method === 'GET') {
         const a = await exigirPapel(req, res, ['config']); if (!a) return true;
@@ -389,7 +399,7 @@ module.exports = function criar(d) {
 
   /* Qualidade por separador num período, para o painel "Desempenho por separador" (só do administrador; essa rota nunca passa por aqui sem a checagem de administrador). */
   async function qualidade(de, ate) {
-    const p = await painel({ de, ate, armazem: '', sk: null, conferente: '' });
+    const p = await painel({ de, ate, armazem: 'Cambuci', sk: null, conferente: '' }); // mesmo universo do desempenho: só Cambuci
     return {
       amostraMinima: p.config.amostraMinima, metaPedidos: p.config.metaPedidos,
       separadores: p.separadores.filter((s) => s.chave !== '').map((s) => ({ chave: s.chave, nome: s.nome, pedidos: s.pedidos, pedidosComErro: s.pedidosComErro, taxaPedidos: s.taxaPedidos, taxaLinhas: s.taxaLinhas, pecasPorMil: s.pecasPorMil, indiceQualidade: s.indiceQualidade, semaforo: s.semaforo, amostraPequena: s.amostraPequena })),
