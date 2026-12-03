@@ -45,7 +45,7 @@
   const dataBr = (d) => (d && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d.slice(8, 10) + '/' + d.slice(5, 7) + '/' + d.slice(0, 4) : '');
   function resumoTexto(f) {
     const t = f.totais, linhas = ['Fechamento da expedição · ' + dataBr(f.dia) + ': ' + t.recebidos + ' pedidos recebidos, ' + t.confirmados + ' confirmados na Entrega, ' + t.naoSai + ' que não saem hoje, ' + t.semConfirmacao + ' sem confirmação.'];
-    for (const g of f.transportadoras) linhas.push('- ' + g.nome + ': ' + g.recebidos + ' recebidos, ' + num(g.volumes) + ' volumes' + (g.semVolume ? ' (' + g.semVolume + ' sem volume informado)' : '') + ', ' + g.confirmados + ' confirmados' + (g.naoSai ? ', ' + g.naoSai + ' não saem hoje' : '') + (g.semConfirmacao ? ', ' + g.semConfirmacao + ' sem confirmação' : '') + '.');
+    for (const g of f.transportadoras) linhas.push('- ' + g.nome + ': ' + g.recebidos + ' recebidos, ' + num(g.volumes) + ' volumes, ' + g.confirmados + ' confirmados' + (g.naoSai ? ', ' + g.naoSai + ' não saem hoje' : '') + (g.semConfirmacao ? ', ' + g.semConfirmacao + ' sem confirmação' : '') + '.');
     if (t.divergencias) linhas.push('Atenção: ' + t.divergencias + ' pedido(s) com transportadora diferente entre o SC5 e a Entrega.');
     return linhas.join('\n');
   }
@@ -57,8 +57,8 @@
     const pend = g.semConfirmacao;
     return h('section', { class: 'card', 'aria-label': 'Transportadora ' + g.nome },
       h('div', { class: 'card-titulo' }, h('h3', { text: g.nome }), pend ? C.selo(pend + ' sem confirmação', 'laranja') : C.selo('tudo confirmado', 'verde')),
-      h('div', { class: 'fatos' }, C.fato('pacote', 'Recebidos', String(g.recebidos)), C.fato('caixaEntrada', 'Volumes', g.semVolume === g.recebidos ? 'não informados' : num(g.volumes) + (g.semVolume ? ' (' + g.semVolume + ' sem volume informado)' : '')), C.fato('okCirculo', 'Confirmados na Entrega', String(g.confirmados)), C.fato('relogio', 'Não saem hoje', String(g.naoSai))),
-      lista('Sem confirmação na Entrega', g.semConfirmacaoLista, (x) => (x.cliente || 'sem cliente') + (x.volumes != null ? ' · ' + num(x.volumes) + ' vol.' : ' · volumes não informados') + (x.recebidoEm ? ' · recebido às ' + hora(x.recebidoEm) : '')),
+      h('div', { class: 'fatos' }, C.fato('pacote', 'Recebidos', String(g.recebidos)), C.fato('caixaEntrada', 'Volumes', num(g.volumes) + (g.semVolume ? ' · ' + g.semVolume + ' com volume padrão (1)' : '')), C.fato('okCirculo', 'Confirmados na Entrega', String(g.confirmados)), C.fato('relogio', 'Não saem hoje', String(g.naoSai))),
+      lista('Sem confirmação na Entrega', g.semConfirmacaoLista, (x) => (x.cliente || 'sem cliente') + ' · ' + num(x.volumes == null ? 1 : x.volumes) + ' vol.' + (x.recebidoEm ? ' · recebido às ' + hora(x.recebidoEm) : '')),
       lista('Não saem hoje', g.naoSaiLista, (x) => (x.cliente || 'sem cliente') + ' · ' + x.motivo),
       lista('Transportadora diferente (SC5 x Entrega)', g.divergentes, (x) => 'SC5: ' + (x.sc5 || '—') + ' · Entrega: ' + (x.entrega || '—')));
   }
@@ -89,7 +89,7 @@
             d && d.totais.recebidos ? h('button', { class: 'btn peq primario', type: 'button', onclick: () => C.copiar(resumoTexto(d), 'Resumo copiado.') }, ic('copiar'), 'Copiar resumo') : null)),
         estado.erro ? h('div', { class: 'erro', role: 'alert' }, ic('alerta'), estado.erro) : null,
         d ? h('div', { class: 'processo compacta', role: 'note' }, ic('info'), h('p', null, d.entregaEnviadaEm ? 'Última planilha de Entrega enviada em ' + C.dataHora(d.entregaEnviadaEm) + '. O que não está nela aparece como "sem confirmação".' : 'A planilha de Entrega ainda não foi enviada: por isso tudo aparece como "sem confirmação".')) : null,
-        d ? h('div', { class: 'kpis' }, kpi(t.recebidos, 'Recebidos'), kpi(t.semVolume === t.recebidos && t.recebidos ? '—' : num(t.volumes), 'Volumes', '', t.semVolume ? t.semVolume + ' pedidos sem volume informado' : ''), kpi(t.confirmados, 'Confirmados na Entrega'), kpi(t.semConfirmacao, 'Sem confirmação', t.semConfirmacao ? 'urg' : 'urg zero'), kpi(t.divergencias, 'Transportadora diferente', t.divergencias ? 'urg' : 'urg zero', 'SC5 x planilha de Entrega')) : C.esqueleto(1),
+        d ? h('div', { class: 'kpis' }, kpi(t.recebidos, 'Recebidos'), kpi(num(t.volumes), 'Volumes', '', t.semVolume ? t.semVolume + (t.semVolume === 1 ? ' pedido' : ' pedidos') + ' sem volume informado contam 1 volume (padrão)' : ''), kpi(t.confirmados, 'Confirmados na Entrega'), kpi(t.semConfirmacao, 'Sem confirmação', t.semConfirmacao ? 'urg' : 'urg zero'), kpi(t.divergencias, 'Transportadora diferente', t.divergencias ? 'urg' : 'urg zero', 'SC5 x planilha de Entrega')) : C.esqueleto(1),
         d && !t.recebidos ? h('section', { class: 'card' }, C.vazio('caixaEntrada', 'Nada recebido neste dia', 'Quando a expedição bipar pedidos no Recebimento, o fechamento aparece aqui.')) : null,
         d ? d.transportadoras.map(cartaoTransportadora) : null);
     }

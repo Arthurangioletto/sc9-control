@@ -1003,3 +1003,7 @@ table.tab-plan { min-width: 1126px; font-size: 14px; border-collapse: collapse; 
 .td-transp { list-style: none; margin: 10px 0 0; padding: 8px 0 0; border-top: 1px solid #e4e9f5; display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13.5px; }
 .td-transp li { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; } .td-transp b { color: var(--tinta); } .td-transp span { color: var(--mudo); font-variant-numeric: tabular-nums; }
 @media (max-width: 640px) { .total-dia { padding: 10px 10px; border-radius: 12px; } .td-cab h3 { font-size: 15px; } .td-transp { flex-direction: column; gap: 4px; font-size: 13px; } .td-transp li { display: flex; justify-content: space-between; gap: 8px; } .total-dia .mini-kpi { flex: 1 1 calc(50% - 8px); min-width: 0; } }
+
+/* ---- volume padrão: o 1 que ninguém anotou ganha um "auto" discreto (só na tela, nunca na impressão) ---- */
+.vol-auto { display: inline-block; margin-left: 5px; padding: 0 5px; border-radius: 6px; background: #eef1f8; color: var(--mudo); font-size: 10.5px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; vertical-align: middle; cursor: help; }
+.lista-impressao .vol-auto { display: none; }

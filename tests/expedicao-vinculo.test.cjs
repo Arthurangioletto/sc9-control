@@ -106,7 +106,7 @@ test('painel: totais, dias, transportadoras, pendências e tempos (só com hora 
   const p = V.montarPainel(m, { de: c.de, ate: c.ate, hoje: HOJE, geradoEm: 'x', extras: { baseEntregaEm: '2026-11-25T12:00:00.000Z', pedidosNaEntrega: 5, pedidosNaEntregaAnterior: 9, podeImportar: true } });
   const t = p.totais;
   assert.deepEqual([t.desceram, t.recebidos, t.bipados, t.daPlanilha, t.saiuEntrega, t.naoSaiHoje, t.pendentesDeSaida], [6, 6, 5, 1, 3, 1, 2]);
-  assert.deepEqual([t.desceuNaoRecebido, t.saiuSemRecebimento, t.volumes, t.comRastreio], [2, 2, 6, 1]);
+  assert.deepEqual([t.desceuNaoRecebido, t.saiuSemRecebimento, t.volumes, t.comRastreio], [2, 2, 9, 1]);
   assert.equal(p.entregaPossivelmenteCortada, true, 'a Entrega veio com menos pedidos que a anterior');
   assert.equal(p.pedidosNaEntrega, 5); assert.equal(p.pedidosNaEntregaAnterior, 9); assert.equal(p.podeImportar, true);
   // permanência: 100001 (mesmo dia = 0 h) e 100004 (1 dia = 24 h); a da planilha (hora estimada) fica fora
@@ -118,7 +118,7 @@ test('painel: totais, dias, transportadoras, pendências e tempos (só com hora 
   // saída no mesmo dia: dos 5 bipados antes de hoje, só o 100001 saiu no próprio dia (100004 saiu no outro)
   assert.equal(t.saidaMesmoDiaPct, 25, '4 bipados em dias anteriores a hoje (r1..r4); 1 saiu no mesmo dia');
   assert.equal(p.dias.length, 6); assert.equal(p.dias[4].dia, '2026-11-24');
-  assert.deepEqual([p.dias[4].desceram, p.dias[4].recebidos, p.dias[4].saiu, p.dias[4].pendentes, p.dias[4].naoSaiHoje, p.dias[4].volumes], [4, 5, 3, 1, 1, 6]);
+  assert.deepEqual([p.dias[4].desceram, p.dias[4].recebidos, p.dias[4].saiu, p.dias[4].pendentes, p.dias[4].naoSaiHoje, p.dias[4].volumes], [4, 5, 3, 1, 1, 8]);
   assert.equal(p.dias.reduce((s, d) => s + d.recebidos, 0), t.recebidos);
   assert.equal(p.mes.base, '2026-11'); assert.equal(p.mes.diasComDados, 2);
   const tcs = p.transportadoras.find((g) => g.nome === 'TCS');
@@ -606,7 +606,7 @@ test('3 abas: planilhaDoDia filtra várias transportadoras, usa a efetiva e cont
   const a = r.linhas[1];
   assert.deepEqual([a.transportadora, a.transportadoraOriginal, a.trocada, a.observacao, a.observacoes.length, a.impressoEm, a.podStatus, a.volumes], ['Brasil', 'Retira 04', true, 'a2', 2, 'IMP', 'entregue', 2]);
   assert.equal(r.linhas[0].aguardandoNota, true); assert.equal(r.linhas[0].situacao, 'saiu'); assert.equal(r.linhas[2].nf, '33', 'a nota vem do SC9 mais novo'); assert.equal(r.linhas[2].transportadora, 'Retira 02'); assert.equal(r.linhas[2].situacao, 'nao_sai_hoje');
-  assert.deepEqual(r.totais, { pedidos: 3, volumes: 2, aguardandoNota: 1, trocadas: 1, impressos: 1 });
+  assert.deepEqual(r.totais, { pedidos: 3, volumes: 4, aguardandoNota: 1, trocadas: 1, impressos: 1 });
   assert.deepEqual(r.transportadoras.map((x) => [x.nome, x.total, x.impressos]).sort(), [['Brasil', 1, 1], ['Retira 02', 1, 0], ['TCE', 1, 0]]);
   r = t({ transportadoras: ['brasil', 'TCE'] });
   assert.deepEqual(r.linhas.map((l) => l.pedido), ['200002', '200001']); assert.equal(r.transportadoras.length, 3, 'os chips mostram todas'); assert.equal(r.totais.pedidos, 2);

@@ -5,12 +5,13 @@
 'use strict';
 
 const Transp = require('./transportadoras.js'); // código -> nome (fonte única)
+const Vol = require('./volume-padrao.js'); // volume não preenchido = 1
 
 const texto = (v, max) => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max || 80);
 // compara nomes de transportadora sem acento, caixa nem pontuação ("Retira 02" = "RETIRA 02", "TCS" = "TCS TRANSPORTES")
 const chave = (v) => texto(Transp.nome(v), 60).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const mesmaTransportadora = (a, b) => { const x = chave(a), y = chave(b); return !x || !y || x === y || x.includes(y) || y.includes(x); };
-const volumesDe = (e) => (Number.isFinite(Number(e && e.volumes)) && e.volumes !== null && e.volumes !== '' ? Number(e.volumes) : null);
+const volumesDe = (e) => Vol.volume(e && e.volumes); // sem volume preenchido vale 1 (padrão); semVolume conta quantos pedidos ficaram com esse padrão
 
 function montarFechamento(entradas, opcoes) {
   const opc = opcoes || {};
@@ -26,7 +27,8 @@ function montarFechamento(entradas, opcoes) {
     const base = { pedido: texto(e.pedido, 12), cliente: texto(info.cliente, 60), recebidoEm: e.recebidoEm || '' };
     g.recebidos++;
     const v = volumesDe(e);
-    if (v === null) g.semVolume++; else g.volumes += v;
+    if (Vol.automatico(e)) g.semVolume++;
+    g.volumes += v;
     if (e.saiuEntrega) {
       g.confirmados++;
       const deEntrega = e.saiuEntrega.transportadora;
@@ -51,7 +53,7 @@ function montarFechamento(entradas, opcoes) {
 function resumoEmTexto(f, dataBr) {
   const t = f.totais;
   const linhas = ['Fechamento da expedição' + (dataBr ? ' · ' + dataBr : '') + ': ' + t.recebidos + ' pedidos recebidos, ' + t.confirmados + ' confirmados na Entrega, ' + t.naoSai + ' que não saem hoje, ' + t.semConfirmacao + ' sem confirmação.'];
-  for (const g of f.transportadoras) linhas.push('- ' + g.nome + ': ' + g.recebidos + ' recebidos, ' + g.volumes + ' volumes' + (g.semVolume ? ' (' + g.semVolume + ' sem volume informado)' : '') + ', ' + g.confirmados + ' confirmados' + (g.naoSai ? ', ' + g.naoSai + ' não saem hoje' : '') + (g.semConfirmacao ? ', ' + g.semConfirmacao + ' sem confirmação' : '') + '.');
+  for (const g of f.transportadoras) linhas.push('- ' + g.nome + ': ' + g.recebidos + ' recebidos, ' + g.volumes + ' volumes, ' + g.confirmados + ' confirmados' + (g.naoSai ? ', ' + g.naoSai + ' não saem hoje' : '') + (g.semConfirmacao ? ', ' + g.semConfirmacao + ' sem confirmação' : '') + '.');
   if (t.divergencias) linhas.push('Atenção: ' + t.divergencias + ' pedido(s) com transportadora diferente entre o SC5 e a Entrega.');
   return linhas.join('\n');
 }

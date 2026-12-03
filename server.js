@@ -612,6 +612,7 @@ SERVABLE.add("expedicao.css");
 SERVABLE.add("expedicao-xlsx.js");
 SERVABLE.add("expedicao-lista.js");
 SERVABLE.add("transportadoras.js");
+SERVABLE.add("volume-padrao.js");
 SERVABLE.add("recebimento-expedicao-frame.js");
 SERVABLE.add("historico-atraso.html");
 SERVABLE.add("historico-atraso.js");
@@ -4809,13 +4810,13 @@ async function handleApi(req, res, pathname) {
           id: `rx_${ped}_${Date.now().toString(36)}_${crypto.randomBytes(3).toString("hex")}`, pedido: ped,
           recebidoPorUsuario: sess.usuario, recebidoPorNome: sess.nome, recebidoEm: new Date().toISOString(),
           semDadoSC9: !info, info: resumoInfo(info), desceuNaHora: desceu.status,
-          volumes: null, naoSaiHoje: null, saiuEntrega: null,
+          volumes: 1, volumeAuto: true, naoSaiHoje: null, saiuEntrega: null, // sem volume anotado vale 1 (padrão); a marca sai quando alguém anota o volume
         };
         novo.entries.unshift(entry);
         await recebGravar(hoje, novo);
         return { entry: { ...entry, desceu }, total: novo.entries.length, desceu, larga, base: entry };
       });
-      const limpa = expSoBipar(expAcesso(sess)) ? (x) => expSemInternos(Transportadoras.entrada(x)) : Transportadoras.entrada; // sempre com o NOME da transportadora
+      const limpa = expSoBipar(expAcesso(sess)) ? (x) => expSemInternos(Exp.entradaComVolume(Transportadoras.entrada(x))) : (x) => Exp.entradaComVolume(Transportadoras.entrada(x)); // sempre com o NOME da transportadora
       if (r.entregaAnterior) {
         const [a, m, d] = String(r.dataEntrega).split("-");
         return sendJson(res, 409, { error: "duplicado", mensagem: `Esse pedido já consta como saído na planilha de Entrega em ${d}/${m}. Não precisa receber de novo.`, duplicado: limpa(r.entregaAnterior), info, saiuEntrega: r.entregaAnterior.saiuEntrega || null });
@@ -4861,10 +4862,11 @@ async function handleApi(req, res, pathname) {
     const temMot = body && Object.prototype.hasOwnProperty.call(body, "naoSaiHoje");
     if (!temVol && !temMot) return sendJson(res, 400, { error: "nada pra atualizar" });
     if (temMot && body.naoSaiHoje && expSoBipar(expAcesso(sess))) return sendJson(res, 403, { error: "Quem só bipa não marca que o pedido não sai hoje. Fale com quem cuida da planilha." });
-    let volumes = null;
+    let volumes = null; // null = não preenchido: vale 1 (padrão); 0 digitado de propósito conta como não preenchido
     if (temVol && body.volumes !== null && body.volumes !== "") {
       volumes = Number(body.volumes);
-      if (!Number.isInteger(volumes) || volumes < 1 || volumes > 999) return sendJson(res, 400, { error: "Volumes: digite um número inteiro de 1 a 999." });
+      if (!Number.isInteger(volumes) || volumes < 0 || volumes > 999) return sendJson(res, 400, { error: "Volumes: digite um número inteiro de 1 a 999 (vazio ou 0 = 1 volume, o padrão)." });
+      if (volumes === 0) volumes = null;
     }
     let mot = null;
     if (temMot && body.naoSaiHoje) {
@@ -4888,13 +4890,13 @@ async function handleApi(req, res, pathname) {
           const novo = { ...atual, entries: atual.entries.map((x) => {
             if (x.id !== id) return x;
             const y = { ...x };
-            if (temVol) y.volumes = volumes === null ? null : volumes;
+            if (temVol) { y.volumes = volumes === null ? 1 : volumes; if (volumes === null) y.volumeAuto = true; else delete y.volumeAuto; }
             if (temMot) y.naoSaiHoje = mot ? { ...mot, por: sess.usuario, nome: sess.nome, em: agora } : null;
             y.atualizadoPorUsuario = sess.usuario; y.atualizadoEm = agora;
             return y;
           }) };
           await recebGravar(dia, novo);
-          return { ok: true, entry: Transportadoras.entrada(novo.entries.find((x) => x.id === id)) };
+          return { ok: true, entry: Exp.entradaComVolume(Transportadoras.entrada(novo.entries.find((x) => x.id === id))) };
         }
         return { erro: 404, msg: "Registro não encontrado." };
       });
