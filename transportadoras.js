@@ -33,7 +33,10 @@
     const cod = codigoDe(s);
     if (cod) return TABELA[cod] || 'Transportadora ' + cod;
     let t = s;
-    const par = /^0*(\d+)\s*[-–—:/]\s*(.+)$/.exec(t); // "10085 - TCS", "5 / RETIRA 02"
+    // textos antigos gravados antes do nome padrão: "Código 5", "Cód. 10085", "Transportadora 5", "COD 005"
+    const leg = /^(?:cod(?:igo)?\.?|transportadora|transp\.?)\s*[:#-]?\s*(\d+)(?:\.0+)?$/i.exec(semAcento(t));
+    if (leg) { const c = leg[1].replace(/^0+/, ''); return c ? (TABELA[c] || 'Transportadora ' + c) : ''; }
+    const par = /^0*(\d+)(?:\.0+)?\s*[-–—:/]\s*(.+)$/.exec(t); // "10085 - TCS", "5 / RETIRA 02", "5.0 - RETIRA 02"
     if (par) { if (TABELA[par[1]]) return TABELA[par[1]]; t = par[2]; }
     const k = semAcento(t).replace(/\s+/g, ' ').trim();
     const r = /^retira\s*0?([1-4])$/.exec(k);
@@ -81,7 +84,29 @@
     return String(n).padStart(largura, '0');
   }
 
-  const api = { TABELA, ORDEM, SEM_TRANSPORTADORA, nome, codigo, posicao, comparar, ordenar, grupoDe, numeroOrdem };
+  // Cópia do objeto com o campo `transportadora` (e os de `campos`) já em NOME, sem mexer no original (leitura/renderização, nunca regrava).
+  function comNome(obj, campos) {
+    if (!obj || typeof obj !== 'object') return obj;
+    const r = Object.assign({}, obj);
+    for (const c of campos || ['transportadora']) if (r[c] != null && r[c] !== '') r[c] = nome(r[c]) || r[c];
+    return r;
+  }
+
+  // Registro guardado do Recebimento/Saída (entrada) com a transportadora em NOME em todos os lugares onde ela aparece. Cópia: o original não muda.
+  function entradaComNome(e) {
+    if (!e || typeof e !== 'object') return e;
+    const r = Object.assign({}, e);
+    if (r.info && typeof r.info === 'object') r.info = comNome(r.info);
+    if (r.saiuEntrega && typeof r.saiuEntrega === 'object') r.saiuEntrega = comNome(r.saiuEntrega);
+    if (r.transportadoraOriginal) r.transportadoraOriginal = nome(r.transportadoraOriginal) || r.transportadoraOriginal;
+    const troca = (t) => (t && typeof t === 'object' ? comNome(t, ['de', 'para']) : t);
+    if (r.transportadoraSaiu) r.transportadoraSaiu = troca(r.transportadoraSaiu);
+    if (Array.isArray(r.trocas)) r.trocas = r.trocas.map(troca);
+    if (Array.isArray(r.impressoes)) r.impressoes = r.impressoes.map((i) => comNome(i));
+    return r;
+  }
+
+  const api = { entradaComNome, comNome, TABELA, ORDEM, SEM_TRANSPORTADORA, nome, codigo, posicao, comparar, ordenar, grupoDe, numeroOrdem };
   root.SC9Transportadoras = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -875,15 +875,26 @@ async function dashboardRegistrarSincronizacao() {
 }
 const TRANSP_NOMES = { "2": "Brasil", "4": "Retira 01", "5": "Retira 02", "6": "Retira 03", "7": "Retira 04", "10057": "Emergência", "10023": "São Paulo", "10085": "TCS" };
 // Nome da transportadora (código, nome solto ou "RETIRA 2" -> "Retira 02"): a regra e a ordem ficam em transportadoras.js (carregado só quando alguém usa, como o Exp);
-// se o arquivo não estiver junto, cai na tabela acima e o código desconhecido continua como "Código N". tests/transportadoras.test.cjs confere que as tabelas não divergem.
+// se o arquivo não estiver junto, cai na tabela acima e o código desconhecido vira "Transportadora N" (sem zeros à esquerda). tests/transportadoras.test.cjs confere que as tabelas não divergem.
 let transpMod = null;
 const Transportadoras = { nome: (v) => {
   try { return (transpMod || (transpMod = require("./transportadoras.js"))).nome(v); } catch (e) {
     if (!e || e.code !== "MODULE_NOT_FOUND") throw e;
     const c = String(v == null ? "" : v).trim().replace(/\.0+$/, "").replace(/^0+(?=\d)/, "");
-    return !c || c === "0" ? "" : TRANSP_NOMES[c] || (/^\d+$/.test(c) ? `Código ${c}` : c);
+    const leg = /^c[oó]d(?:igo)?\.?\s*:?\s*0*(\d+)$/i.exec(c), n = leg ? leg[1] : c; // "Código 000007" (índice antigo) também vira o nome
+    return !n || n === "0" ? "" : TRANSP_NOMES[n] || (/^\d+$/.test(n) ? `Transportadora ${n}` : c);
   }
-} };
+},
+// LEITURA/renderização: cópia do registro guardado (Recebimento ou Saída) com a transportadora em NOME, em todo lugar onde ela aparece (info, saiuEntrega, trocas, impressões).
+// Dado antigo guardado com o código ("5", "005", "10085", "5.0", "Código 5") continua como está no arquivo: só a resposta/impressão sai com o nome. Nunca regrava.
+entrada: (e) => {
+  try { return (transpMod || (transpMod = require("./transportadoras.js"))).entradaComNome(e); } catch (err) {
+    if (!err || err.code !== "MODULE_NOT_FOUND") throw err;
+    return e;
+  }
+},
+info: (i) => (i && typeof i === "object" && i.transportadora ? { ...i, transportadora: Transportadoras.nome(i.transportadora) || i.transportadora } : i),
+};
 const DESFAZER_MS = Number(process.env.SAIDA_DESFAZER_MS) || 5 * 60 * 1000;
 const SAIDA_RETENCAO_DIAS = Number(process.env.SAIDA_RETENCAO_DIAS) || 30; // passou disso: o administrador exporta e apaga
 const SAIDA_AVISO_DIAS = 5; // o administrador é avisado quando faltam até 5 dias pra completar 30
@@ -1174,7 +1185,7 @@ function infoDoPedido(indice, ped) {
   if (!r) return null;
   return {
     pedido: ped, armazem: r.a, cliente: r.c, codCliente: r.cc, liberadoEm: r.dt, linhas: r.l, pecas: r.q, conferente: r.cf, separador: r.sp,
-    fimConferencia: r.fc, nf: r.nf, transportadora: r.tr,
+    fimConferencia: r.fc, nf: r.nf, transportadora: Transportadoras.nome(r.tr), // índice antigo pode ter o código: sempre o NOME
     itens: (r.it || []).map((i) => ({ produto: i.produto, nome: (indice.nomes && indice.nomes[i.produto]) || "", qt: i.qt, lote: i.lote || "" })),
   };
 }
@@ -1184,7 +1195,7 @@ function infoDoPedido(indice, ped) {
 // centenas de bipes, isso engordava o arquivo rapidamente e pesava a cada
 // gravação. Quem precisa dos itens (a tela de marcar alteração) busca sob
 // demanda via /api/pedido-info, só pro pedido específico, na hora que precisa.
-const resumoInfo = (i) => (i ? { armazem: i.armazem, cliente: i.cliente, transportadora: i.transportadora, linhas: i.linhas, pecas: i.pecas, conferente: i.conferente, nf: i.nf, liberadoEm: i.liberadoEm, fimConferencia: i.fimConferencia } : null);
+const resumoInfo = (i) => (i ? { armazem: i.armazem, cliente: i.cliente, transportadora: Transportadoras.nome(i.transportadora), linhas: i.linhas, pecas: i.pecas, conferente: i.conferente, nf: i.nf, liberadoEm: i.liberadoEm, fimConferencia: i.fimConferencia } : null);
 function normalizarPedido(x) {
   const d = String(x === null || x === undefined ? "" : x).replace(/\D/g, "").replace(/^0+/, "");
   return d.length >= 4 && d.length <= 10 ? d : null;
@@ -1303,7 +1314,7 @@ async function saidaExportar(de, ate, marcar, sess) {
     const dias = [], exportados = { ...idx.exportados };
     for (const dia of lista) {
       const d = await saidaCarregar(dia);
-      dias.push({ dia, entries: d.entries });
+      dias.push({ dia, entries: d.entries.map(Transportadoras.entrada) }); // o arquivo guardado não muda; a exportação sai com o NOME da transportadora
       if (marcar) exportados[dia] = { em: new Date().toISOString(), por: sess.usuario, versao: d.versao || 0, pedidos: d.entries.length };
     }
     if (marcar && lista.length) await saidaIdxSalvar({ ...idx, exportados });
@@ -1580,7 +1591,7 @@ async function expSincronizarAoSalvar(payload, indice) {
     const alterados = new Map();
     let preenchidos = 0;
     for (const dia of Exp.diasEntre(de, hoje)) {
-      const r = Exp.reconciliarInfo(receb.porDia[dia] || [], resolver, agoraIso);
+      const r = Exp.reconciliarInfo(receb.porDia[dia] || [], resolver, agoraIso, (indice && indice.savedAt) || payload.savedAt || null);
       if (r.mudou) { alterados.set(dia, r.entries); receb.porDia[dia] = r.entries; preenchidos += r.preenchidos; }
     }
     let criados = 0, confirmados = 0;
@@ -1613,10 +1624,10 @@ function expResumoBipe(ped, info, entry, desceu, achadoLongo) {
   const larga = semAchado && achadoLongo ? descerResumo(achadoLongo) : null;
   const d = larga && larga.status === "ok" ? larga : desceu || { status: "sem_saida" };
   return {
-    pedido: ped, cliente: i.cliente || "", armazem: i.armazem || "", transportadora: i.transportadora || (e.saiuEntrega && e.saiuEntrega.transportadora) || "", linhas: i.linhas || 0, pecas: i.pecas || 0,
+    pedido: ped, cliente: i.cliente || "", armazem: i.armazem || "", transportadora: Transportadoras.nome(i.transportadora || (e.saiuEntrega && e.saiuEntrega.transportadora)), linhas: i.linhas || 0, pecas: i.pecas || 0,
     conferente: i.conferente || "", liberadoEm: i.liberadoEm || null, nf: i.nf || "", aguardandoNota: !i.nf,
     desceu: d.status === "ok", desceuEm: d.saidaEm || null, desceuPor: d.saidaPor || null, desceuDia: d.saidaDia || null, emAlteracao: Boolean(d.emAlteracao),
-    saiuEntrega: e.saiuEntrega || null, origem: e.origem === "entrega" ? "entrega" : "bipe", semDadoSC9: !info,
+    saiuEntrega: e.saiuEntrega ? Transportadoras.entrada({ saiuEntrega: e.saiuEntrega }).saiuEntrega : null, origem: e.origem === "entrega" ? "entrega" : "bipe", semDadoSC9: !info,
     tempos: expTempos(d.status === "ok" ? d.saidaEm : null, e.horaEstimada === true ? null : e.recebidoEm),
   };
 }
@@ -3731,8 +3742,8 @@ async function handleApi(req, res, pathname) {
         await saidaGravar(hoje, novo);
         return { entry, total: novo.entries.length };
       });
-      if (r.duplicado) return sendJson(res, 409, { error: "duplicado", duplicado: r.duplicado, info });
-      return sendJson(res, 200, { ok: true, entry: r.entry, info, totalHoje: r.total, baseSavedAt: indice ? indice.savedAt || null : null });
+      if (r.duplicado) return sendJson(res, 409, { error: "duplicado", duplicado: Transportadoras.entrada(r.duplicado), info });
+      return sendJson(res, 200, { ok: true, entry: Transportadoras.entrada(r.entry), info, totalHoje: r.total, baseSavedAt: indice ? indice.savedAt || null : null });
     } catch (e) {
       console.error("Erro ao bipar:", e);
       return sendJson(res, 500, erroPublico(e, "erro ao registrar o pedido"));
@@ -3763,7 +3774,7 @@ async function handleApi(req, res, pathname) {
           exportados: Object.fromEntries(Object.entries(idx.exportados).map(([k, v]) => [k, { em: v.em, pedidos: v.pedidos }])),
         };
       }
-      return sendJson(res, 200, { dia, hoje, versao: d.versao || 0, entries: d.entries, removidos: sess.role === "admin" ? d.removidos : d.removidos.length, baseSavedAt, retencao });
+      return sendJson(res, 200, { dia, hoje, versao: d.versao || 0, entries: d.entries.map(Transportadoras.entrada), removidos: sess.role === "admin" ? d.removidos : d.removidos.length, baseSavedAt, retencao });
     } catch (e) { return sendJson(res, 500, erroPublico(e, "erro ao carregar a saída")); }
   }
 
@@ -3883,7 +3894,7 @@ async function handleApi(req, res, pathname) {
             };
           }
           await saidaGravar(dia, novo);
-          return { ok: true, entry: e, dia };
+          return { ok: true, entry: Transportadoras.entrada(e), dia };
         }
         return { erro: 404, msg: "registro não encontrado (talvez tenha saído da retenção)" };
       });
@@ -3909,7 +3920,7 @@ async function handleApi(req, res, pathname) {
         for (const e of d.entries) {
           if (!e.alteracao) continue;
           if (somenteConfirmadas ? e.alteracao.status === "confirmada" : e.alteracao.status === "pendente") {
-            resultado.push({ dia, ...e });
+            resultado.push({ dia, ...Transportadoras.entrada(e) });
           }
         }
       }
@@ -4656,7 +4667,7 @@ async function handleApi(req, res, pathname) {
         for (const [ped, a] of mapa) {
           if (a.dia !== hoje && a.dia !== diaAnterior(hoje, 1)) continue;
           if (recebidos.has(ped)) continue;
-          faltando.push({ pedido: ped, saidaEm: a.entry.registradoEm, saidaPor: a.entry.registradoPorNome || a.entry.registradoPorUsuario, saidaDia: a.dia, info: Exp.mesclarInfo(a.entry.info, expInfoLeve(indiceExp, ped)).info, emAlteracao: Boolean(a.entry.alteracao && a.entry.alteracao.status === "pendente") });
+          faltando.push({ pedido: ped, saidaEm: a.entry.registradoEm, saidaPor: a.entry.registradoPorNome || a.entry.registradoPorUsuario, saidaDia: a.dia, info: Transportadoras.info(Exp.mesclarInfo(a.entry.info, expInfoLeve(indiceExp, ped)).info), emAlteracao: Boolean(a.entry.alteracao && a.entry.alteracao.status === "pendente") });
         }
         faltando.sort((x, y) => String(x.saidaEm).localeCompare(String(y.saidaEm)));
       }
@@ -4735,7 +4746,7 @@ async function handleApi(req, res, pathname) {
           const info = a.entry.info || {};
           if (transp && !semAcento(Transportadoras.nome(info.transportadora) || "").includes(transp)) continue;
           if (!casa(recebPalheiro(ped, info, `${a.entry.registradoPorNome || ""} ${a.entry.registradoPorUsuario || ""}`))) continue;
-          naoRecebidos.push({ tipo: "desceu_nao_recebido", pedido: ped, info: a.entry.info || null, saidaEm: a.entry.registradoEm, saidaPor: a.entry.registradoPorNome || a.entry.registradoPorUsuario, saidaDia: a.dia, emAlteracao: Boolean(a.entry.alteracao && a.entry.alteracao.status === "pendente") });
+          naoRecebidos.push({ tipo: "desceu_nao_recebido", pedido: ped, info: Transportadoras.info(a.entry.info) || null, saidaEm: a.entry.registradoEm, saidaPor: a.entry.registradoPorNome || a.entry.registradoPorUsuario, saidaDia: a.dia, emAlteracao: Boolean(a.entry.alteracao && a.entry.alteracao.status === "pendente") });
         }
         naoRecebidos.sort((x, y) => String(y.saidaEm).localeCompare(String(x.saidaEm)));
         naoRecebidos.length = Math.min(naoRecebidos.length, RECEB_PESQ_MAX_SC9);
@@ -4744,9 +4755,9 @@ async function handleApi(req, res, pathname) {
             const indice = await indiceCarregar();
             for (const [ped, r] of Object.entries((indice && indice.pedidos) || {})) {
               if (recebidos.has(ped) || mapa.has(ped)) continue;
-              if (transp && !semAcento(r.tr || "").includes(transp)) continue;
-              if (!casa(recebPalheiro(ped, { nf: r.nf, cliente: r.c, transportadora: r.tr, codCliente: r.cc }, ""))) continue;
-              naoRecebidos.push({ tipo: "so_sc9", pedido: ped, info: { armazem: r.a, cliente: r.c, transportadora: r.tr, nf: r.nf, pecas: r.q, linhas: r.l, liberadoEm: r.dt, fimConferencia: r.fc } });
+              if (transp && !semAcento(Transportadoras.nome(r.tr) || "").includes(transp)) continue;
+              if (!casa(recebPalheiro(ped, { nf: r.nf, cliente: r.c, transportadora: Transportadoras.nome(r.tr), codCliente: r.cc }, ""))) continue;
+              naoRecebidos.push({ tipo: "so_sc9", pedido: ped, info: { armazem: r.a, cliente: r.c, transportadora: Transportadoras.nome(r.tr), nf: r.nf, pecas: r.q, linhas: r.l, liberadoEm: r.dt, fimConferencia: r.fc } });
               if (naoRecebidos.length >= RECEB_PESQ_MAX_SC9 * 2) break;
             }
           } catch { /* sem o índice do SC9, mostra só o que a Saída e o recebimento têm */ }
@@ -4804,7 +4815,7 @@ async function handleApi(req, res, pathname) {
         await recebGravar(hoje, novo);
         return { entry: { ...entry, desceu }, total: novo.entries.length, desceu, larga, base: entry };
       });
-      const limpa = expSoBipar(expAcesso(sess)) ? expSemInternos : (x) => x;
+      const limpa = expSoBipar(expAcesso(sess)) ? (x) => expSemInternos(Transportadoras.entrada(x)) : Transportadoras.entrada; // sempre com o NOME da transportadora
       if (r.entregaAnterior) {
         const [a, m, d] = String(r.dataEntrega).split("-");
         return sendJson(res, 409, { error: "duplicado", mensagem: `Esse pedido já consta como saído na planilha de Entrega em ${d}/${m}. Não precisa receber de novo.`, duplicado: limpa(r.entregaAnterior), info, saiuEntrega: r.entregaAnterior.saiuEntrega || null });
@@ -4883,7 +4894,7 @@ async function handleApi(req, res, pathname) {
             return y;
           }) };
           await recebGravar(dia, novo);
-          return { ok: true, entry: novo.entries.find((x) => x.id === id) };
+          return { ok: true, entry: Transportadoras.entrada(novo.entries.find((x) => x.id === id)) };
         }
         return { erro: 404, msg: "Registro não encontrado." };
       });
@@ -4954,10 +4965,10 @@ async function handleApi(req, res, pathname) {
           const novos = atual.entries.map((e) => {
             const f = doArquivo.get(e.pedido);
             if (e.saiuEntrega) { if (f) jaConfirmados++; return e; }
-            if (!f) { if (dia >= diaAnterior(hoje, RECEB_DIAS_DUP - 1)) naoSairam.push({ pedido: e.pedido, dia, cliente: e.info && e.info.cliente, transportadora: e.info && e.info.transportadora, motivo: e.naoSaiHoje ? e.naoSaiHoje.motivo : null }); return e; }
+            if (!f) { if (dia >= diaAnterior(hoje, RECEB_DIAS_DUP - 1)) naoSairam.push({ pedido: e.pedido, dia, cliente: e.info && e.info.cliente, transportadora: Transportadoras.nome(e.info && e.info.transportadora), motivo: e.naoSaiHoje ? e.naoSaiHoje.motivo : null }); return e; }
             if (f.data && f.data < dia) { // consta com saída ANTES de ter sido recebido: não confirma, só avisa
               anteriores++;
-              naoSairam.push({ pedido: e.pedido, dia, cliente: e.info && e.info.cliente, transportadora: e.info && e.info.transportadora, motivo: e.naoSaiHoje ? e.naoSaiHoje.motivo : null, aviso: `consta na Entrega com data ${f.data}, antes de ser recebido (${dia})` });
+              naoSairam.push({ pedido: e.pedido, dia, cliente: e.info && e.info.cliente, transportadora: Transportadoras.nome(e.info && e.info.transportadora), motivo: e.naoSaiHoje ? e.naoSaiHoje.motivo : null, aviso: `consta na Entrega com data ${f.data}, antes de ser recebido (${dia})` });
               return e;
             }
             confirmados++; mudou = true;
@@ -5225,7 +5236,7 @@ async function handleApi(req, res, pathname) {
       const resultados = [];
       for (const dia of dias) {
         const d = await saidaCarregar(dia);
-        for (const e of d.entries) if (e.pedido === ped) resultados.push({ dia, entry: e });
+        for (const e of d.entries) if (e.pedido === ped) resultados.push({ dia, entry: Transportadoras.entrada(e) });
       }
       return sendJson(res, 200, { pedido: ped, resultados, diasPesquisados: dias.length, retencaoDias: SAIDA_RETENCAO_DIAS });
     } catch (e) { return sendJson(res, 500, erroPublico(e, "erro ao buscar")); }

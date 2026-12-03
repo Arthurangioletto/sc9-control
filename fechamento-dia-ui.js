@@ -21,6 +21,8 @@
       const r = await root.fetch('/api/recebimento/fechamento' + (estado.dia ? '?dia=' + encodeURIComponent(estado.dia) : ''), { cache: 'no-store', credentials: 'same-origin', headers: CAB });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || 'Não consegui falar com o servidor.');
+      const T = root.SC9Transportadoras; // nome padrão também aqui (resposta antiga com "Código 000007" sai como "Retira 04"); só na tela
+      if (T && Array.isArray(j.transportadoras)) j.transportadoras = j.transportadoras.map((g) => Object.assign({}, g, { nome: T.nome(g.nome) || g.nome, divergentes: (g.divergentes || []).map((x) => Object.assign({}, x, { sc5: T.nome(x.sc5) || x.sc5, entrega: T.nome(x.entrega) || x.entrega })) }));
       estado.dados = j; estado.erro = ''; if (!estado.dia) estado.dia = j.dia;
     } catch (e) { estado.erro = e.message; }
     estado.carregando = false;
