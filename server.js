@@ -611,6 +611,7 @@ SERVABLE.add("expedicao-ui.js");
 SERVABLE.add("expedicao.css");
 SERVABLE.add("expedicao-xlsx.js");
 SERVABLE.add("expedicao-lista.js");
+SERVABLE.add("transportadoras.js");
 SERVABLE.add("recebimento-expedicao-frame.js");
 SERVABLE.add("historico-atraso.html");
 SERVABLE.add("historico-atraso.js");
@@ -873,6 +874,16 @@ async function dashboardRegistrarSincronizacao() {
   await objSave(DASHBOARD_HIST_OBJ, { dias });
 }
 const TRANSP_NOMES = { "2": "Brasil", "4": "Retira 01", "5": "Retira 02", "6": "Retira 03", "7": "Retira 04", "10057": "Emergência", "10023": "São Paulo", "10085": "TCS" };
+// Nome da transportadora (código, nome solto ou "RETIRA 2" -> "Retira 02"): a regra e a ordem ficam em transportadoras.js (carregado só quando alguém usa, como o Exp);
+// se o arquivo não estiver junto, cai na tabela acima e o código desconhecido continua como "Código N". tests/transportadoras.test.cjs confere que as tabelas não divergem.
+let transpMod = null;
+const Transportadoras = { nome: (v) => {
+  try { return (transpMod || (transpMod = require("./transportadoras.js"))).nome(v); } catch (e) {
+    if (!e || e.code !== "MODULE_NOT_FOUND") throw e;
+    const c = String(v == null ? "" : v).trim().replace(/\.0+$/, "").replace(/^0+(?=\d)/, "");
+    return !c || c === "0" ? "" : TRANSP_NOMES[c] || (/^\d+$/.test(c) ? `Código ${c}` : c);
+  }
+} };
 const DESFAZER_MS = Number(process.env.SAIDA_DESFAZER_MS) || 5 * 60 * 1000;
 const SAIDA_RETENCAO_DIAS = Number(process.env.SAIDA_RETENCAO_DIAS) || 30; // passou disso: o administrador exporta e apaga
 const SAIDA_AVISO_DIAS = 5; // o administrador é avisado quando faltam até 5 dias pra completar 30
@@ -919,7 +930,7 @@ function montarIndicePedidos(p) {
     pedidos[k] = {
       a: o.armazem, c: limpo(o.nome), cc: limpo(o.cliente), dt: o.dt || null, l: o.itens || itens.length, q: o.qt || 0,
       cf: limpo(o.conferente), sp: limpo(o.separador), fc: fimConf.get(k) || null, nf: limpo(o.nf),
-      tr: cod ? (TRANSP_NOMES[cod] || `Código ${cod}`) : limpo(o.transportadora), it: itens,
+      tr: cod ? Transportadoras.nome(cod) : Transportadoras.nome(limpo(o.transportadora)), it: itens, // sempre o NOME (código fora da tabela vira "Transportadora N")
     };
   }
   const nomesUsados = {};
@@ -991,7 +1002,7 @@ function montarDashboardLive(p, bipadosHoje) {
     const bipe = bipadosHoje ? bipadosHoje.get(o.pedido) : null;
     const etapa = classificarEtapa(o, bipe);
     const cod = sc5.get(String(o.pedido));
-    const tr = cod ? (TRANSP_NOMES[cod] || `Código ${cod}`) : (o.transportadora || "Sem transportadora definida");
+    const tr = Transportadoras.nome(cod || o.transportadora) || "Sem transportadora definida";
     const cliente = o.nome || "";
     const dtLib = o.dt ? new Date(o.dt) : null;
     const ehDeHoje = dtLib && diaSP(dtLib) === hojeStr;
@@ -1495,7 +1506,7 @@ const expIndiceDoSnapshot = (snap) => { const c = expEntregaDe(snap); if (!c.ind
 // versão leve (sem a lista de itens) do que o índice sabe de um pedido
 function expInfoLeve(indice, ped) {
   const r = indice && indice.pedidos ? indice.pedidos[ped] : null;
-  return r ? { armazem: r.a, cliente: r.c, transportadora: r.tr, linhas: r.l, pecas: r.q, conferente: r.cf, nf: r.nf, liberadoEm: r.dt, fimConferencia: r.fc } : null;
+  return r ? { armazem: r.a, cliente: r.c, transportadora: Transportadoras.nome(r.tr), linhas: r.l, pecas: r.q, conferente: r.cf, nf: r.nf, liberadoEm: r.dt, fimConferencia: r.fc } : null;
 }
 let expAtrasoCache = null;
 async function expAtrasoSaidas() { // 1ª saída de cada pedido guardada pelo histórico de atraso (cobre dias já exportados/apagados da Saída); só leitura
@@ -4707,7 +4718,7 @@ async function handleApi(req, res, pathname) {
           const e = Exp.visaoEntrada(e0, expInfoLeve(indiceP, e0.pedido));
           recebidos.add(e.pedido);
           const info = e.info || {};
-          if (transp && !semAcento(info.transportadora || "").includes(transp)) continue;
+          if (transp && !semAcento(Transportadoras.nome(info.transportadora) || "").includes(transp)) continue;
           if (!casa(recebPalheiro(e.pedido, info, `${e.recebidoPorNome || ""} ${e.recebidoPorUsuario || ""}`))) continue;
           const desceu = descerResumo(mapa.get(e.pedido));
           const sit = e.saiuEntrega ? "saiu" : e.naoSaiHoje ? "nao_sai" : "sem_confirmar";
@@ -4722,7 +4733,7 @@ async function handleApi(req, res, pathname) {
         for (const [ped, a] of mapa) {
           if (a.dia < de || a.dia > ate || recebidos.has(ped)) continue;
           const info = a.entry.info || {};
-          if (transp && !semAcento(info.transportadora || "").includes(transp)) continue;
+          if (transp && !semAcento(Transportadoras.nome(info.transportadora) || "").includes(transp)) continue;
           if (!casa(recebPalheiro(ped, info, `${a.entry.registradoPorNome || ""} ${a.entry.registradoPorUsuario || ""}`))) continue;
           naoRecebidos.push({ tipo: "desceu_nao_recebido", pedido: ped, info: a.entry.info || null, saidaEm: a.entry.registradoEm, saidaPor: a.entry.registradoPorNome || a.entry.registradoPorUsuario, saidaDia: a.dia, emAlteracao: Boolean(a.entry.alteracao && a.entry.alteracao.status === "pendente") });
         }

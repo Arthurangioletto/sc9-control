@@ -5,6 +5,8 @@
 (function (root) {
   'use strict';
   const C = root.Central, h = C.h;
+  // código -> NOME, ordem e numeração 01, 02, 03... (mesma fonte do servidor: transportadoras.js); sem o módulo, a tela continua com o que o servidor mandou
+  const T = root.SC9Transportadoras || { nome: (v) => String(v == null ? '' : v), comparar: (a, b) => String(a).localeCompare(String(b), 'pt-BR'), numeroOrdem: (i, n) => String(i).padStart(Math.max(2, String(n || 0).length), '0'), ORDEM: [] };
   const doc = root.document;
   /* Colunas da aba "Planilha de entrega", na ordem e com os nomes da planilha de Entrega que o SC9 carrega.
    * Para trocar o nome ou a ordem de uma coluna, mexa SÓ aqui (k = qual dado a coluna mostra; nome = o que aparece no cabeçalho).
@@ -1002,7 +1004,7 @@
    * marca linhas, imprime a lista de saída, troca a transportadora (com motivo) e guarda observações.
    * ==================================================================================================================== */
   const pl = estado.plan;
-  const nomeTr = (n) => n || 'Sem transportadora';
+  const nomeTr = (n) => T.nome(n) || 'Sem transportadora';
   const linhasDoDia = () => (pl.dados && pl.dados.linhas) || [];
   // o servidor agrupa as transportadoras sem olhar maiúsculas/acentos e chama a vazia de "Sem transportadora": a comparação daqui faz o mesmo
   const motivoTroca = (l) => (l.troca && l.troca.motivo) || l.trocaMotivo || '';
@@ -1097,12 +1099,13 @@
       default: return h('td', base, '');
     }
   }
-  function linhaPlan(l, i) {
+  function linhaPlan(l, i, total) {
     const marcada = pl.sel.has(l.id);
     const caixa = h('input', { type: 'checkbox', class: 'caixa-sel', checked: marcada || null, 'aria-label': 'Marcar o pedido ' + l.pedido, onclick: (ev) => { ev.stopPropagation(); marcarLinha(l, ev.target.checked, ev.shiftKey, i); } });
     const tr = h('tr', { class: 'linha-plan' + (marcada ? ' marcada' : '') + (l.trocada ? ' trocada' : ''), 'data-id': l.id, 'data-i': i,
       onclick: (ev) => { if (interativo(ev.target)) return; const novo = !pl.sel.has(l.id); marcarLinha(l, novo, ev.shiftKey, i); } },
       h('td', { class: 'c-sel' }, h('label', { class: 'caixa-area' }, caixa)),
+      h('td', { class: 'c-ord' }, h('span', { class: 'num', text: T.numeroOrdem(i + 1, total) })), // nº da linha na lista que está na tela: 01, 02, 03...
       COLUNAS_PLANILHA.map((c) => celulaPlan(c, l)));
     return tr;
   }
@@ -1134,9 +1137,9 @@
     const nSel = vis.filter((l) => pl.sel.has(l.id)).length;
     ui.plTodos = h('input', { type: 'checkbox', class: 'caixa-sel', 'aria-label': 'Marcar todos os pedidos do filtro (' + vis.length + ')', checked: (nSel === vis.length) || null, onchange: (ev) => marcarTodos(ev.target.checked) });
     ui.plTodos.indeterminate = nSel > 0 && nSel < vis.length;
-    ui.plCorpo = h('tbody', null, vis.map(linhaPlan));
+    ui.plCorpo = h('tbody', null, vis.map((l, i) => linhaPlan(l, i, vis.length)));
     ui.plTabela.replaceChildren(h('div', { class: 'tabela-rolagem tab-plan-rol', tabindex: '-1' }, h('table', { class: 'tabela tab-plan' }, h('caption', { class: 'sr', text: 'Pedidos bipados em ' + diaLongoTxt(pl.dia) }),
-      h('thead', null, h('tr', null, h('th', { scope: 'col', class: 'c-sel' }, h('label', { class: 'caixa-area', title: 'Marcar todos do filtro' }, ui.plTodos)), COLUNAS_PLANILHA.map((c) => h('th', { scope: 'col', class: c.cls, text: c.nome })))),
+      h('thead', null, h('tr', null, h('th', { scope: 'col', class: 'c-sel' }, h('label', { class: 'caixa-area', title: 'Marcar todos do filtro' }, ui.plTodos)), h('th', { scope: 'col', class: 'c-ord', title: 'Número da linha na lista', text: 'Nº' }), COLUNAS_PLANILHA.map((c) => h('th', { scope: 'col', class: c.cls, text: c.nome })))),
       ui.plCorpo)));
   }
   /* --- barra de ações --- */
@@ -1187,7 +1190,7 @@
   function abrirImprimir() {
     const esc = escopoAcao(), linhas = esc.linhas; if (!linhas.length) return;
     const grupos = new Map(); for (const l of linhas) { const g = grupos.get(l.transportadora) || { nome: l.transportadora || 'Sem transportadora', n: 0, v: 0 }; g.n++; g.v += l.volumes || 0; grupos.set(l.transportadora, g); }
-    const lista = Array.from(grupos.values()).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+    const lista = Array.from(grupos.values()).sort((a, b) => T.comparar(a.nome, b.nome));
     const semNota = linhas.filter((l) => !l.nf).length, jaImpr = linhas.filter((l) => l.impressoEm).length, semVol = linhas.filter((l) => l.volumes == null).length;
     const msg = h('p', { class: 'rast-msg', role: 'status' });
     let dlg; const bOk = h('button', { type: 'button', class: 'btn primario grande', onclick: async () => {
@@ -1204,7 +1207,7 @@
     const aviso = (tom, icone, texto) => h('li', { class: 'aviso-lista ' + tom }, ic(icone), h('span', { text: texto }));
     const corpo = h('div', { class: 'imp-corpo' },
       h('p', { class: 'imp-intro', text: esc.selecionado ? 'Vai imprimir os pedidos que você marcou, uma folha por transportadora, com espaço para a assinatura.' : 'Nenhum pedido marcado: vai imprimir todos os pedidos do filtro atual, uma folha por transportadora.' }),
-      h('ul', { class: 'imp-grupos' }, lista.map((g) => h('li', null, ic('nota'), h('b', { text: g.nome }), h('span', { text: plural(g.n, 'pedido', 'pedidos') + ' · ' + plural(g.v, 'volume', 'volumes') })))),
+      h('ul', { class: 'imp-grupos' }, lista.map((g) => h('li', null, ic('nota'), h('b', { text: g.nome }), h('span', { text: plural(g.n, 'pedido', 'pedidos') + ' · ' + (g.v ? plural(g.v, 'volume', 'volumes') : 'volumes não anotados') })))),
       (semNota || jaImpr || semVol) ? h('ul', { class: 'avisos-lista' },
         semNota ? aviso('ambar', 'relogio', plural(semNota, 'pedido ainda está', 'pedidos ainda estão') + ' aguardando nota. Eles saem na lista escritos "aguardando nota".') : null,
         jaImpr ? aviso('azul', 'info', plural(jaImpr, 'pedido já foi impresso', 'pedidos já foram impressos') + ' antes. Pode imprimir de novo, a gente guarda o registro.') : null,
@@ -1216,7 +1219,7 @@
   /* --- trocar a transportadora --- */
   function abrirTroca() {
     const sel = selecionadas(); if (!sel.length) return;
-    const nomes = Array.from(new Set(((pl.dados && pl.dados.transportadoras) || []).map((g) => g.nome).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+    const nomes = Array.from(new Set(((pl.dados && pl.dados.transportadoras) || []).map((g) => g.nome).concat(T.ORDEM).filter(Boolean))).sort((a, b) => T.comparar(a, b)); // as do dia + as de sempre (Retira 02, 03, 04, Brasil, São Paulo, TCS...)
     const atuais = new Map(); for (const l of sel) atuais.set(l.transportadora, (atuais.get(l.transportadora) || 0) + 1);
     const selTr = h('select', { id: 'troca-para', class: 'entrada', 'aria-required': 'true' }, h('option', { value: '', text: 'Escolha a transportadora…' }), ...nomes.map((n) => h('option', { value: n, text: n })), h('option', { value: '__outra', text: 'Outra (digitar o nome)…' }));
     const campoOutra = h('input', { id: 'troca-outra', class: 'entrada', maxlength: '40', placeholder: 'Nome da transportadora', autocomplete: 'off', hidden: true, 'aria-label': 'Nome da outra transportadora' });

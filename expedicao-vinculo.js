@@ -10,6 +10,7 @@
 'use strict';
 
 const { mesmaTransportadora } = require('./fechamento-dia.js');
+const Transp = require('./transportadoras.js'); // código -> NOME, ordem e numeração (fonte única)
 
 const DIAS_DUP = 3;        // mesmo valor de RECEB_DIAS_DUP do servidor
 const DIAS_ENTREGA = 10;   // mesmo valor de RECEB_DIAS_ENTREGA do servidor
@@ -24,7 +25,9 @@ const ORIGEM_IMPORTACAO = 'importação do SC9';
 // ---------- texto, pedido, datas ----------
 const texto = (v, max) => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max || 80);
 const semAcento = (s) => String(s == null ? '' : s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-const chaveTransp = (v) => semAcento(texto(v, 60)).replace(/[^a-z0-9]/g, '');
+// nome padrão da transportadora (código vira nome; "RETIRA 2" vira "Retira 02"); vazio continua vazio
+const nomeT = (v, max) => texto(Transp.nome(v), max || 60);
+const chaveTransp = (v) => semAcento(nomeT(v, 60)).replace(/[^a-z0-9]/g, '');
 function normalizarPedido(x) {
   const d = String(x == null ? '' : x).replace(/\.0+$/, '').replace(/\D/g, '').replace(/^0+/, '');
   return d.length >= 4 && d.length <= 10 ? d : null;
@@ -75,7 +78,7 @@ function normalizarEntrega(entregaInfo) {
     const ped = normalizarPedido(par[0]); if (!ped) continue;
     const v = par[1] && typeof par[1] === 'object' ? par[1] : {};
     const data = diaDeValor(v.data);
-    const novo = { data, transportadora: texto(v.transportadora, 60) };
+    const novo = { data, transportadora: nomeT(v.transportadora, 60) };
     const ant = mapa.get(ped);
     if (!ant || (data && (!ant.data || data > ant.data))) mapa.set(ped, novo); // repetido: a data MAIS NOVA vence
   }
@@ -115,6 +118,8 @@ function visaoEntrada(entry, base) {
     info = { ...(info || {}), transportadora: texto(troca.para, 60) };
     extra.transportadoraOriginal = original; extra.trocada = chaveTransp(troca.para) !== chaveTransp(original); // a leitura mostra a efetiva em info.transportadora
   }
+  if (info && info.transportadora) info = { ...info, transportadora: nomeT(info.transportadora, 60) }; // sempre o NOME (dado antigo pode ter ficado com o código)
+  if (extra.transportadoraOriginal) extra.transportadoraOriginal = nomeT(extra.transportadoraOriginal, 60);
   return { ...entry, info, semDadoSC9: semDado, aguardandoNota: vazio(info && info.nf), ...extra };
 }
 // Reconciliação para GRAVAR: completa info das entradas com o SC9 atual. Devolve { entries, mudou, preenchidos }.
@@ -185,12 +190,12 @@ function montarRegistros(o) {
       const situacao = e.saiuEntrega ? 'saiu' : e.naoSaiHoje ? 'nao_sai_hoje' : 'recebido';
       const dataEntrega = e.saiuEntrega ? diaDeValor(e.saiuEntrega.dataEntrega) : '';
       const vol = Number.isFinite(Number(e.volumes)) && e.volumes !== null && e.volumes !== '' ? Number(e.volumes) : null;
-      const transpEntrega = e.saiuEntrega ? e.saiuEntrega.transportadora : '';
+      const transpEntrega = e.saiuEntrega ? nomeT(e.saiuEntrega.transportadora, 60) : '';
       const horaReal = e.horaEstimada !== true; // entrada importada da planilha não tem hora real: fica fora de todos os tempos
       const diaReceb = horaReal && e.recebidoEm ? diaDeValor(e.recebidoEm) : '';
       regs.push({
         id: e.id || '', dia, pedido: e.pedido, nf: texto(info.nf, 20), cliente: texto(info.cliente, 80), armazem: texto(info.armazem, 40),
-        transportadora: texto(info.transportadora, 60), volumes: vol,
+        transportadora: nomeT(info.transportadora, 60), volumes: vol,
         desceuEm: d ? d.em : null, desceuPor: d ? d.por : null,
         recebidoEm: e.recebidoEm || null, recebidoPor: texto(e.recebidoPorNome || e.recebidoPorUsuario, 60), origem: e.origem === 'entrega' ? 'entrega' : 'bipe', horaEstimada: e.horaEstimada === true,
         dataEntrega: dataEntrega || null, situacao, motivo: e.naoSaiHoje ? texto(e.naoSaiHoje.motivo, 80) || null : null,
@@ -227,7 +232,7 @@ function montarRegistros(o) {
     emRegistro.add(ped);
     const b = resolver(ped) || {};
     regs.push({
-      id: s.id || '', dia: s.dia, pedido: ped, nf: texto(b.nf, 20), cliente: texto(b.cliente, 80), armazem: texto(b.armazem, 40), transportadora: texto(b.transportadora, 60), volumes: null,
+      id: s.id || '', dia: s.dia, pedido: ped, nf: texto(b.nf, 20), cliente: texto(b.cliente, 80), armazem: texto(b.armazem, 40), transportadora: nomeT(b.transportadora, 60), volumes: null,
       desceuEm: s.em || null, desceuPor: s.por || null, recebidoEm: null, recebidoPor: null, origem: null, horaEstimada: false, dataEntrega: null,
       situacao: 'desceu_nao_recebido', motivo: null, rastreio: null, aguardandoNota: vazio(b.nf), transportadoraDiferente: false, transportadoraEntrega: null,
       horasParado: s.em ? horasEntre(s.em, agoraMs) : null, minutosDesceuAteReceber: null, horasNaExpedicao: null, diasAteSair: null, _entry: null
@@ -239,10 +244,10 @@ function montarRegistros(o) {
     const b = resolver(ped) || {};
     const d = desceuDe(saidas, ped, en.data, fallback);
     regs.push({
-      id: 'en_' + ped, dia: en.data, pedido: ped, nf: texto(b.nf, 20), cliente: texto(b.cliente, 80), armazem: texto(b.armazem, 40), transportadora: texto(b.transportadora || en.transportadora, 60), volumes: null,
+      id: 'en_' + ped, dia: en.data, pedido: ped, nf: texto(b.nf, 20), cliente: texto(b.cliente, 80), armazem: texto(b.armazem, 40), transportadora: nomeT(b.transportadora || en.transportadora, 60), volumes: null,
       desceuEm: d ? d.em : null, desceuPor: d ? d.por : null, recebidoEm: null, recebidoPor: null, origem: null, horaEstimada: false, dataEntrega: en.data,
       situacao: 'saiu_sem_recebimento', motivo: null, rastreio: null, aguardandoNota: vazio(b.nf),
-      transportadoraDiferente: transportadoraDiferente(b.transportadora, en.transportadora), transportadoraEntrega: texto(en.transportadora, 60) || null,
+      transportadoraDiferente: transportadoraDiferente(b.transportadora, en.transportadora), transportadoraEntrega: nomeT(en.transportadora, 60) || null,
       horasParado: null, minutosDesceuAteReceber: null, horasNaExpedicao: null, diasAteSair: null, _entry: null
     });
   }
@@ -262,7 +267,7 @@ function montarPainel(m, o) {
   const regs = m.registros;
   const grupos = new Map();
   const grupo = (nome) => {
-    const k = chaveTransp(nome), n = texto(nome, 40) || 'Sem transportadora';
+    const k = chaveTransp(nome), n = nomeT(nome, 40) || 'Sem transportadora';
     if (!grupos.has(k)) grupos.set(k, { _perm: [], nome: n, recebidos: 0, saiu: 0, pendentes: 0, naoSaiHoje: 0, volumes: 0, comRastreio: 0, desceuNaoRecebido: 0, saiuSemRecebimento: 0 });
     return grupos.get(k);
   };
@@ -420,7 +425,7 @@ function planejarImportacao(o) {
     doDia(D).novas.push(entry);
     r.novos++; if (!base) r.semInfoSC9++;
     nDia.set(D, (nDia.get(D) || 0) + 1);
-    const nt = texto((base && base.transportadora) || en.transportadora, 40) || 'Sem transportadora';
+    const nt = nomeT((base && base.transportadora) || en.transportadora, 40) || 'Sem transportadora';
     nTransp.set(nt, (nTransp.get(nt) || 0) + 1);
   }
   r.porDia = [...nDia].sort((a, b) => a[0].localeCompare(b[0])).map(([dia, novos]) => ({ dia, novos }));
@@ -579,20 +584,20 @@ function linhaPlanilha(e, base, dia) {
   const info = v.info || {};
   const imp = Array.isArray(e.impressoes) && e.impressoes.length ? e.impressoes[e.impressoes.length - 1] : null;
   const troca = trocaAtual(e);
-  const tr = texto(info.transportadora, 60);
+  const tr = nomeT(info.transportadora, 60);
   return {
     id: e.id || '', pedido: e.pedido, data: dia, nf: texto(info.nf, 20), aguardandoNota: v.aguardandoNota, cliente: texto(info.cliente, 80), armazem: texto(info.armazem, 40),
-    transportadora: tr, transportadoraOriginal: troca ? texto(v.transportadoraOriginal, 60) : tr, trocada: Boolean(troca && v.trocada),
-    troca: troca ? { de: texto(troca.de, 60), para: texto(troca.para, 60), motivo: texto(troca.motivo, 200), por: troca.por || '', nome: troca.nome || '', em: troca.em || '' } : null,
+    transportadora: tr, transportadoraOriginal: troca ? nomeT(v.transportadoraOriginal, 60) : tr, trocada: Boolean(troca && v.trocada),
+    troca: troca ? { de: nomeT(troca.de, 60), para: nomeT(troca.para, 60), motivo: texto(troca.motivo, 200), por: troca.por || '', nome: troca.nome || '', em: troca.em || '' } : null,
     trocas: Array.isArray(e.trocas) ? e.trocas : (troca ? [troca] : []),
     volumes: volumeDe(e), observacao: ultimaObs(e), observacoes: Array.isArray(e.observacoes) ? e.observacoes : [],
     bipadoEm: e.recebidoEm || null, bipadoPor: texto(e.recebidoPorNome || e.recebidoPorUsuario, 60), origem: e.origem === 'entrega' ? 'entrega' : 'bipe', horaEstimada: e.horaEstimada === true,
     situacao: e.saiuEntrega ? 'saiu' : e.naoSaiHoje ? 'nao_sai_hoje' : 'recebido',
-    saiuEntrega: e.saiuEntrega ? { em: e.saiuEntrega.em || null, dataEntrega: diaDeValor(e.saiuEntrega.dataEntrega) || null, transportadora: texto(e.saiuEntrega.transportadora, 60) || null } : null,
+    saiuEntrega: e.saiuEntrega ? { em: e.saiuEntrega.em || null, dataEntrega: diaDeValor(e.saiuEntrega.dataEntrega) || null, transportadora: nomeT(e.saiuEntrega.transportadora, 60) || null } : null,
     impressoEm: imp ? imp.em || null : null, podStatus: podStatusDe(e)
   };
 }
-const nomeTransp = (n) => texto(n, 40) || 'Sem transportadora';
+const nomeTransp = (n) => nomeT(n, 40) || 'Sem transportadora';
 const casaTransp = (nome, chaves) => { const k = chaveTransp(nome); return chaves.some((c) => (c === '' ? k === '' : c === k)); };
 // chaves de filtro a partir dos nomes pedidos ("Sem transportadora" casa com vazio)
 const chavesDeNomes = (lista) => (Array.isArray(lista) ? lista : []).map((n) => (/^sem transportadora$/i.test(texto(n, 60)) ? '' : chaveTransp(n)));
@@ -615,7 +620,8 @@ function planilhaDoDia(o) {
     if (!grupos.has(k)) grupos.set(k, { nome: nomeTransp(r.transportadora), total: 0, volumes: 0, impressos: 0 });
     const g = grupos.get(k); g.total++; g.volumes += r.volumes || 0; if (r.impressoEm) g.impressos++;
   }
-  const transportadoras = [...grupos.values()].map((g) => ({ ...g, volumes: Math.round(g.volumes * 100) / 100 })).sort((a, b) => b.total - a.total || a.nome.localeCompare(b.nome, 'pt-BR'));
+  // ordem fixa e conhecida (Retira 02, 03, 04, Brasil, São Paulo, TCS, demais por nome, sem transportadora por último): ver transportadoras.js
+  const transportadoras = [...grupos.values()].map((g) => ({ ...g, volumes: Math.round(g.volumes * 100) / 100 })).sort((a, b) => Transp.comparar(a.nome, b.nome));
   const truncado = filtradas.length > MAX_PLANILHA;
   const linhas = truncado ? filtradas.slice(0, MAX_PLANILHA) : filtradas;
   const totais = {
@@ -663,11 +669,11 @@ function montarLista(o) {
     g.totalPedidos++; g.totalVolumes += l.volumes || 0;
     g.linhas.push({ id: l.id, pedido: l.pedido, nf: l.nf, aguardandoNota: l.aguardandoNota, cliente: l.cliente, volumes: l.volumes, observacao: l.observacao });
   }
-  const lista = [...grupos.values()].sort((a, b) => a.transportadora.localeCompare(b.transportadora, 'pt-BR'));
+  const lista = [...grupos.values()].sort((a, b) => Transp.comparar(a.transportadora, b.transportadora));
   for (const g of lista) g.totalVolumes = Math.round(g.totalVolumes * 100) / 100;
   const listaId = o.listaId || gerarListaId(agora, o.sufixo);
   return {
-    lista: { listaId, geradoEm: agora.toISOString(), geradoPor: o.geradoPor || '', dia, totalPedidos: sel.length, totalVolumes: Math.round(lista.reduce((s, g) => s + g.totalVolumes, 0) * 100) / 100, grupos: lista },
+    lista: { listaId, geradoEm: agora.toISOString(), geradoPor: o.geradoPor || '', dia, escopo: temIds ? { tipo: 'marcados', pedidos: sel.length } : { tipo: 'transportadoras', nomes: lista.map((g) => g.transportadora) }, totalPedidos: sel.length, totalVolumes: Math.round(lista.reduce((s, g) => s + g.totalVolumes, 0) * 100) / 100, grupos: lista },
     selecionadas: sel.map((l) => ({ id: l.id, transportadora: nomeTransp(l.transportadora) }))
   };
 }
@@ -696,7 +702,7 @@ function entregasPod(o) {
     for (const e of recebPorDia[dia] || []) {
       if (!e || !e.pedido || !saiu(e)) continue;
       const v = visaoEntrada(e, resolver(e.pedido)), info = v.info || {};
-      const tr = texto(info.transportadora, 60);
+      const tr = nomeT(info.transportadora, 60);
       if (kT !== null && chaveTransp(tr) !== kT) continue;
       const rast = e.rastreio && (e.rastreio.codigo || e.rastreio.link) ? { codigo: texto(e.rastreio.codigo, 60), link: texto(e.rastreio.link, 500) } : null;
       const pod = e.pod ? { ...e.pod, status: podStatusDe(e) } : null;
@@ -717,7 +723,7 @@ function entregasPod(o) {
 
 module.exports = {
   DIAS_DUP, DIAS_ENTREGA, MAX_DIAS, MAX_LISTA, MAX_EXPORTAR, SITUACOES, PENDENTES, CAMPOS_INFO, ORIGEM_IMPORTACAO,
-  texto, semAcento, normalizarPedido, diaValido, diaDeValor, addDias, difDias, diasEntre, meioDiaSP, intervalo, normalizarEntrega,
+  texto, semAcento, nomeTransportadora: nomeT, normalizarPedido, diaValido, diaDeValor, addDias, difDias, diasEntre, meioDiaSP, intervalo, normalizarEntrega,
   resumoDe, mesclarInfo, visaoEntrada, reconciliarInfo, transportadoraDiferente, indexarSaidas, desceuDe,
   montarRegistros, montarPainel, filtrar, paginar, linhasExportacao, palavrasDaBusca, planejarImportacao, aplicarAlteracao, validarRastreio, aplicarRastreio, publico,
   // 3 abas
