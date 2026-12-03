@@ -203,7 +203,7 @@
       else if (d.pickStart) avisos.push({ nivel: 'info', texto: 'Separação já iniciada no SC9' + (d.separadorSc9 ? ' por ' + d.separadorSc9 : '') + '.' });
       if (d.cambuci && !d.soCambuci) avisos.push({ nivel: 'info', texto: 'O pedido também tem linhas em outro armazém; só as de Cambuci entram na conta.' });
     }
-    if (vinculo) { problemas.push('ja_vinculado'); avisos.push({ nivel: 'aviso', texto: 'Já vinculado hoje a ' + vinculo.sep.nome + (vinculo.em ? ' às ' + hhmm(relogio(vinculo.em) ? relogio(vinculo.em).min : 0) : '') + '.' + (m.reatribuir ? ' Será reatribuído.' : ' Marque "reatribuir" para trocar de separador.') }); }
+    if (vinculo) { problemas.push('ja_vinculado'); avisos.push({ nivel: 'aviso', texto: 'Já vinculado ' + (m.quando || 'hoje') + ' a ' + vinculo.sep.nome + (vinculo.em ? ' às ' + hhmm(relogio(vinculo.em) ? relogio(vinculo.em).min : 0) : '') + '.' + (m.reatribuir ? ' Será reatribuído.' : ' Marque "reatribuir" para trocar de separador.') }); }
     const duros = ['nao_encontrado', 'outro_armazem', 'bloqueado'];
     const moles = problemas.filter((p) => !duros.includes(p));
     const ordemP = ['nao_encontrado', 'outro_armazem', 'bloqueado', 'despachado', 'ja_separado', 'ja_vinculado'];
@@ -382,6 +382,16 @@
   const ehUtil = (dia) => { const w = new Date(dia + 'T12:00:00Z').getUTCDay(); return w !== 0 && w !== 6; };
   // dia útil (segunda a sexta) que está `n` dias úteis antes de `dia` (feriados não são conhecidos: dia sem produção simplesmente não conta)
   function diaUtilAntes(dia, n) { let d = dia, k = 0; while (k < n) { d = somaDias(d, -1); if (ehUtil(d)) k++; } return d; }
+  /* ---------- programar para outro dia ---------- */
+  // Próximo dia útil depois de `dia` (segunda a sexta; feriados ainda não são conhecidos: o líder pode escolher qualquer data). Sexta, sábado e domingo levam para a segunda.
+  function proximoDiaUtil(dia) { let d = somaDias(dia, 1); while (!ehUtil(d)) d = somaDias(d, 1); return d; }
+  const diaValido = (v) => { const t = String(v == null ? '' : v); return /^\d{4}-\d{2}-\d{2}$/.test(t) && !Number.isNaN(new Date(t + 'T12:00:00Z').getTime()) && new Date(t + 'T12:00:00Z').toISOString().slice(0, 10) === t; };
+  const MAX_DIAS_A_FRENTE = 60;          // a programação aceita qualquer data de hoje até 60 dias à frente
+  const INICIO_DIA_PROGRAMADO = '08:00'; // o término estimado de um dia futuro parte do início do expediente
+  const inicioDoDia = (dia) => new Date(dia + 'T' + INICIO_DIA_PROGRAMADO + ':00-03:00').toISOString(); // Brasília não tem horário de verão desde 2019
+  // Data de trabalho de um vínculo: a gravada ou, nos vínculos antigos (sem o campo), o dia do arquivo em que está = o dia do bipe.
+  const dataTrabalhoDe = (v, diaArquivo) => (v && diaValido(v.dataTrabalho) ? v.dataTrabalho : diaArquivo || diaDe(v && v.em));
+  const foiProgramado = (v, diaArquivo) => Boolean(v && (v.programado === true || (diaValido(v.dataTrabalho) && diaDe(v.em) && diaDe(v.em) < v.dataTrabalho) || (!v.dataTrabalho && diaArquivo && diaDe(v.em) && diaDe(v.em) < diaArquivo)));
   const MIN_DIAS_RANKING = 3;   // quem trabalhou menos dias que isso aparece no quadro, mas não entra no top 3 (amostra pequena engana)
   const TETO_FOLGA = 0.10;      // teto do dia = padrão + 10%
   const cacheProd = new WeakMap();
@@ -500,7 +510,9 @@
   function andamento(vinculos, snapshot, opcoes) {
     const o = opcoes || {}, agora = o.agora instanceof Date ? o.agora : new Date(o.agora || Date.now()), cfg = o.cfg || CONFIG_PADRAO, rel = relogio(agora) || { dia: '', min: 0, util: false };
     const idx = indexar(snapshot), ctx = { nomeTransportadora: o.nomeTransportadora };
-    const vazio = () => ({ deAnteriores: 0, distribuidos: 0, separados: 0, conferidos: 0, saiu: 0, prontos: 0, faltam: 0, aguardandoSc9: 0, atrasados: 0, aVencer: 0, pecas: 0, linhas: 0, pecasPendentes: 0, linhasPendentes: 0 });
+    // Data de trabalho do andamento: hoje (padrão) ou outro dia. Dia futuro: ainda não há corte vencido nem "a vencer" (o relógio de hoje não vale para ele) e a lista "sem separador" não se aplica.
+    const diaTrab = diaValido(o.dia) ? o.dia : rel.dia, futuro = diaTrab > rel.dia;
+    const vazio = () => ({ deAnteriores: 0, programados: 0, distribuidos: 0, separados: 0, conferidos: 0, saiu: 0, prontos: 0, faltam: 0, aguardandoSc9: 0, atrasados: 0, aVencer: 0, pecas: 0, linhas: 0, pecasPendentes: 0, linhasPendentes: 0 });
     const total = vazio(), porSep = new Map(), faltam = [];
     const fora = { bloqueados: 0, outroArmazem: 0 };
     const ordemGrupo = (g) => { const i = (cfg.ordemGrupos || GRUPO_IDS).indexOf(g); return i < 0 ? 99 : i; };
@@ -515,18 +527,19 @@
       if (v.deDia && sit.pronto) continue; // ficou pronto: sai da lista de pendentes
       const grupo = d.achado ? d.grupo : (v.grupo || 'outros');
       const pecas = d.achado ? d.pecas : Number(v.pecas) || 0, linhas = d.achado ? d.linhas : Math.floor(Number(v.linhas) || 0);
-      const corte = corteDoGrupo(cfg, grupo), minutosParaCorte = corte != null && rel.util ? corte - rel.min : null;
+      const corte = corteDoGrupo(cfg, grupo), minutosParaCorte = corte != null && rel.util && !futuro ? corte - rel.min : null;
       const atrasado = !sit.pronto && minutosParaCorte != null && minutosParaCorte < 0;
       const aVencer = !sit.pronto && minutosParaCorte != null && minutosParaCorte >= 0 && minutosParaCorte <= 120;
       let s = porSep.get(v.sep.id); if (!s) { s = Object.assign({ id: v.sep.id, nome: v.sep.nome }, vazio()); porSep.set(v.sep.id, s); }
+      const progEm = v.deDia ? '' : v.programadoEm || (diaDe(v.em) && diaDe(v.em) < diaTrab ? diaDe(v.em) : ''), prog = Boolean(progEm); // programado antes: bipado em um dia anterior para ESTE dia de trabalho (programadoEm sobrevive a uma troca de separador)
       for (const x of [s, total]) {
-        x.distribuidos++; x.pecas += pecas; x.linhas += linhas; if (v.deDia) x.deAnteriores++;
+        x.distribuidos++; x.pecas += pecas; x.linhas += linhas; if (v.deDia) x.deAnteriores++; if (prog) x.programados++;
         if (sit.estagio === 'aguardando_sc9') x.aguardandoSc9++;
         if (sit.separado) x.separados++; if (sit.conferido) x.conferidos++; if (sit.saiu) x.saiu++;
         if (sit.pronto) x.prontos++;
         else { x.faltam++; x.pecasPendentes += pecas; x.linhasPendentes += linhas; if (atrasado) x.atrasados++; if (aVencer) x.aVencer++; }
       }
-      if (!sit.pronto) faltam.push({ deDia: v.deDia || '', pedido: ped, cliente: textoCurto(d.achado ? d.cliente : v.cliente, 60), separador: v.sep.nome, separadorId: v.sep.id, grupo, grupoNome: NOME_GRUPO[grupo] || grupo, corte: (cfg.cortes && cfg.cortes[grupo]) || '', minutosParaCorte, atrasado, aVencer, estagio: sit.estagio, estagioTexto: ESTAGIO_TEXTO[sit.estagio], pecas: Math.round(pecas * 100) / 100, linhas, _o: ordemGrupo(grupo) });
+      if (!sit.pronto) faltam.push({ deDia: v.deDia || '', programadoEm: progEm, pedido: ped, cliente: textoCurto(d.achado ? d.cliente : v.cliente, 60), separador: v.sep.nome, separadorId: v.sep.id, grupo, grupoNome: NOME_GRUPO[grupo] || grupo, corte: (cfg.cortes && cfg.cortes[grupo]) || '', minutosParaCorte, atrasado, aVencer, estagio: sit.estagio, estagioTexto: ESTAGIO_TEXTO[sit.estagio], pecas: Math.round(pecas * 100) / 100, linhas, _o: ordemGrupo(grupo) });
     }
     const r2 = (x) => { x.pecas = Math.round(x.pecas * 10) / 10; x.pecasPendentes = Math.round(x.pecasPendentes * 10) / 10; return x; };
     const separadores = [...porSep.values()].map(r2).map((x) => Object.assign(x, { pctProntos: pct(x.prontos, x.distribuidos) })).sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
@@ -535,7 +548,8 @@
     // Pedidos de Cambuci liberados há pouco, sem separação e SEM separador designado (não distribuídos): o que ainda não entrou na distribuição.
     const limiteLib = somaDias(rel.dia || diaDe(agora), -JANELA_SEM_SEPARADOR_DIAS), semSep = [], semSepTot = { pedidos: 0, pecas: 0, linhas: 0 };
     const jaVinculados = new Set(Object.keys(vinculos || {}));
-    for (const [ped, ls] of idx.porPedido) {
+    for (const p of (o.programadosFuturos instanceof Set ? o.programadosFuturos : new Set(o.programadosFuturos || []))) jaVinculados.add(p); // já programado para outro dia: tem separador, não entra aqui
+    if (!futuro) for (const [ped, ls] of idx.porPedido) {
       if (jaVinculados.has(ped) || idx.bloqueios.has(ped)) continue;
       const cam = ls.filter((x) => textoCurto(x.armazem, 20) === ARMAZEM);
       if (!cam.length || cam.some((x) => x.pickEnd) || ls.every((x) => x.status === 'Enviado') || idx.entrega.has(ped)) continue;
@@ -547,7 +561,7 @@
     semSep.sort((a, b) => (a._c == null ? 99999 : a._c) - (b._c == null ? 99999 : b._c) || a._o - b._o || String(a.liberadoEm).localeCompare(String(b.liberadoEm)) || String(a.pedido).localeCompare(String(b.pedido)));
     for (const f of semSep) { delete f._c; delete f._o; }
     return {
-      dia: rel.dia, totais: r2(total), pctProntos: pct(total.prontos, total.distribuidos), separadores, faltam: faltam.slice(0, MAX_FALTAM_LISTA), faltamTotal: faltam.length, fora,
+      dia: diaTrab, hoje: rel.dia, futuro, totais: r2(total), pctProntos: pct(total.prontos, total.distribuidos), separadores, faltam: faltam.slice(0, MAX_FALTAM_LISTA), faltamTotal: faltam.length, fora,
       semSeparador: { pedidos: semSepTot.pedidos, pecas: Math.round(semSepTot.pecas * 10) / 10, linhas: semSepTot.linhas, lista: semSep.slice(0, MAX_SEM_SEPARADOR_LISTA), janelaDias: JANELA_SEM_SEPARADOR_DIAS },
       sc9: idadeSc9(idx.savedAt, agora), util: rel.util
     };
@@ -565,7 +579,7 @@
       const sit = situacaoDoPedido(d);
       if (!sit.pronto) continue;
       const prontoEm = sit.separado && sit.conferido ? maiorIso([d.pickEnd, d.confEnd]) : (d.saidaEm || '');
-      r.push({ pedido: ped, prontoEm, saiuEm: d.saidaEm || '', distribuidoDia: v.deDia || diaDe(v.em) || '', distribuidoEm: v.em || '', separador: v.sep.nome, grupo: d.grupo, pecas: d.pecas, linhas: d.linhas });
+      r.push({ pedido: ped, prontoEm, saiuEm: d.saidaEm || '', distribuidoDia: v.deDia || dataTrabalhoDe(v, '') || diaDe(v.em) || '', distribuidoEm: v.em || '', separador: v.sep.nome, grupo: d.grupo, pecas: d.pecas, linhas: d.linhas });
     }
     return r.sort((a, b) => String(b.prontoEm).localeCompare(String(a.prontoEm)) || String(a.pedido).localeCompare(String(b.pedido)));
   }
@@ -582,7 +596,8 @@
     ARMAZEM, MAX_BIPADOS, GRUPOS, GRUPO_IDS, NOME_GRUPO, CONFIG_PADRAO, ETAPA_TEXTO, MOTIVO_TEXTO,
     semAcento, grupoDe, normalizarConfig, capacidadeValida, capacidadeDe, relogio, diaDe, minutosDoCorte, hhmm, corteDoGrupo, pesoPadrao,
     normalizarPedido, extrairPedidos, indexar, descrever, avaliar, repartir, montarPlano, distribuir, mover, equilibrio,
-    cargaPorSeparador, idDoSeparador, produtividade, planejadoXFeito, proximosDoCorte, andamento, finalizados, situacaoDoPedido, idadeSc9, ESTAGIO_TEXTO, HORARIO_TRABALHO, SC9_VELHO_MIN, mediana, percentil, media, diaUtilAntes
+    cargaPorSeparador, idDoSeparador, produtividade, planejadoXFeito, proximosDoCorte, andamento, finalizados, situacaoDoPedido, idadeSc9, ESTAGIO_TEXTO, HORARIO_TRABALHO, SC9_VELHO_MIN, mediana, percentil, media, diaUtilAntes,
+    somaDias, ehUtil, proximoDiaUtil, diaValido, MAX_DIAS_A_FRENTE, INICIO_DIA_PROGRAMADO, inicioDoDia, dataTrabalhoDe, foiProgramado
   };
   if (typeof module === 'object' && module.exports) module.exports = api;
   root.SC9Distribuicao = api;

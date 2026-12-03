@@ -12,19 +12,34 @@ const Rastreio = require('./rastreio.js');
 
 const OBJ_CFG = 'distribuicao-config.json';
 const PERFIL = 'distribuicao';
-const ROTAS = new Set(['/api/distribuicao/estado', '/api/distribuicao/config', '/api/distribuicao/validar', '/api/distribuicao/previa', '/api/distribuicao/confirmar', '/api/distribuicao/reatribuir', '/api/distribuicao/pedido', '/api/distribuicao/andamento', '/api/distribuicao/acesso']);
+const ROTAS = new Set(['/api/distribuicao/estado', '/api/distribuicao/config', '/api/distribuicao/validar', '/api/distribuicao/previa', '/api/distribuicao/confirmar', '/api/distribuicao/reatribuir', '/api/distribuicao/pedido', '/api/distribuicao/andamento', '/api/distribuicao/acesso', '/api/distribuicao/programacao', '/api/distribuicao/remover', '/api/distribuicao/presentes']);
 const DIAS_CARRY = 7;          // Andamento e aviso do Despacho: também olham os pedidos distribuídos nos 7 dias anteriores que ainda não estão prontos
 const DIAS_VISTOS = 9;         // janela (dias) dos arquivos de "visto" consultados
 const MAX_VISTOS_DIA = 5000, MAX_VISTO_LOTE = 200;
 const OBJ_VISTOS = (dia) => 'distribuicao-vistos-' + dia + '.json';
+const OBJ_PROG = 'distribuicao-programacao.json'; // índice (só acrescenta) dos dias que já receberam programação ou presença; evita ler dezenas de arquivos para achar o que está programado
 const DIAS_BUSCA = 5;          // "com quem está o pedido": procura hoje e nos 5 dias anteriores
 const MAX_ALTERACOES = 50;
 const DIA_RE = /^\d{4}-\d{2}-\d{2}$/;
-const somaDias = (dia, n) => { const d = new Date(dia + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const somaDias = C.somaDias;
+const dm = (dia) => String(dia || '').slice(8, 10) + '/' + String(dia || '').slice(5, 7);
+const SEMANA = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+const semanaDe = (dia) => SEMANA[new Date(dia + 'T12:00:00Z').getUTCDay()];
 
 module.exports = function criar(d) {
   const hoje = () => (typeof d.diaSP === 'function' ? d.diaSP() : C.diaDe(new Date()));
   const baseEmDe = (snap) => (snap && snap.savedAt ? String(snap.savedAt) : '');
+  /* Data de trabalho: o dia para o qual o pedido será separado (padrão: hoje). Escrita só de hoje em diante e até 60 dias à frente; leitura aceita qualquer data válida. */
+  function dataTrabalho(bruto, escrita) {
+    const h = hoje();
+    if (bruto == null || bruto === '') return h;
+    const t = String(bruto).slice(0, 10);
+    if (!C.diaValido(t)) throw new S.ErroDistribuicao(400, 'Data de trabalho inválida.');
+    if (t > somaDias(h, C.MAX_DIAS_A_FRENTE)) throw new S.ErroDistribuicao(400, 'A programação aceita datas de até ' + C.MAX_DIAS_A_FRENTE + ' dias à frente.');
+    if (escrita && t < h) throw new S.ErroDistribuicao(400, 'A data de trabalho não pode ser anterior a hoje.');
+    return t;
+  }
+  const textoQuando = (dia) => (dia === hoje() ? 'hoje' : 'para ' + dm(dia));
 
   /* ---------- configuração (arquivo próprio) ---------- */
   async function lerConfigBruta() { return (await d.objLoad(OBJ_CFG).catch(() => null)) || {}; }
@@ -54,16 +69,55 @@ module.exports = function criar(d) {
     cacheAnteriores.set(dia, { at: Date.now(), estado });
     return estado;
   }
+  /* ---------- programação (dias futuros) ---------- */
+  async function indiceProgramados() {
+    const b = await d.objLoad(OBJ_PROG).catch(() => null);
+    return [...new Set((b && Array.isArray(b.dias) ? b.dias : []).filter((x) => typeof x === 'string' && C.diaValido(x)))].sort();
+  }
+  // Só acrescenta: registra que o dia recebeu programação ou presença (fila própria; não mexe no arquivo do dia).
+  async function registrarNoIndice(dia) {
+    await d.comFila('distribuicao-programacao', async () => {
+      const bruto = await (d.objLoadParaGravar ? d.objLoadParaGravar(OBJ_PROG) : d.objLoad(OBJ_PROG));
+      const dias = bruto && Array.isArray(bruto.dias) ? bruto.dias.slice() : [];
+      if (dias.includes(dia)) return;
+      dias.push(dia); dias.sort();
+      await d.objSave(OBJ_PROG, { v: 1, dias, atualizadoEm: new Date().toISOString() });
+    });
+  }
+  // Dias indexados depois de `dia` (até 60 dias à frente), em ordem. Se o dia atual é hoje, são os dias programados.
+  async function diasFuturos(dia) { const limite = somaDias(hoje(), C.MAX_DIAS_A_FRENTE); return (await indiceProgramados()).filter((x) => x > dia && x <= limite); }
+  async function estadosFuturos(dia) { const out = []; for (const x of await diasFuturos(dia)) out.push(await estadoDoDia(x)); return out; }
+  const assinaturaDe = (estados) => estados.map((e) => e.dia + ':' + e.versao).join(',');
+
+  /* Presença da data de trabalho: a registrada nela ou, sem registro, a SUGESTÃO do último dia anterior com presença (ou, nos dias antigos sem registro, com quem recebeu pedidos). */
+  async function presentesDe(dia, estado) {
+    const reg = S.presencaAtual(estado);
+    if (reg) return { fonte: 'registrada', dia, deDia: dia, em: reg.em, por: reg.porNome || reg.por, ids: reg.separadores.map((x) => x.id), nomes: reg.separadores.map((x) => x.nome) };
+    const cand = new Set(); for (let i = 1; i <= 7; i++) cand.add(somaDias(dia, -i));
+    for (const x of await indiceProgramados()) if (x < dia && x >= somaDias(dia, -30)) cand.add(x);
+    for (const c of [...cand].sort().reverse()) {
+      const e = await estadoDoDia(c), p = S.presencaAtual(e);
+      if (p && p.separadores.length) return { fonte: 'sugerida', dia, deDia: c, em: p.em, por: p.porNome || p.por, ids: p.separadores.map((x) => x.id), nomes: p.separadores.map((x) => x.nome) };
+      const v = S.visao(e).separadores;
+      if (v.length) return { fonte: 'sugerida', dia, deDia: c, em: '', por: '', ids: v.map((x) => x.id), nomes: v.map((x) => x.nome) };
+    }
+    return { fonte: 'nenhuma', dia, deDia: '', em: '', por: '', ids: [], nomes: [] };
+  }
+
   /* Vínculos de hoje + os dos 7 dias anteriores que NÃO foram redistribuídos hoje (o do dia mais recente vale), marcados com deDia. Nada é gravado nem apagado. */
-  async function vinculosComAnteriores(dia, estadoHoje) {
+  async function vinculosComAnteriores(dia, estadoHoje, opcoes) {
     const hojeE = estadoHoje || await estadoDoDia(dia), merged = Object.assign({}, hojeE.vinculos), versoes = [];
+    // O que já está programado para um dia FUTURO não entra nesta conta: nem como pedido do dia, nem como pendência de dias anteriores (o pedido reprogramado sai do dia de hoje).
+    // O aviso do Despacho não usa essa exclusão: quando o pedido FINALIZA, o Despacho sempre é avisado.
+    const futuros = opcoes && opcoes.futuros ? await estadosFuturos(dia) : [], programados = new Set();
+    for (const f of futuros) { for (const [ped, v] of Object.entries(f.vinculos)) if (v && v.sep) programados.add(ped); if (Object.keys(f.vinculos).length) versoes.push('f' + f.dia + ':' + f.versao); }
     for (let i = 1; i <= DIAS_CARRY; i++) {
       const e = await estadoAnterior(somaDias(dia, -i));
       if (!Object.keys(e.vinculos).length) continue;
       versoes.push(e.dia + ':' + e.versao);
-      for (const [ped, v] of Object.entries(e.vinculos)) if (v && v.sep && !Object.prototype.hasOwnProperty.call(merged, ped)) merged[ped] = Object.assign({}, v, { deDia: e.dia });
+      for (const [ped, v] of Object.entries(e.vinculos)) if (v && v.sep && !Object.prototype.hasOwnProperty.call(merged, ped) && !programados.has(ped)) merged[ped] = Object.assign({}, v, { deDia: e.dia });
     }
-    return { vinculos: merged, hoje: hojeE, assinatura: versoes.join(',') };
+    return { vinculos: merged, hoje: hojeE, assinatura: versoes.join(','), programados };
   }
 
   /* ---------- "visto" dos pedidos finalizados (arquivo por dia, só acrescenta) ---------- */
@@ -111,10 +165,15 @@ module.exports = function criar(d) {
   const cfgParaCliente = (cfg) => ({ capacidade: cfg.capacidade, porSeparador: cfg.porSeparador, cortes: cfg.cortes, ordemGrupos: cfg.ordemGrupos, pesoPecas: cfg.pesoPecas, pesoGrupo: cfg.pesoGrupo, janelaDias: cfg.janelaDias, extras: cfg.extras, ocultos: cfg.ocultos, versao: cfg.versao, atualizadoEm: cfg.atualizadoEm, atualizadoPor: cfg.atualizadoPor, alteracoes: (cfg.alteracoes || []).slice(-10).reverse() });
 
   /* ---------- análise de um pedido bipado ---------- */
-  function analisar(idx, ped, cfg, estado, marca) {
+  // ctx.outras = estados de OUTRAS datas (hoje e dias programados) para avisar, sem bloquear, que o pedido já tem separador em outro dia.
+  function analisar(idx, ped, cfg, estado, marca, ctx) {
     const desc = C.descrever(idx, ped, { nomeTransportadora: d.nomeTransportadora });
     const vinculo = estado.vinculos[ped] || null;
-    const av = C.avaliar(desc, vinculo, marca || {});
+    const av = C.avaliar(desc, vinculo, Object.assign({}, marca || {}, { quando: textoQuando(estado.dia) }));
+    for (const o of (ctx && ctx.outras) || []) {
+      const v = o.vinculos[ped];
+      if (v && v.sep && o.dia !== estado.dia) av.avisos.push({ nivel: 'info', texto: o.dia === hoje() ? 'Também tem vínculo de hoje (' + dm(o.dia) + ') com ' + v.sep.nome + '.' : 'Já programado para ' + dm(o.dia) + ' com ' + v.sep.nome + '.' });
+    }
     return {
       desc, av,
       item: {
@@ -130,6 +189,12 @@ module.exports = function criar(d) {
     const bruto = Array.isArray(corpo && corpo.pedidos) ? corpo.pedidos.map((x) => (x && typeof x === 'object' ? x.pedido : x)) : String((corpo && corpo.texto) || '').split(/[\s,;]+/);
     const r = C.extrairPedidos(bruto.slice(0, (max || C.MAX_BIPADOS) * 2).join(' '), max || C.MAX_BIPADOS);
     return r;
+  }
+  async function outrasDatas(dia) {
+    const lista = [], h = hoje();
+    if (dia !== h) lista.push(await estadoDoDia(h));
+    for (const f of await estadosFuturos(h)) if (f.dia !== dia) lista.push(f);
+    return { outras: lista };
   }
   const semBase = (res) => { d.sendJson(res, 503, { error: 'A base do SC9 ainda não foi carregada. Peça ao administrador para carregar o SC9.' }); return true; };
 
@@ -198,10 +263,11 @@ module.exports = function criar(d) {
 
       /* ----- configuração + separadores + produtividade ----- */
       if (pathname === '/api/distribuicao/config' && method === 'GET') {
-        const snap = await d.loadSnapshot().catch(() => null), cfg = await config(), dia = hoje(), estado = await estadoDoDia(dia);
-        return comEtag(req, res, ['cfg', cfg.versao, baseEmDe(snap), dia, estado.versao, sess.role === 'admin' ? 'a' : 'o'].join('|'), async () => {
+        const dia = dataTrabalho(url.searchParams.get('dia'), false);
+        const snap = await d.loadSnapshot().catch(() => null), cfg = await config(), estado = await estadoDoDia(dia);
+        return comEtag(req, res, ['cfg', cfg.versao, baseEmDe(snap), dia, hoje(), estado.versao, sess.role === 'admin' ? 'a' : 'o'].join('|'), async () => {
           const prod = C.produtividade(snap, { agora: new Date(), dias: cfg.janelaDias }), ef = efetiva(cfg, prod);
-          return { dia, baseEm: baseEmDe(snap), config: cfgParaCliente(ef), capacidadePadraoHistorico: prod.padrao, grupos: C.GRUPOS, separadores: listaDeSeparadores(ef, prod, estado), produtividade: { janelaDias: prod.janelaDias, de: prod.de, ate: prod.ate, armazem: prod.armazem, armazensComPick: prod.armazensComPick, minDiasRanking: prod.minDiasRanking, geral: prod.geral, padrao: prod.padrao, rankingRestrito: sess.role !== 'admin', ranking: sess.role !== 'admin' ? [] : prod.separadores.map((s) => ({ nome: s.nome, id: s.id, diasTrabalhados: s.diasTrabalhados, ultimoDia: s.ultimoDia, pecas: s.pecas, linhas: s.linhas, posicaoPecas: s.posicaoPecas, posicaoLinhas: s.posicaoLinhas, ritmo: s.ritmo })) } };
+          return { dia, hoje: hoje(), baseEm: baseEmDe(snap), config: cfgParaCliente(ef), capacidadePadraoHistorico: prod.padrao, grupos: C.GRUPOS, separadores: listaDeSeparadores(ef, prod, estado), produtividade: { janelaDias: prod.janelaDias, de: prod.de, ate: prod.ate, armazem: prod.armazem, armazensComPick: prod.armazensComPick, minDiasRanking: prod.minDiasRanking, geral: prod.geral, padrao: prod.padrao, rankingRestrito: sess.role !== 'admin', ranking: sess.role !== 'admin' ? [] : prod.separadores.map((s) => ({ nome: s.nome, id: s.id, diasTrabalhados: s.diasTrabalhados, ultimoDia: s.ultimoDia, pecas: s.pecas, linhas: s.linhas, posicaoPecas: s.posicaoPecas, posicaoLinhas: s.posicaoLinhas, ritmo: s.ritmo })) } };
         });
       }
       if (pathname === '/api/distribuicao/config' && method === 'POST') {
@@ -242,11 +308,13 @@ module.exports = function criar(d) {
 
       /* ----- estado do dia ----- */
       if (pathname === '/api/distribuicao/estado' && method === 'GET') {
-        const dia = DIA_RE.test(url.searchParams.get('dia') || '') ? url.searchParams.get('dia') : hoje();
+        const dia = dataTrabalho(url.searchParams.get('dia'), false);
         const snap = await d.loadSnapshot().catch(() => null), estado = await estadoDoDia(dia);
-        return comEtag(req, res, ['estado', dia, estado.versao, baseEmDe(snap)].join('|'), async () => {
+        // sem presença registrada, a sugestão vem de outro dia: confere de novo a cada 5 min (com presença registrada, a versão do dia basta)
+        const sugestao = S.presencaAtual(estado) ? 'r' : String(Math.floor(Date.now() / 300000));
+        return comEtag(req, res, ['estado', dia, hoje(), estado.versao, baseEmDe(snap), sugestao].join('|'), async () => {
           const v = S.visao(estado);
-          return Object.assign(v, { baseEm: baseEmDe(snap), feito: snap ? C.planejadoXFeito(estado.vinculos, snap, dia) : {} });
+          return Object.assign(v, { hoje: hoje(), baseEm: baseEmDe(snap), feito: snap ? C.planejadoXFeito(estado.vinculos, snap, dia) : {}, presencaDoDia: await presentesDe(dia, estado) });
         });
       }
 
@@ -254,9 +322,10 @@ module.exports = function criar(d) {
       if (pathname === '/api/distribuicao/validar' && method === 'POST') {
         const corpo = await lerCorpo(), snap = await d.loadSnapshot().catch(() => null);
         if (!snap) return semBase(res);
-        const lista = lerPedidos(corpo), cfg = efetiva(await config(), C.produtividade(snap, { agora: new Date(), dias: 30 })), estado = await estadoDoDia(hoje()), idx = C.indexar(snap), marcas = lerMarcas(corpo);
-        const itens = lista.pedidos.map((p) => analisar(idx, p, cfg, estado, marcaDe(marcas, p)).item);
-        d.sendJson(res, 200, { baseEm: baseEmDe(snap), itens, invalidos: lista.invalidos, repetidos: lista.repetidos }); return true;
+        const dia = dataTrabalho(corpo.dataTrabalho, true);
+        const lista = lerPedidos(corpo), cfg = efetiva(await config(), C.produtividade(snap, { agora: new Date(), dias: 30 })), estado = await estadoDoDia(dia), idx = C.indexar(snap), marcas = lerMarcas(corpo), ctx = await outrasDatas(dia);
+        const itens = lista.pedidos.map((p) => analisar(idx, p, cfg, estado, marcaDe(marcas, p), ctx).item);
+        d.sendJson(res, 200, { dataTrabalho: dia, baseEm: baseEmDe(snap), itens, invalidos: lista.invalidos, repetidos: lista.repetidos }); return true;
       }
 
       /* ----- prévia (nada é gravado) ----- */
@@ -264,24 +333,26 @@ module.exports = function criar(d) {
         const corpo = await lerCorpo(), snap = await d.loadSnapshot().catch(() => null);
         if (!snap) return semBase(res);
         const cfgBase = await config(), prod = C.produtividade(snap, { agora: new Date(), dias: cfgBase.janelaDias }), cfg = efetiva(cfgBase, prod);
-        const estado = await estadoDoDia(hoje()), idx = C.indexar(snap), marcas = lerMarcas(corpo), lista = lerPedidos(corpo);
+        const dia = dataTrabalho(corpo.dataTrabalho, true);
+        const estado = await estadoDoDia(dia), idx = C.indexar(snap), marcas = lerMarcas(corpo), lista = lerPedidos(corpo), ctx = await outrasDatas(dia);
         const disponiveis = listaDeSeparadores(cfg, prod, estado), porId = new Map(disponiveis.map((s) => [s.id, s]));
         const ids = [...new Set((Array.isArray(corpo && corpo.separadores) ? corpo.separadores : []).map((s) => String(s && typeof s === 'object' ? s.id : s).slice(0, 40)))].slice(0, 80);
         const desconhecidos = ids.filter((i) => !porId.has(i));
         if (desconhecidos.length) { d.sendJson(res, 400, { error: 'Separador não encontrado na lista: ' + desconhecidos.join(', ') }); return true; }
-        const analises = lista.pedidos.map((p) => analisar(idx, p, cfg, estado, marcaDe(marcas, p)));
+        const analises = lista.pedidos.map((p) => analisar(idx, p, cfg, estado, marcaDe(marcas, p), ctx));
         const aDistribuir = analises.filter((a) => a.av.distribuivel);
         const reatribuindo = new Set(aDistribuir.filter((a) => a.item.vinculo).map((a) => a.item.pedido));
         const carga = C.cargaPorSeparador(estado.vinculos, reatribuindo);
         const ritmoDe = new Map(prod.separadores.map((s) => [s.id, s.ritmo]));
         const entrada = {
-          agoraIso: new Date().toISOString(),
+          agoraIso: dia > hoje() ? C.inicioDoDia(dia) : new Date().toISOString(), // dia futuro: o término estimado parte do início do expediente desse dia
+          dataTrabalho: dia,
           cfg: { cortes: cfg.cortes, ordemGrupos: cfg.ordemGrupos, pesoPecas: cfg.pesoPecas, pesoGrupo: cfg.pesoGrupo, capacidade: cfg.capacidade },
           pedidos: aDistribuir.map((a, i) => ({ pedido: a.item.pedido, pecas: a.desc.pecas, linhas: a.desc.linhas, grupo: a.desc.grupo, cliente: a.desc.cliente, ordem: i })),
           separadores: ids.map((id) => { const s = porId.get(id); const c = carga[id] || { pecas: 0, linhas: 0, pedidos: 0, porGrupo: {} }; return { id, nome: s.nome, capacidade: s.capacidade, carga: c, ritmo: ritmoDe.get(id) || null }; })
         };
         const r = C.distribuir(entrada);
-        d.sendJson(res, 200, { baseEm: baseEmDe(snap), itens: analises.map((a) => a.item), entrada: r.entrada, plano: r.plano, invalidos: lista.invalidos, repetidos: lista.repetidos }); return true;
+        d.sendJson(res, 200, { dataTrabalho: dia, baseEm: baseEmDe(snap), itens: analises.map((a) => a.item), entrada: r.entrada, plano: r.plano, invalidos: lista.invalidos, repetidos: lista.repetidos }); return true;
       }
 
       /* ----- confirmar (grava o vínculo) ----- */
@@ -291,7 +362,8 @@ module.exports = function criar(d) {
         const marcas = lerMarcas(corpo), brutas = Array.isArray(corpo && corpo.atribuicoes) ? corpo.atribuicoes.slice(0, S.MAX_PEDIDOS_LOTE + 1) : [];
         if (!brutas.length) { d.sendJson(res, 400, { error: 'Nenhum pedido para vincular.' }); return true; }
         if (brutas.length > S.MAX_PEDIDOS_LOTE) { d.sendJson(res, 400, { error: 'No máximo ' + S.MAX_PEDIDOS_LOTE + ' pedidos por distribuição.' }); return true; }
-        const dia = hoje();
+        const dia = dataTrabalho(corpo.dataTrabalho, true);
+        if (dia > hoje()) await registrarNoIndice(dia); // programação: o índice (só acrescenta) é gravado antes do dia, assim nenhum dia programado fica invisível
         const out = await d.comFila('distribuicao-' + dia, async () => {
           const cfgBase = await config(), prod = C.produtividade(snap, { agora: new Date(), dias: cfgBase.janelaDias }), cfg = efetiva(cfgBase, prod);
           const bruto = await (d.objLoadParaGravar ? d.objLoadParaGravar(arquivoDoDia(dia)) : d.objLoad(arquivoDoDia(dia)));
@@ -322,8 +394,14 @@ module.exports = function criar(d) {
           }
           if (estouros.length && corpo.aceitarEstouro !== true) throw new S.ErroDistribuicao(409, 'A distribuição deixa ' + estouros.map((e) => e.separador).join(', ') + ' acima da capacidade. Confirme que deseja seguir assim.', { estouros });
           const r = S.aplicarLote(estado, { atribuicoes, por: sess.usuario, porNome: sess.nome || sess.usuario, em: new Date().toISOString(), motivo: corpo.motivo, origem: 'distribuicao' });
-          if (r.lote) await d.objSave(arquivoDoDia(dia), r.estado);
-          return { r, estado: r.estado };
+          let final = r.estado, mudou = false;
+          if (Array.isArray(corpo.presentes)) { // quem estava marcado como presente nesta data de trabalho (só acrescenta; marcação igual à última não grava nada)
+            const ids = new Set(corpo.presentes.map((x) => String(x || '').slice(0, 40)));
+            const p = S.registrarPresenca(final, { separadores: disponiveis.filter((x) => ids.has(x.id)).map((x) => ({ id: x.id, nome: x.nome })), por: sess.usuario, porNome: sess.nome || sess.usuario, em: new Date().toISOString() });
+            if (p.mudou) { final = p.estado; mudou = true; }
+          }
+          if (r.lote || mudou) await d.objSave(arquivoDoDia(dia), final);
+          return { r, estado: final };
         });
         const v = S.visao(out.estado);
         d.sendJson(res, 200, { ok: true, lote: out.r.lote, mantidos: out.r.mantidos, reatribuidos: out.r.reatribuidos, estado: Object.assign(v, { baseEm: baseEmDe(snap), feito: C.planejadoXFeito(out.estado.vinculos, snap, dia) }) }); return true;
@@ -332,15 +410,16 @@ module.exports = function criar(d) {
       /* ----- reatribuir (alguém faltou, troca de separador) ----- */
       if (pathname === '/api/distribuicao/reatribuir' && method === 'POST') {
         const corpo = await lerCorpo(), snap = await d.loadSnapshot().catch(() => null);
-        const lista = lerPedidos(corpo, 200), paraId = String((corpo && corpo.para) || '').slice(0, 40), dia = hoje();
+        const lista = lerPedidos(corpo, 200), paraId = String((corpo && corpo.para) || '').slice(0, 40), dia = dataTrabalho(corpo.dataTrabalho, true);
         if (!lista.pedidos.length) { d.sendJson(res, 400, { error: 'Informe os pedidos.' }); return true; }
+        if (dia > hoje()) await registrarNoIndice(dia);
         const out = await d.comFila('distribuicao-' + dia, async () => {
           const cfgBase = await config(), prod = C.produtividade(snap, { agora: new Date(), dias: cfgBase.janelaDias }), cfg = efetiva(cfgBase, prod);
           const estado = S.normalizarDia(await (d.objLoadParaGravar ? d.objLoadParaGravar(arquivoDoDia(dia)) : d.objLoad(arquivoDoDia(dia))), dia);
           const sep = listaDeSeparadores(cfg, prod, estado).find((s) => s.id === paraId);
           if (!sep) throw new S.ErroDistribuicao(400, 'Separador não encontrado na lista.');
           const semVinculo = lista.pedidos.filter((p) => !estado.vinculos[p]);
-          if (semVinculo.length) throw new S.ErroDistribuicao(422, 'Estes pedidos não têm vínculo hoje: ' + semVinculo.join(', ') + '. Use a distribuição.', { semVinculo });
+          if (semVinculo.length) throw new S.ErroDistribuicao(422, 'Estes pedidos não têm vínculo ' + (dia === hoje() ? 'hoje' : 'em ' + dm(dia)) + ': ' + semVinculo.join(', ') + '. Use a distribuição.', { semVinculo });
           const atribuicoes = lista.pedidos.map((p) => { const v = estado.vinculos[p]; return { pedido: p, sep: { id: sep.id, nome: sep.nome }, pecas: v.pecas, linhas: v.linhas, grupo: v.grupo, cliente: v.cliente }; });
           const trocados = new Set(atribuicoes.filter((a) => estado.vinculos[a.pedido].sep.id !== sep.id).map((a) => a.pedido));
           const carga = C.cargaPorSeparador(estado.vinculos, trocados)[sep.id] || { pecas: 0, linhas: 0 };
@@ -356,14 +435,59 @@ module.exports = function criar(d) {
 
       /* ----- andamento do dia: distribuídos × separados × conferidos × saíram (admin e perfil distribuição) ----- */
       if (pathname === '/api/distribuicao/andamento' && method === 'GET') {
-        const snap = await d.loadSnapshot().catch(() => null), dia = hoje(), estado = await estadoDoDia(dia), cfg = await config();
+        const dia = dataTrabalho(url.searchParams.get('dia'), false), hojeDia = hoje();
+        const snap = await d.loadSnapshot().catch(() => null), estado = await estadoDoDia(dia), cfg = await config();
         const sig = typeof d.saidaAssinatura === 'function' ? await Promise.resolve(d.saidaAssinatura()).catch(() => '') : '';
-        const ant = await vinculosComAnteriores(dia, estado); // hoje + dias anteriores ainda pendentes (carry-over de até 7 dias)
-        return comEtag(req, res, ['and', dia, estado.versao, ant.assinatura, baseEmDe(snap), cfg.versao, sig, Math.floor(Date.now() / 300000)].join('|'), async () => {
+        // hoje: hoje + dias anteriores ainda pendentes (carry-over de até 7 dias), sem o que já foi programado para outro dia. Outra data (futura ou passada): só o que está nela.
+        const ant = dia === hojeDia ? await vinculosComAnteriores(dia, estado, { futuros: true }) : { vinculos: estado.vinculos, assinatura: '', programados: new Set() };
+        return comEtag(req, res, ['and', dia, hojeDia, estado.versao, ant.assinatura, baseEmDe(snap), cfg.versao, sig, Math.floor(Date.now() / 300000)].join('|'), async () => {
           const saidas = typeof d.saidasDosPedidos === 'function' ? await Promise.resolve(d.saidasDosPedidos(Object.keys(ant.vinculos))).catch(() => new Map()) : new Map();
-          const r = C.andamento(ant.vinculos, snap, { agora: new Date(), cfg, saidas, nomeTransportadora: d.nomeTransportadora });
+          const r = C.andamento(ant.vinculos, snap, { agora: new Date(), dia, cfg, saidas, nomeTransportadora: d.nomeTransportadora, programadosFuturos: ant.programados });
           return Object.assign(r, { baseEm: baseEmDe(snap), semBase: !snap, versao: estado.versao, cortes: cfg.cortes, diasAnteriores: DIAS_CARRY });
         });
+      }
+
+      /* ----- programação: dias futuros, pedidos/peças/linhas por separador ----- */
+      if (pathname === '/api/distribuicao/programacao' && method === 'GET') {
+        const h = hoje(), estados = await estadosFuturos(h);
+        return comEtag(req, res, ['prog', h, assinaturaDe(estados)].join('|'), async () => ({
+          hoje: h, proximoDiaUtil: C.proximoDiaUtil(h), limiteDias: C.MAX_DIAS_A_FRENTE,
+          dias: estados.map(S.resumoDia).filter((r) => r.pedidos || r.presentes.length).map((r) => Object.assign(r, { semana: semanaDe(r.dia) }))
+        }));
+      }
+
+      /* ----- presença: quem estará trabalhando numa data de trabalho (só acrescenta) ----- */
+      if (pathname === '/api/distribuicao/presentes' && method === 'POST') {
+        const corpo = await lerCorpo(), dia = dataTrabalho(corpo.dataTrabalho, true);
+        const snap = await d.loadSnapshot().catch(() => null);
+        if (dia > hoje()) await registrarNoIndice(dia);
+        const out = await d.comFila('distribuicao-' + dia, async () => {
+          const cfgBase = await config(), prod = C.produtividade(snap, { agora: new Date(), dias: cfgBase.janelaDias }), cfg = efetiva(cfgBase, prod);
+          const estado = S.normalizarDia(await (d.objLoadParaGravar ? d.objLoadParaGravar(arquivoDoDia(dia)) : d.objLoad(arquivoDoDia(dia))), dia);
+          const ids = new Set((Array.isArray(corpo.separadores) ? corpo.separadores : []).map((x) => String(x && typeof x === 'object' ? x.id : x).slice(0, 40)));
+          const disponiveis = listaDeSeparadores(cfg, prod, estado), conhecidos = new Set(disponiveis.map((x) => x.id));
+          const falta = [...ids].filter((i) => !conhecidos.has(i));
+          if (falta.length) throw new S.ErroDistribuicao(400, 'Separador não encontrado na lista: ' + falta.join(', '));
+          const r = S.registrarPresenca(estado, { separadores: disponiveis.filter((x) => ids.has(x.id)).map((x) => ({ id: x.id, nome: x.nome })), por: sess.usuario, porNome: sess.nome || sess.usuario, em: new Date().toISOString() });
+          if (r.mudou) await d.objSave(arquivoDoDia(dia), r.estado);
+          return r;
+        });
+        d.sendJson(res, 200, { ok: true, mudou: out.mudou, dataTrabalho: dia, presentes: out.presenca ? out.presenca.separadores : [] }); return true;
+      }
+
+      /* ----- remover vínculo programado (dia que ainda não chegou), com justificativa: vira evento novo, nada é apagado do histórico ----- */
+      if (pathname === '/api/distribuicao/remover' && method === 'POST') {
+        const corpo = await lerCorpo(), dia = dataTrabalho(corpo.dataTrabalho, true), lista = lerPedidos(corpo, 200);
+        if (dia <= hoje()) { d.sendJson(res, 400, { error: 'Só é possível remover vínculos de um dia programado (que ainda não chegou). Para o dia de hoje, reatribua o pedido a outro separador.' }); return true; }
+        if (!lista.pedidos.length) { d.sendJson(res, 400, { error: 'Informe os pedidos.' }); return true; }
+        const snap = await d.loadSnapshot().catch(() => null);
+        const out = await d.comFila('distribuicao-' + dia, async () => {
+          const estado = S.normalizarDia(await (d.objLoadParaGravar ? d.objLoadParaGravar(arquivoDoDia(dia)) : d.objLoad(arquivoDoDia(dia))), dia);
+          const r = S.removerVinculos(estado, { pedidos: lista.pedidos, por: sess.usuario, porNome: sess.nome || sess.usuario, em: new Date().toISOString(), motivo: corpo.motivo });
+          await d.objSave(arquivoDoDia(dia), r.estado);
+          return r;
+        });
+        d.sendJson(res, 200, { ok: true, removidos: out.removidos, lote: out.lote, estado: Object.assign(S.visao(out.estado), { hoje: hoje(), baseEm: baseEmDe(snap), feito: snap ? C.planejadoXFeito(out.estado.vinculos, snap, dia) : {} }) }); return true;
       }
 
       /* ----- com quem está o pedido ----- */
@@ -375,7 +499,14 @@ module.exports = function criar(d) {
         const idx = C.indexar(snap), desc = snap ? C.descrever(idx, ped, { nomeTransportadora: d.nomeTransportadora, saidaEm: saidaIso }) : null;
         const sit = desc ? C.situacaoDoPedido(desc) : null;
         const hist = snap ? await historicoDoPedido(snap, ped) : { achado: false };
-        d.sendJson(res, 200, { pedido: ped, dia: e.dia, vinculo: e.vinculo ? { separador: e.vinculo.sep.nome, id: e.vinculo.sep.id, em: e.vinculo.em, por: e.vinculo.porNome || e.vinculo.por, lote: e.vinculo.lote, pecas: e.vinculo.pecas, linhas: e.vinculo.linhas, grupo: e.vinculo.grupo } : null, reatribuicoes: e.historico, separadorSc9: desc ? desc.separadorSc9 || '' : '', estagio: desc ? Object.assign({ texto: desc.bloqueio ? 'Bloqueado no Protheus (' + desc.bloqueio.motivo + ')' : C.ESTAGIO_TEXTO[sit.estagio], bloqueado: Boolean(desc.bloqueio), saidaEm: desc.saidaEm || '' }, sit) : { estagio: 'aguardando_sc9', texto: C.ESTAGIO_TEXTO.aguardando_sc9, separado: false, conferido: false, saiu: false, pronto: false, bloqueado: false, saidaEm: '' }, historico: hist, baseEm: baseEmDe(snap) }); return true;
+        // dias programados (futuros): "programado para DD/MM com X" (ou a remoção da programação, com a justificativa)
+        const programacao = [];
+        for (const f of await estadosFuturos(hoje())) {
+          const c = S.consulta(f, ped);
+          if (c.vinculo) programacao.push({ dia: f.dia, separador: c.vinculo.sep.nome, id: c.vinculo.sep.id, em: c.vinculo.em, por: c.vinculo.porNome || c.vinculo.por, lote: c.vinculo.lote });
+          else if (c.historico.length) { const u = c.historico[c.historico.length - 1]; programacao.push({ dia: f.dia, separador: '', removido: true, em: u.em, por: u.por, de: u.de ? u.de.nome : '', motivo: u.motivo || '' }); }
+        }
+        d.sendJson(res, 200, { pedido: ped, programacao, dia: e.dia, vinculo: e.vinculo ? { separador: e.vinculo.sep.nome, id: e.vinculo.sep.id, em: e.vinculo.em, por: e.vinculo.porNome || e.vinculo.por, lote: e.vinculo.lote, pecas: e.vinculo.pecas, linhas: e.vinculo.linhas, grupo: e.vinculo.grupo, dataTrabalho: C.dataTrabalhoDe(e.vinculo, e.dia), programado: C.foiProgramado(e.vinculo, e.dia) } : null, reatribuicoes: e.historico, separadorSc9: desc ? desc.separadorSc9 || '' : '', estagio: desc ? Object.assign({ texto: desc.bloqueio ? 'Bloqueado no Protheus (' + desc.bloqueio.motivo + ')' : C.ESTAGIO_TEXTO[sit.estagio], bloqueado: Boolean(desc.bloqueio), saidaEm: desc.saidaEm || '' }, sit) : { estagio: 'aguardando_sc9', texto: C.ESTAGIO_TEXTO.aguardando_sc9, separado: false, conferido: false, saiu: false, pronto: false, bloqueado: false, saidaEm: '' }, historico: hist, baseEm: baseEmDe(snap) }); return true;
       }
       return false;
     } catch (e) {
