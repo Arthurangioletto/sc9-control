@@ -9,16 +9,33 @@
   const PARAMS = new root.URLSearchParams(root.location.search);
   if (PARAMS.get('embed') === '1') root.document.body.classList.add('embed');
   const CAB = { 'Content-Type': 'application/json', 'X-SC9-App': '1' };
-  const ABAS = [['distribuir', 'Distribuir'], ['andamento', 'Andamento do dia'], ['fila', 'Fila de cada separador'], ['capacidade', 'Capacidade e histórico'], ['historico', 'Histórico do dia']];
+  const ABAS = [['distribuir', 'Distribuir'], ['andamento', 'Andamento do dia'], ['fila', 'Fila de cada separador'], ['programacao', 'Programação'], ['capacidade', 'Capacidade e histórico'], ['historico', 'Histórico do dia']];
   const REFRESCO_MS = 120000; // a fila do dia só é perguntada de novo a cada 2 min, com a aba visível, e com ETag (304 quando nada mudou)
   const REFRESCO_ANDAMENTO_MS = 90000; // o andamento do dia: a cada 90 s com a aba visível; a base (SC9) e a saída são as mesmas do servidor, então quase sempre volta 304 sem corpo
   const est = {
     sessao: null, login: { usuario: '', senha: '', erro: '', entrando: false }, aba: 'distribuir', bip: '', lista: [], cfg: null, dia: null, selecionados: new Set(), previa: null, aceitoEstouro: false,
     erro: '', carregando: true, enviando: false, busca: '', achado: null, buscando: false, mostrarInativos: false, editando: '', formCap: null, acesso: null, ultimaAtualizacao: '', msgBip: '',
-    and: null, andErro: '', andCarregando: false, andEm: 0, andFiltro: ''
+    and: null, andErro: '', andCarregando: false, andEm: 0, andFiltro: '',
+    data: '',            // data de trabalho escolhida ('' = hoje). Programar = escolher uma data futura: o vínculo vale para esse dia e não entra no andamento de hoje
+    presencaDe: '',      // data de trabalho para a qual os separadores presentes já foram preenchidos (registro ou sugestão do último dia)
+    prog: null, progErro: '', progCarregando: false
   };
-  const etags = { cfg: '', estado: '', and: '' };
+  const etags = { cfg: '', estado: '', and: '', prog: '' };
   let irTopo = false; // depois de trocar de aba ou confirmar, a página volta ao topo
+
+  /* ---------- data de trabalho ---------- */
+  const hojeDia = () => (est.cfg && est.cfg.hoje) || (est.dia && est.dia.hoje) || D.diaDe(new Date());
+  const diaTrab = () => est.data || hojeDia();
+  const ehHoje = () => diaTrab() === hojeDia();
+  const qd = () => (est.data ? '?dia=' + est.data : '');              // consulta de leitura: só leva a data quando não é hoje (a URL de hoje continua a mesma)
+  const comData = (corpo) => (est.data ? Object.assign({ dataTrabalho: est.data }, corpo) : corpo);
+  const SEM = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+  const SEM_LONGA = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
+  const dd = (dia) => String(dia || '').slice(8, 10) + '/' + String(dia || '').slice(5, 7);
+  const semana = (dia) => SEM[new Date(dia + 'T12:00:00Z').getUTCDay()];
+  const rotuloDia = (dia) => semana(dia) + ' ' + dd(dia);
+  const proximoUtil = () => D.proximoDiaUtil(hojeDia());
+  const quandoTxt = () => (ehHoje() ? 'hoje' : 'em ' + dd(diaTrab()));
 
   /* ---------- rede ---------- */
   async function api(url, opcoes) {
@@ -40,28 +57,31 @@
     } catch (e) { est.sessao = { authed: false, pode: false }; }
   }
   async function carregarConfig() {
-    const r = await api('/api/distribuicao/config', { etag: 'cfg', cache: est.cfg });
+    const dia = est.data, r = await api('/api/distribuicao/config' + qd(), { etag: 'cfg', cache: est.cfg });
+    if (dia !== est.data) return; // a data mudou enquanto a resposta vinha: ela não vale mais
     est.cfg = r.dados; est.erro = '';
     const ids = new Set(est.cfg.separadores.map((s) => s.id));
     for (const id of [...est.selecionados]) if (!ids.has(id)) est.selecionados.delete(id);
   }
   async function carregarEstado() {
-    const r = await api('/api/distribuicao/estado', { etag: 'estado', cache: est.dia });
+    const dia = est.data, r = await api('/api/distribuicao/estado' + qd(), { etag: 'estado', cache: est.dia });
+    if (dia !== est.data) return;
     est.dia = r.dados; est.ultimaAtualizacao = new Date().toISOString();
+    aplicarPresencaDoDia();
   }
   /* Andamento do dia: GET com ETag. 304 = nada mudou (mesmo vínculo, mesma base do SC9, mesma saída, mesma faixa de 5 min): só marca a hora da consulta. */
   async function carregarAndamento(manual) {
     if (!est.sessao || !est.sessao.pode || est.andCarregando) return;
     est.andCarregando = true; if (manual) desenhar();
     try {
-      const r = await api('/api/distribuicao/andamento', { etag: 'and', cache: est.and });
-      est.and = r.dados; est.andErro = ''; est.andEm = Date.now();
+      const dia = est.data, r = await api('/api/distribuicao/andamento' + qd(), { etag: 'and', cache: est.and });
+      if (dia === est.data) { est.and = r.dados; est.andErro = ''; est.andEm = Date.now(); }
     } catch (e) { est.andErro = e.message; }
     est.andCarregando = false; desenhar();
   }
   async function carregarTudo(silencioso) {
     if (!est.sessao || !est.sessao.pode) { est.carregando = false; return; }
-    try { await Promise.all([carregarConfig(), carregarEstado()]); est.erro = ''; } catch (e) { est.erro = e.message; }
+    try { await Promise.all([carregarConfig(), carregarEstado()]); est.erro = ''; aplicarPresencaDoDia(); } catch (e) { est.erro = e.message; }
     est.carregando = false;
     const ativo = root.document.activeElement;
     if (!silencioso || !ativo || ativo === root.document.body || !/^(TEXTAREA|INPUT|SELECT)$/.test(ativo.tagName)) desenhar();
@@ -96,7 +116,7 @@
   /* ---------- bipagem ---------- */
   const marcasDe = () => { const m = {}; for (const it of est.lista) if (it.marcas && (it.marcas.forcar || it.marcas.reatribuir)) m[it.pedido] = { forcar: Boolean(it.marcas.forcar), reatribuir: Boolean(it.marcas.reatribuir) }; return m; };
   async function validar(pedidos, marcas) {
-    const r = await api('/api/distribuicao/validar', { corpo: { pedidos, marcas: marcas || marcasDe() } });
+    const r = await api('/api/distribuicao/validar', { corpo: comData({ pedidos, marcas: marcas || marcasDe() }) });
     return r.dados;
   }
   async function adicionar(texto) {
@@ -141,7 +161,7 @@
     if (!est.selecionados.size) { C.toast('Selecione pelo menos um separador.', 'erro'); return; }
     est.enviando = true; est.erro = ''; desenhar();
     try {
-      const r = await api('/api/distribuicao/previa', { corpo: { pedidos: est.lista.map((x) => x.pedido), marcas: marcasDe(), separadores: [...est.selecionados] } });
+      const r = await api('/api/distribuicao/previa', { corpo: comData({ pedidos: est.lista.map((x) => x.pedido), marcas: marcasDe(), separadores: [...est.selecionados] }) });
       est.previa = r.dados; est.aceitoEstouro = false;
       const mapa = new Map(r.dados.itens.map((i) => [i.pedido, i]));
       est.lista = est.lista.map((x) => (mapa.has(x.pedido) ? Object.assign({}, x, mapa.get(x.pedido), { marcas: x.marcas, carregando: false }) : x));
@@ -158,11 +178,11 @@
     if (estoura && !est.aceitoEstouro) { C.toast('Há separador acima da capacidade. Mova pedidos ou marque que aceita seguir assim.', 'erro'); return; }
     est.enviando = true; desenhar();
     try {
-      const r = await api('/api/distribuicao/confirmar', { corpo: { atribuicoes: at, marcas: marcasDe(), aceitarEstouro: estoura && est.aceitoEstouro, motivo: est.motivoDistribuicao || '' } });
+      const r = await api('/api/distribuicao/confirmar', { corpo: comData({ atribuicoes: at, marcas: marcasDe(), aceitarEstouro: estoura && est.aceitoEstouro, motivo: est.motivoDistribuicao || '', presentes: [...est.selecionados] }) });
       const feitos = new Set(at.map((a) => a.pedido));
       est.lista = est.lista.filter((x) => !feitos.has(x.pedido));
-      est.previa = null; est.dia = r.dados.estado; etags.estado = ''; etags.and = ''; est.aba = 'fila'; est.motivoDistribuicao = ''; irTopo = true;
-      C.toast(plural(r.dados.lote ? r.dados.lote.pedidos : 0, 'pedido vinculado', 'pedidos vinculados') + '. A fila de cada separador está abaixo.');
+      est.previa = null; est.dia = r.dados.estado; est.presencaDe = diaTrab(); etags.estado = ''; etags.and = ''; etags.prog = ''; est.prog = null; est.aba = 'fila'; est.motivoDistribuicao = ''; irTopo = true;
+      C.toast(plural(r.dados.lote ? r.dados.lote.pedidos : 0, 'pedido vinculado', 'pedidos vinculados') + (ehHoje() ? '. A fila de cada separador está abaixo.' : ' para ' + rotuloDia(diaTrab()) + '. Eles aparecem na fila e no andamento desse dia, não no de hoje.'));
       carregarConfig().then(desenhar).catch(() => {});
     } catch (e) {
       const dd = e.dados || {};
@@ -174,16 +194,81 @@
     est.enviando = false; desenhar();
   }
 
+  /* ---------- programar para outro dia ---------- */
+  /* Separadores presentes da data de trabalho: o registro da própria data ou, sem registro, a sugestão do último dia (editável). Preenche uma vez por data; depois a marcação é do líder. */
+  function aplicarPresencaDoDia() {
+    const d = est.dia, dia = diaTrab();
+    if (!d || d.dia !== dia || est.presencaDe === dia || !est.cfg) return;
+    const p = d.presencaDoDia || { ids: [], fonte: 'nenhuma' }, existentes = new Set(est.cfg.separadores.map((x) => x.id));
+    // Presença já registrada para a data: vale. Só sugestão (ou nada): se o líder já tinha marcado alguém na tela, a marcação dele é mantida; senão entra a sugestão do último dia.
+    const manter = p.fonte !== 'registrada' && est.selecionados.size > 0;
+    if (!manter) est.selecionados = new Set((p.ids || []).filter((id) => existentes.has(id)));
+    est.presencaDe = dia; est.presencaMantida = manter; est.previa = null;
+  }
+  async function revalidarLista() {
+    if (!est.lista.length) { desenhar(); return; }
+    est.lista = est.lista.map((x) => Object.assign({}, x, { carregando: true }));
+    desenhar();
+    try {
+      const j = await validar(est.lista.map((x) => x.pedido)), mapa = new Map(j.itens.map((i) => [i.pedido, i]));
+      est.lista = est.lista.map((x) => (mapa.has(x.pedido) ? Object.assign({}, x, mapa.get(x.pedido), { marcas: x.marcas, carregando: false }) : Object.assign({}, x, { carregando: false })));
+    } catch (e) { est.lista = est.lista.map((x) => Object.assign({}, x, { carregando: false })); C.toast(e.message, 'erro'); }
+    desenhar();
+  }
+  /* Troca a data de trabalho ('' = hoje). A lista bipada continua (nada de rebipar); a prévia é descartada e tudo é lido de novo para a nova data. */
+  async function mudarData(nova, revalidar) {
+    nova = nova && nova !== hojeDia() ? nova : '';
+    if (nova === est.data && !revalidar) return;
+    const mudou = nova !== est.data;
+    est.data = nova; est.previa = null; est.dia = null; est.and = null; est.andFiltro = ''; est.achado = null; est.presencaDe = '';
+    etags.cfg = ''; etags.estado = ''; etags.and = '';
+    desenhar();
+    await carregarTudo(false);
+    if (est.aba === 'andamento') carregarAndamento(false);
+    if (mudou || revalidar) await revalidarLista();
+    desenhar();
+  }
+  // Pedidos já bipados (ou da lista "sem separador designado") vão para a lista da aba Distribuir com a data escolhida, sem bipar de novo.
+  async function enviarParaDia(pedidos, dia) {
+    const jaTem = new Set(est.lista.map((x) => x.pedido)), novos = pedidos.filter((p) => !jaTem.has(p)).slice(0, Math.max(0, D.MAX_BIPADOS - est.lista.length));
+    for (const p of novos) est.lista.push({ pedido: p, carregando: true, marcas: {}, avisos: [], problemas: [] });
+    est.aba = 'distribuir'; irTopo = true; est.msgBip = '';
+    await mudarData(dia, true);
+    C.toast(plural(est.lista.length, 'pedido', 'pedidos') + ' na lista para ' + rotuloDia(diaTrab()) + '. Marque os separadores presentes e distribua.');
+  }
+  async function salvarPresentes() {
+    est.enviando = true; desenhar();
+    try { await api('/api/distribuicao/presentes', { corpo: comData({ separadores: [...est.selecionados] }) }); etags.estado = ''; etags.prog = ''; est.prog = null; est.presencaDe = diaTrab(); await carregarEstado(); C.toast('Presentes de ' + rotuloDia(diaTrab()) + ' salvos.'); }
+    catch (e) { C.toast(e.message, 'erro'); }
+    est.enviando = false; desenhar();
+  }
+  async function removerProgramado(pedido, sepNome) {
+    const just = root.prompt('Justificativa curta para tirar o pedido ' + pedido + ' (' + sepNome + ') da programação de ' + rotuloDia(diaTrab()) + '. O pedido sai da fila deste dia e a remoção fica registrada no histórico.');
+    if (just == null) return;
+    if (just.trim().length < 3) { C.toast('Escreva a justificativa (poucas palavras).', 'erro'); return; }
+    est.enviando = true; desenhar();
+    try { const r = await api('/api/distribuicao/remover', { corpo: comData({ pedidos: [pedido], motivo: just.trim() }) }); est.dia = Object.assign({}, r.dados.estado, { presencaDoDia: est.dia && est.dia.presencaDoDia }); etags.estado = ''; etags.prog = ''; est.prog = null; carregarConfig().then(desenhar).catch(() => {}); C.toast('Pedido removido da programação. O histórico guarda a justificativa.'); }
+    catch (e) { C.toast(e.message, 'erro'); }
+    est.enviando = false; desenhar();
+  }
+  async function carregarProgramacao(manual) {
+    if (!est.sessao || !est.sessao.pode || est.progCarregando) return;
+    est.progCarregando = true; if (manual) desenhar();
+    try { const r = await api('/api/distribuicao/programacao', { etag: 'prog', cache: est.prog }); est.prog = r.dados; est.progErro = ''; }
+    catch (e) { est.progErro = e.message; }
+    est.progCarregando = false; desenhar();
+  }
+
   /* ---------- reatribuir / redistribuir ---------- */
   async function reatribuir(pedidos, para, motivo) {
     est.enviando = true; desenhar();
     try {
-      const r = await api('/api/distribuicao/reatribuir', { corpo: { pedidos, para, motivo: motivo || '' } });
+      const r = await api('/api/distribuicao/reatribuir', { corpo: comData({ pedidos, para, motivo: motivo || '' }) });
       est.dia = r.dados.estado; etags.estado = ''; etags.and = '';
       C.toast('Reatribuído. O histórico guarda quem tinha o pedido antes.');
       carregarConfig().then(desenhar).catch(() => {});
     } catch (e) {
-      if (e.status === 409 && e.dados && e.dados.estouros && root.confirm(e.message)) { est.enviando = false; try { const r = await api('/api/distribuicao/reatribuir', { corpo: { pedidos, para, motivo: motivo || '', aceitarEstouro: true } }); est.dia = r.dados.estado; etags.estado = ''; C.toast('Reatribuído.'); } catch (e2) { C.toast(e2.message, 'erro'); } }
+      if (e.status === 409 && e.dados && e.dados.estouros && root.confirm(e.message)) { est.enviando = false; try { const r = await api('/api/distribuicao/reatribuir', { corpo: comData({ pedidos, para, motivo: motivo || '', aceitarEstouro: true }) }); est.dia = r.dados.estado; etags.estado = ''; C.toast('Reatribuído.'); } catch (e2) { C.toast(e2.message, 'erro'); } }
       else C.toast(e.message, 'erro');
     }
     est.enviando = false; desenhar();
@@ -191,7 +276,7 @@
   async function redistribuirDe(sep) {
     if (!root.confirm('Redistribuir os ' + sep.pedidos.length + ' pedidos de ' + sep.nome + ' entre os outros separadores? Os pedidos entram na lista da aba Distribuir; escolha quem está presente e gere a prévia. Nada é alterado até você confirmar.')) return;
     est.lista = sep.pedidos.slice(0, D.MAX_BIPADOS).map((p) => ({ pedido: p.p, carregando: true, marcas: { reatribuir: true }, avisos: [], problemas: [] }));
-    est.selecionados = new Set(est.cfg.separadores.filter((s) => s.id !== sep.id && s.producao && s.producao.diasDesdeUltimo <= 10).map((s) => s.id));
+    est.selecionados = new Set(est.cfg.separadores.filter((s) => s.id !== sep.id && s.producao && s.producao.diasDesdeUltimo <= 10).map((s) => s.id)); est.presencaDe = diaTrab();
     est.previa = null; est.aba = 'distribuir'; desenhar();
     try {
       const marcas = {}; for (const p of est.lista) marcas[p.pedido] = { reatribuir: true };
@@ -267,7 +352,7 @@
     const marcado = est.selecionados.has(s.id), cap = s.capacidade, c = s.carga, p = s.producao;
     const editando = est.editando === s.id;
     const info = [];
-    if (c.pedidos) info.push(h('span', { text: 'Já recebeu hoje: ' + plural(c.pedidos, 'pedido', 'pedidos') + ', ' + n0(c.pecas) + ' peças, ' + n0(c.linhas) + ' linhas' }));
+    if (c.pedidos) info.push(h('span', { text: 'Já recebeu ' + (ehHoje() ? 'hoje' : 'para ' + dd(diaTrab())) + ': ' + plural(c.pedidos, 'pedido', 'pedidos') + ', ' + n0(c.pecas) + ' peças, ' + n0(c.linhas) + ' linhas' }));
     if (p) info.push(h('span', { text: 'Média real: ' + n0(p.pecas.media) + ' peças e ' + n0(p.linhas.media) + ' linhas por dia (' + plural(p.diasTrabalhados, 'dia', 'dias') + ')' }));
     else info.push(h('span', { text: 'Sem produção no período analisado' }));
     if (p && p.diasDesdeUltimo > 10) info.push(h('span', { text: 'Sem separar há ' + p.diasDesdeUltimo + ' dias úteis' }));
@@ -290,6 +375,17 @@
         s.producao ? h('button', { type: 'button', class: 'btn peq', onclick: () => { f.pecas = s.producao.pecas.media; f.pecasTeto = Math.ceil(s.producao.pecas.media * 1.1); f.linhasMeta = s.producao.linhas.media; f.linhasTeto = Math.ceil(s.producao.linhas.media * 1.1); desenhar(); } }, 'Usar a média dele(a)') : null,
         s.temOverride ? h('button', { type: 'button', class: 'btn peq', onclick: () => salvarConfig({ separador: { nome: s.nome, capacidade: null } }, 'Voltou ao padrão.') }, 'Voltar ao padrão') : null));
   }
+  // Quem está presente nesta data de trabalho: registro ou sugestão do último dia (a marcação abaixo é editável e é gravada junto com a distribuição ou pelo botão).
+  function presencaNota() {
+    const p = est.dia && est.dia.dia === diaTrab() ? est.dia.presencaDoDia : null;
+    if (!p) return null;
+    const txt = p.fonte === 'registrada' ? 'Presentes de ' + rotuloDia(diaTrab()) + ' já marcados' + (p.por ? ' por ' + p.por : '') + (p.em ? ' às ' + hora(p.em) : '') + '. Ajuste se mudou.'
+      : est.presencaMantida ? 'Mantida a seleção que você já tinha marcado. Confira quem estará em ' + rotuloDia(diaTrab()) + ' e salve.'
+      : p.fonte === 'sugerida' ? 'Seleção sugerida a partir de ' + rotuloDia(p.deDia) + ' (' + plural(p.ids.length, 'pessoa', 'pessoas') + '). Confira quem estará em ' + rotuloDia(diaTrab()) + ' e ajuste.'
+      : 'Marque quem estará trabalhando em ' + rotuloDia(diaTrab()) + '.';
+    return h('div', { class: 'dist-presenca' }, h('p', { class: 'dist-nota', role: 'status', text: txt }),
+      h('button', { type: 'button', class: 'btn peq', disabled: est.enviando, onclick: salvarPresentes }, ic('ok'), 'Salvar presentes de ' + dd(diaTrab())));
+  }
   function colunaSeparadores() {
     const todos = est.cfg ? est.cfg.separadores : [];
     const ativos = todos.filter((s) => est.mostrarInativos || est.selecionados.has(s.id) || s.carga.pedidos || !s.producao || s.producao.diasDesdeUltimo <= 10);
@@ -299,9 +395,34 @@
       h('div', { class: 'dist-acoes', style: 'margin-bottom:10px' },
         h('button', { type: 'button', class: 'btn peq', onclick: () => { est.selecionados = new Set(ativos.map((s) => s.id)); est.previa = null; desenhar(); } }, 'Selecionar todos'),
         h('button', { type: 'button', class: 'btn peq', onclick: () => { est.selecionados = new Set(); est.previa = null; desenhar(); } }, 'Limpar seleção')),
+      presencaNota(),
       est.cfg && est.cfg.config.capacidade.origem !== 'manual' && est.cfg.config.capacidade.origem !== 'historico' ? h('p', { class: 'dist-nota', style: 'margin-bottom:8px', text: 'Ainda não há histórico suficiente: a capacidade usa o valor inicial (800 peças e 350 linhas por dia).' }) : null,
       todos.length ? h('div', { class: 'dist-sep' }, ativos.map(cartaoSeparador)) : C.vazio('pessoa', 'Nenhum separador encontrado', 'Os separadores aparecem aqui quando a base do SC9 tem produção de separação nos últimos dias úteis. Você também pode cadastrar um nome na aba Capacidade e histórico.'),
       escondidos > 0 || est.mostrarInativos ? h('button', { type: 'button', class: 'link-botao', style: 'margin-top:10px', onclick: () => { est.mostrarInativos = !est.mostrarInativos; desenhar(); } }, est.mostrarInativos ? 'Ocultar quem está sem separar há mais de 10 dias úteis' : 'Mostrar mais ' + escondidos + ' sem separar há mais de 10 dias úteis') : null);
+  }
+
+  /* ----- data de trabalho (topo das abas) ----- */
+  function menorCorteMin() { const cfg = cfgCli(); const l = D.GRUPO_IDS.map((g) => D.corteDoGrupo(cfg, g)).filter((x) => x != null); return l.length ? Math.min(...l) : 16 * 60; }
+  function seletorData() {
+    const h0 = hojeDia(), prox = proximoUtil(), amanha = D.somaDias(h0, 1), rel = D.relogio(new Date());
+    const ativoOutra = Boolean(est.data) && est.data !== prox;
+    const op = (rot, sub, valor, ativo) => h('button', { type: 'button', class: 'dist-data-op' + (ativo ? ' ativo' : ''), 'aria-pressed': String(ativo), onclick: () => mudarData(valor) }, h('b', { text: rot }), h('span', { text: sub }));
+    const data = h('input', { id: 'data-trab', class: 'entrada', type: 'date', min: h0, max: D.somaDias(h0, D.MAX_DIAS_A_FRENTE), 'aria-label': 'Escolher outra data de trabalho', value: ativoOutra ? est.data : '',
+      onchange: (ev) => { const v = ev.target.value; if (!v) return; if (v < h0) { C.toast('Escolha hoje ou uma data futura.', 'erro'); ev.target.value = ''; return; } mudarData(v); } });
+    const depoisDoCorte = !est.data && est.aba === 'distribuir' && rel && (!rel.util || rel.min >= menorCorteMin());
+    return h('section', { class: 'card dist-data nao-imprimir', 'aria-label': 'Data de trabalho' },
+      h('div', { class: 'dist-data-linha' },
+        h('div', { class: 'dist-data-rot' }, h('b', { text: 'Data de trabalho' }), h('span', { class: 'dist-nota', text: 'Dia em que os pedidos serão separados' })),
+        h('div', { class: 'dist-data-ops', role: 'group', 'aria-label': 'Data de trabalho' },
+          op('Hoje', rotuloDia(h0), '', !est.data),
+          op(prox === amanha ? 'Amanhã' : 'Próximo dia útil', rotuloDia(prox), prox, est.data === prox),
+          h('label', { class: 'dist-data-outra' + (ativoOutra ? ' ativo' : '') }, h('span', { text: 'Outra data' }), data))),
+      est.data ? h('div', { class: 'dist-data-prog', role: 'status' }, ic('relogio'),
+        h('p', { text: 'Programando para ' + (SEM_LONGA[new Date(est.data + 'T12:00:00Z').getUTCDay()]) + ', ' + dd(est.data) + '. Os pedidos entram na fila e no andamento desse dia, não no de hoje. Você pode mover, acrescentar ou remover (com justificativa) até o dia chegar.' + (D.ehUtil(est.data) ? '' : ' Atenção: esta data não é dia útil.') }),
+        h('button', { type: 'button', class: 'btn peq', onclick: () => mudarData('') }, 'Voltar para hoje')) : null,
+      depoisDoCorte ? h('div', { class: 'dist-data-sug', role: 'note' },
+        h('span', { text: rel.util ? 'Já passou do corte (' + D.hhmm(menorCorteMin()) + '). Se estes pedidos serão separados depois, programe para ' + rotuloDia(prox) + '.' : 'Hoje não é dia útil. Se estes pedidos serão separados no próximo dia útil, programe para ' + rotuloDia(prox) + '.' }),
+        h('button', { type: 'button', class: 'link-botao', onclick: () => mudarData(prox) }, 'Programar para ' + rotuloDia(prox))) : null);
   }
 
   /* ----- prévia ----- */
@@ -311,7 +432,7 @@
     const info = new Map(pv.itens.map((i) => [i.pedido, i]));
     const cartao = (s) => h('div', { class: 'dist-previa-cartao' },
       h('h3', null, h('span', { text: s.nome }), C.selo(plural(s.novas.pedidos, 'pedido novo', 'pedidos novos'), 'azul', true)),
-      h('div', { class: 'dist-sep-info' }, h('span', { text: n0(s.novas.pecas) + ' peças · ' + n0(s.novas.linhas) + ' linhas' }), s.previa.pedidos ? h('span', { text: '+ já vinculado hoje: ' + n0(s.previa.pecas) + ' peças, ' + n0(s.previa.linhas) + ' linhas' }) : null),
+      h('div', { class: 'dist-sep-info' }, h('span', { text: n0(s.novas.pecas) + ' peças · ' + n0(s.novas.linhas) + ' linhas' }), s.previa.pedidos ? h('span', { text: '+ já vinculado ' + (ehHoje() ? 'hoje' : 'para ' + dd(diaTrab())) + ': ' + n0(s.previa.pecas) + ' peças, ' + n0(s.previa.linhas) + ' linhas' }) : null),
       h('div', null, h('div', { class: 'dist-sep-info' }, h('span', { text: 'Peças: ' + n0(s.total.pecas) + ' de ' + n0(s.capacidade.pecas) + ' (' + s.pctPecas + '%)' })), barra(s.pctPecas, s.total.pecas > s.capacidade.pecasTeto ? 'estouro' : s.total.pecas > s.capacidade.pecas ? 'meta' : '')),
       h('div', null, h('div', { class: 'dist-sep-info' }, h('span', { text: 'Linhas: ' + n0(s.total.linhas) + ' de ' + n0(s.capacidade.linhasMeta) + ' (' + s.pctLinhas + '%)' })), barra(s.pctLinhas, s.total.linhas > s.capacidade.linhasTeto ? 'estouro' : s.total.linhas > s.capacidade.linhasMeta ? 'meta' : '')),
       h('div', { class: 'dist-grupos' }, Object.entries(s.porGrupo).sort((a, b) => ordemUrgencia({ g: a[0] }, { g: b[0] })).map(([g, v]) => C.selo(nomeGrupo(g) + ': ' + v.pedidos + ' ped. · ' + n0(v.pecas) + ' pç · ' + n0(v.linhas) + ' lin.', '', true))),
@@ -321,8 +442,8 @@
         h('select', { 'aria-label': 'Mover o pedido ' + p.pedido + ' para outro separador', onchange: (ev) => moverNaPrevia(p.pedido, ev.target.value) }, h('option', { value: s.id, text: 'Mover…' }), lista.filter((o) => o.id !== s.id).map((o) => h('option', { value: o.id, text: o.nome })), h('option', { value: '', text: 'Sem separador' }))))));
     const nao = pl.naoAlocados;
     return h('section', { class: 'card', id: 'previa', 'aria-label': 'Prévia da distribuição' },
-      h('div', { class: 'card-titulo' }, h('h2', { text: 'Prévia da distribuição' }), C.selo(plural(pl.totais.alocados, 'pedido', 'pedidos') + ' · ' + n0(pl.totais.pecas) + ' peças · ' + n0(pl.totais.linhas) + ' linhas', 'azul', true)),
-      h('p', { class: 'dist-nota', style: 'margin-bottom:10px', text: 'Nada foi gravado ainda. A divisão considera peças, linhas, a capacidade padrão (ou o ajuste manual, quando houver), o que cada pessoa já recebeu hoje e a prioridade (corte às 16:00 para Retira 02, 03 e 04 e às 18:00 para Brasil e São Paulo; os demais grupos entram na ordem normal, sem urgência por horário). Um pedido nunca é dividido. Equilíbrio: diferença de ' + pl.equilibrio.diferenca + ' pontos percentuais entre o mais e o menos carregado.' + (pl.equilibrio.diferenca > 25 ? ' Atenção: a carga ficou desigual; isso acontece quando o que já foi vinculado hoje ou os limites pesam mais para alguém.' : '') }),
+      h('div', { class: 'card-titulo' }, h('h2', { text: ehHoje() ? 'Prévia da distribuição' : 'Prévia da programação · ' + rotuloDia(diaTrab()) }), C.selo(plural(pl.totais.alocados, 'pedido', 'pedidos') + ' · ' + n0(pl.totais.pecas) + ' peças · ' + n0(pl.totais.linhas) + ' linhas', 'azul', true)),
+      h('p', { class: 'dist-nota', style: 'margin-bottom:10px', text: 'Nada foi gravado ainda. ' + (ehHoje() ? '' : 'Esta é a programação de ' + rotuloDia(diaTrab()) + ': o término estimado parte do início do expediente desse dia. ') + 'A divisão considera peças, linhas, a capacidade padrão (ou o ajuste manual, quando houver), o que cada pessoa já recebeu ' + (ehHoje() ? 'hoje' : 'para esse dia') + ' e a prioridade (corte às 16:00 para Retira 02, 03 e 04 e às 18:00 para Brasil e São Paulo; os demais grupos entram na ordem normal, sem urgência por horário). Um pedido nunca é dividido. Equilíbrio: diferença de ' + pl.equilibrio.diferenca + ' pontos percentuais entre o mais e o menos carregado.' + (pl.equilibrio.diferenca > 25 ? ' Atenção: a carga ficou desigual; isso acontece quando o que já foi vinculado hoje ou os limites pesam mais para alguém.' : '') }),
       pl.avisos.filter((a) => a.nivel === 'erro' && !a.texto.includes('sem separador')).slice(0, 4).map((a) => faixa('erro', a.texto)),
       h('div', { class: 'dist-previa', style: 'margin-top:10px' }, lista.map(cartao)),
       nao.length ? h('div', { style: 'margin-top:14px' }, h('h3', { text: 'Não alocado (' + nao.length + ')' }),
@@ -330,14 +451,14 @@
         h('ul', { class: 'dist-avisos', style: 'margin:8px 0 0;padding:0;list-style:none' }, nao.map((p) => h('li', null, h('b', { text: p.pedido }), ' · ' + nomeGrupo(p.grupo) + ' · ' + p.linhas + ' linhas · ' + n0(p.pecas) + ' peças · ' + (D.MOTIVO_TEXTO[p.motivo] || p.motivo) + ' ', h('select', { 'aria-label': 'Atribuir o pedido ' + p.pedido + ' a um separador', onchange: (ev) => { if (ev.target.value) moverNaPrevia(p.pedido, ev.target.value); } }, h('option', { value: '', text: 'Atribuir a…' }), lista.map((o) => h('option', { value: o.id, text: o.nome }))))))) : null,
       estoura ? h('label', { class: 'dist-marca', style: 'margin-top:12px' }, h('input', Object.assign({ type: 'checkbox', onchange: (ev) => { est.aceitoEstouro = ev.target.checked; desenhar(); } }, est.aceitoEstouro ? { checked: true } : {})), 'Aceito que o separador marcado em vermelho fique acima da capacidade máxima') : null,
       h('div', { class: 'dist-acoes', style: 'margin-top:14px' },
-        h('button', { type: 'button', class: 'btn primario', disabled: est.enviando || !pl.totais.alocados || (estoura && !est.aceitoEstouro), onclick: confirmar }, ic('ok'), est.enviando ? 'Gravando…' : 'Confirmar vínculo'),
+        h('button', { type: 'button', class: 'btn primario', disabled: est.enviando || !pl.totais.alocados || (estoura && !est.aceitoEstouro), onclick: confirmar }, ic('ok'), est.enviando ? 'Gravando…' : ehHoje() ? 'Confirmar vínculo' : 'Confirmar programação para ' + rotuloDia(diaTrab())),
         h('button', { type: 'button', class: 'btn', onclick: () => { est.previa = null; desenhar(); } }, 'Voltar e ajustar a lista')));
   }
 
   /* ----- aba Distribuir ----- */
   function abaDistribuir() {
     const r = resumoLista(), fora = est.lista.filter((x) => !x.carregando && !x.distribuivel).length;
-    const perto = D.proximosDoCorte(distribuiveis().map((x) => ({ pedido: x.pedido, grupo: x.grupo })), cfgCli(), new Date(), 120);
+    const perto = !ehHoje() ? [] : D.proximosDoCorte(distribuiveis().map((x) => ({ pedido: x.pedido, grupo: x.grupo })), cfgCli(), new Date(), 120);
     const bip = h('div', { class: 'dist-bip' },
       h('input', { id: 'bip', class: 'entrada', type: 'text', inputmode: 'numeric', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'aria-label': 'Número do pedido: bipe o código de barras ou cole uma lista', placeholder: 'Bipe ou cole os pedidos', value: est.bip,
         oninput: (ev) => { est.bip = ev.target.value; },
@@ -362,7 +483,8 @@
               perto.length ? faixa('aviso', plural(perto.length, 'pedido está', 'pedidos estão') + ' a menos de 2 horas do corte e ainda sem separador: ' + perto.slice(0, 4).map((p) => p.pedido).join(', ') + (perto.length > 4 ? '…' : '') + '.') : null) : null,
             h('div', { style: 'margin-top:12px' }, tabelaBipados()),
             h('div', { class: 'dist-acoes', style: 'margin-top:14px' },
-              h('button', { type: 'button', class: 'btn primario', id: 'btn-distribuir', disabled: est.enviando || !r.pedidos || !est.selecionados.size, onclick: gerarPrevia }, ic('painel'), est.enviando && !est.previa ? 'Calculando…' : 'Distribuir (Ctrl+Enter)'),
+              h('button', { type: 'button', class: 'btn primario', id: 'btn-distribuir', disabled: est.enviando || !r.pedidos || !est.selecionados.size, onclick: gerarPrevia }, ic('painel'), est.enviando && !est.previa ? 'Calculando…' : ehHoje() ? 'Distribuir (Ctrl+Enter)' : 'Programar para ' + rotuloDia(diaTrab()) + ' (Ctrl+Enter)'),
+              est.lista.length && ehHoje() ? h('button', { type: 'button', class: 'btn', onclick: () => mudarData(proximoUtil()) }, ic('calendario'), 'Enviar a lista para ' + rotuloDia(proximoUtil())) : null,
               est.lista.length ? h('button', { type: 'button', class: 'btn', onclick: limparLista }, 'Limpar lista') : null,
               !est.selecionados.size && r.pedidos ? h('span', { class: 'dist-nota', text: 'Selecione os separadores presentes ao lado.' }) : null))),
         colunaSeparadores()),
@@ -386,14 +508,14 @@
       h('div', { class: 'dist-sep-info' }, h('span', { text: n0(s.pecas) + ' peças (' + pctP + '% da capacidade)' }), h('span', { text: n0(s.linhas) + ' linhas (' + pctL + '% da meta)' })),
       barra(Math.max(pctP, pctL), acima ? 'estouro' : (pctP > 100 || pctL > 100) ? 'meta' : ''),
       acima ? faixa('erro', 'Carga acima da capacidade máxima do dia (' + n0(cap.pecasTeto) + ' peças e ' + n0(cap.linhasTeto) + ' linhas).') : null,
-      feito ? h('p', { class: 'dist-nota', text: 'Separado de fato (SC9): ' + feito.feito.pedidos + ' de ' + feito.planejado.pedidos + ' pedidos (' + feito.pctPedidos + '%), ' + n0(feito.feito.pecas) + ' de ' + n0(feito.planejado.pecas) + ' peças' + (feito.feitoPorOutro ? ' · ' + plural(feito.feitoPorOutro, 'pedido foi separado por outra pessoa', 'pedidos foram separados por outras pessoas') : '') + '.' }) : null,
+      feito && ehHoje() ? h('p', { class: 'dist-nota', text: 'Separado de fato (SC9): ' + feito.feito.pedidos + ' de ' + feito.planejado.pedidos + ' pedidos (' + feito.pctPedidos + '%), ' + n0(feito.feito.pecas) + ' de ' + n0(feito.planejado.pecas) + ' peças' + (feito.feitoPorOutro ? ' · ' + plural(feito.feitoPorOutro, 'pedido foi separado por outra pessoa', 'pedidos foram separados por outras pessoas') : '') + '.' }) : null,
       h('div', { class: 'dist-rolagem' }, h('table', { class: 'dist-tabela', 'aria-label': 'Pedidos de ' + s.nome },
         h('thead', null, h('tr', null, ['Pedido', 'Cliente', 'Prioridade', 'Linhas', 'Peças', ''].map((t, i) => h('th', { class: [3, 4].includes(i) ? 'n' : '', text: t })))),
         h('tbody', null, ordenados.map((p) => h('tr', null,
           h('td', { 'data-r': 'Pedido', class: 'pedido', text: p.p }), h('td', { 'data-r': 'Cliente', text: p.c || '—' }),
           h('td', { 'data-r': 'Prioridade', text: nomeGrupo(p.g) + (cfgCli().cortes[p.g] ? ' · até ' + cfgCli().cortes[p.g] : '') }),
           h('td', { 'data-r': 'Linhas', class: 'n', text: n0(p.linhas) }), h('td', { 'data-r': 'Peças', class: 'n', text: n0(p.pecas) }),
-          h('td', { 'data-r': 'Reatribuir', class: 'nao-imprimir' }, outros.length ? h('select', { 'aria-label': 'Reatribuir o pedido ' + p.p, disabled: est.enviando, onchange: (ev) => { const v = ev.target.value; ev.target.value = ''; if (v && root.confirm('Reatribuir o pedido ' + p.p + ' de ' + s.nome + ' para ' + (porId(v) || {}).nome + '?')) reatribuir([p.p], v, 'Reatribuição manual'); } }, h('option', { value: '', text: 'Reatribuir…' }), outros.map((o) => h('option', { value: o.id, text: o.nome }))) : null)))))),
+          h('td', { 'data-r': 'Ajustar', class: 'nao-imprimir' }, h('div', { class: 'dist-acoes dist-ajusta' }, !ehHoje() ? h('button', { type: 'button', class: 'btn peq', disabled: est.enviando, 'aria-label': 'Remover o pedido ' + p.p + ' da programação', onclick: () => removerProgramado(p.p, s.nome) }, ic('fechar'), 'Remover') : null, outros.length ? h('select', { 'aria-label': 'Reatribuir o pedido ' + p.p, disabled: est.enviando, onchange: (ev) => { const v = ev.target.value; ev.target.value = ''; if (v && root.confirm('Reatribuir o pedido ' + p.p + ' de ' + s.nome + ' para ' + (porId(v) || {}).nome + '?')) reatribuir([p.p], v, 'Reatribuição manual'); } }, h('option', { value: '', text: 'Reatribuir…' }), outros.map((o) => h('option', { value: o.id, text: o.nome }))) : null))))))),
       h('div', { class: 'dist-acoes nao-imprimir' },
         h('button', { type: 'button', class: 'btn peq', onclick: () => C.copiar(textoFila(s), 'Fila de ' + s.nome + ' copiada.') }, ic('copiar'), 'Copiar'),
         h('button', { type: 'button', class: 'btn peq', onclick: () => imprimir(card) }, ic('nota'), 'Imprimir'),
@@ -402,9 +524,10 @@
   }
   function abaFila() {
     const d = est.dia;
-    if (!d || !d.separadores.length) return h('section', { class: 'card' }, C.vazio('pacote', 'Nenhum pedido vinculado hoje', 'Quando você confirmar uma distribuição, a fila de cada separador aparece aqui, ordenada pelo corte. A consulta "Com quem está o pedido?" também passa a funcionar.'));
+    if (!d || d.dia !== diaTrab()) return h('section', { class: 'card' }, C.esqueleto(3));
+    if (!d.separadores.length) return h('section', { class: 'card' }, C.vazio('pacote', ehHoje() ? 'Nenhum pedido vinculado hoje' : 'Nada programado para ' + rotuloDia(diaTrab()), ehHoje() ? 'Quando você confirmar uma distribuição, a fila de cada separador aparece aqui, ordenada pelo corte. A consulta "Com quem está o pedido?" também passa a funcionar.' : 'Bipe os pedidos na aba Distribuir com esta data de trabalho: eles entram aqui e ficam separados do trabalho de hoje.'));
     return h('div', { style: 'display:flex;flex-direction:column;gap:14px' },
-      h('section', { class: 'card nao-imprimir' }, h('div', { class: 'card-titulo' }, h('h2', { text: 'Resumo do dia · ' + C.dataBR(d.dia + 'T12:00:00-03:00') }), h('div', { class: 'dist-acoes' }, h('button', { type: 'button', class: 'btn peq', onclick: exportarCsv }, ic('baixar'), 'Exportar CSV'), h('button', { type: 'button', class: 'btn peq', onclick: () => atualizarEstado(true) }, ic('atualizar'), 'Atualizar'))),
+      h('section', { class: 'card nao-imprimir' }, h('div', { class: 'card-titulo' }, h('h2', { text: (ehHoje() ? 'Resumo do dia · ' : 'Programado para ') + rotuloDia(d.dia) }), h('div', { class: 'dist-acoes' }, ehHoje() ? null : h('button', { type: 'button', class: 'btn peq', onclick: () => { est.aba = 'distribuir'; irTopo = true; desenhar(); } }, ic('calendario'), 'Acrescentar pedidos'), h('button', { type: 'button', class: 'btn peq', onclick: exportarCsv }, ic('baixar'), 'Exportar CSV'), h('button', { type: 'button', class: 'btn peq', onclick: () => atualizarEstado(true) }, ic('atualizar'), 'Atualizar'))),
         h('div', { class: 'dist-kpis' }, [[d.totais.pedidos, 'pedidos vinculados'], [n0(d.totais.pecas), 'peças'], [n0(d.totais.linhas), 'linhas'], [d.separadores.length, 'separadores com fila']].map(([v, r]) => h('div', { class: 'mini' }, h('b', { text: String(v) }), h('span', { text: r }))))),
       h('div', { class: 'dist-fila' }, d.separadores.map(cartaoFila)));
   }
@@ -446,7 +569,7 @@
     const filtro = est.andFiltro, todos = p.faltam, vis = filtro ? todos.filter((f) => f.separadorId === filtro) : todos;
     const sel = h('select', { id: 'and-filtro', class: 'entrada', 'aria-label': 'Filtrar os pedidos que faltam por separador', onchange: (ev) => { est.andFiltro = ev.target.value; desenhar(); } },
       h('option', Object.assign({ value: '' }, filtro ? {} : { selected: true }), 'Todos os separadores'), p.separadores.filter((s) => s.faltam).map((s) => h('option', Object.assign({ value: s.id }, filtro === s.id ? { selected: true } : {}), s.nome + ' (' + s.faltam + ')')));
-    const csv = () => C.baixarCsv(C.nomeArquivo('andamento-faltam'), ['Pedido', 'Cliente', 'Separador', 'Prioridade', 'Corte', 'Estágio', 'Situação do corte', 'Peças', 'Linhas'], vis.map((f) => [f.pedido + (f.deDia ? ' (de ' + f.deDia.slice(8, 10) + '/' + f.deDia.slice(5, 7) + ')' : ''), f.cliente, f.separador, f.grupoNome, f.corte, f.estagioTexto, f.atrasado ? 'Atrasado' : f.aVencer ? 'Perto do corte' : '', String(f.pecas).replace('.', ','), f.linhas]));
+    const csv = () => C.baixarCsv(C.nomeArquivo('andamento-faltam'), ['Pedido', 'Cliente', 'Separador', 'Prioridade', 'Corte', 'Estágio', 'Situação do corte', 'Peças', 'Linhas'], vis.map((f) => [f.pedido + (f.deDia ? ' (de ' + f.deDia.slice(8, 10) + '/' + f.deDia.slice(5, 7) + ')' : f.programadoEm ? ' (programado em ' + dd(f.programadoEm) + ')' : ''), f.cliente, f.separador, f.grupoNome, f.corte, f.estagioTexto, f.atrasado ? 'Atrasado' : f.aVencer ? 'Perto do corte' : '', String(f.pecas).replace('.', ','), f.linhas]));
     return h('section', { class: 'card', 'aria-label': 'Pedidos que faltam' },
       h('div', { class: 'card-titulo' }, h('h2', { text: 'Pedidos que faltam' }), C.selo(plural(p.faltamTotal, 'pedido', 'pedidos'), p.faltamTotal ? 'laranja' : 'verde', true)),
       p.faltamTotal ? h('div', null,
@@ -454,7 +577,7 @@
         h('div', { class: 'dist-rolagem lista' }, h('table', { class: 'dist-tabela', 'aria-label': 'Pedidos que faltam' },
           h('thead', null, h('tr', null, ['Pedido', 'Cliente', 'Separador', 'Prioridade e corte', 'Estágio', 'Peças', 'Linhas'].map((t, i) => h('th', { class: i > 4 ? 'n' : '', text: t })))),
           h('tbody', null, vis.map((f) => h('tr', { class: f.atrasado ? 'fora' : f.aVencer ? 'aviso-linha' : '' },
-            cel('Pedido', f.deDia ? h('div', null, h('span', { text: f.pedido }), h('span', { class: 'sub', text: 'de ' + f.deDia.slice(8, 10) + '/' + f.deDia.slice(5, 7) })) : f.pedido, 'pedido'), cel('Cliente', f.cliente || '—'), cel('Separador', f.separador),
+            cel('Pedido', f.deDia || f.programadoEm ? h('div', null, h('span', { text: f.pedido }), h('span', { class: 'sub', text: f.deDia ? 'de ' + f.deDia.slice(8, 10) + '/' + f.deDia.slice(5, 7) : 'programado em ' + dd(f.programadoEm) })) : f.pedido, 'pedido'), cel('Cliente', f.cliente || '—'), cel('Separador', f.separador),
             cel('Prioridade', h('div', null, h('span', { text: f.grupoNome }), h('span', { class: 'sub' }, situacaoCorte(f)))),
             cel('Estágio', f.estagio === 'aguardando_sc9' ? C.selo('Aguardando SC9', 'laranja', true) : f.estagioTexto), cel('Peças', n0(f.pecas), 'n'), cel('Linhas', n0(f.linhas), 'n')))))),
         p.faltamTotal > p.faltam.length ? h('p', { class: 'dist-nota', style: 'margin-top:8px', text: 'Mostrando os ' + p.faltam.length + ' mais urgentes de ' + p.faltamTotal + '.' }) : null)
@@ -469,10 +592,11 @@
         h('div', { class: 'dist-acoes' }, chipSc9(), h('button', { type: 'button', class: 'btn peq primario', disabled: est.andCarregando, onclick: () => carregarAndamento(true) }, ic('atualizar'), est.andCarregando ? 'Atualizando…' : 'Atualizar'))),
       p.semBase ? faixa('erro', 'A base do SC9 ainda não foi carregada. Peça ao administrador para carregar o SC9; até lá, todos os pedidos aparecem como "aguardando SC9".') : null,
       id.desatualizado ? faixa('aviso', 'O SC9 foi carregado ' + textoIdade(id.idadeMin).replace('há ', 'há ') + ' (mais de 2 horas em horário de trabalho). Os números abaixo só refletem o que já foi carregado: alimente o SC9 do dia para atualizar separado e conferido.') : null,
+      p.futuro ? faixa('aviso', 'Dia programado (' + rotuloDia(p.dia) + '): ainda não chegou. Aqui aparece o que já está distribuído para ele; separado, conferido e saída só passam a andar quando o dia chegar. O andamento de hoje não conta estes pedidos.', 'relogio') : null,
       est.andErro ? h('div', { class: 'erro', role: 'alert', style: 'margin-top:8px' }, ic('alerta'), est.andErro) : null,
       h('div', { class: 'dist-kpis dist-kpis-and', style: 'margin-top:12px' },
-        kpiAnd(t.distribuidos, t.deAnteriores ? 'distribuídos (hoje + dias anteriores pendentes)' : 'distribuídos hoje'), kpiAnd(t.separados, 'separados (fim do pick no SC9)'), kpiAnd(t.conferidos, 'conferidos (SC9)'), kpiAnd(t.saiu, 'saíram para a expedição'),
-        kpiAnd(t.prontos, 'PRONTOS (' + p.pctProntos + '%)', 'pronto'), kpiAnd(t.faltam, 'FALTAM', t.faltam ? 'falta' : 'pronto'), kpiAnd(t.atrasados, 'atrasados no corte', t.atrasados ? 'atraso' : ''), kpiAnd(t.aguardandoSc9, 'aguardando SC9', t.aguardandoSc9 ? 'espera' : '')),
+        kpiAnd(t.distribuidos, t.deAnteriores ? 'distribuídos (hoje + dias anteriores pendentes)' : ehHoje() ? 'distribuídos hoje' : 'distribuídos para o dia'), kpiAnd(t.separados, 'separados (fim do pick no SC9)'), kpiAnd(t.conferidos, 'conferidos (SC9)'), kpiAnd(t.saiu, 'saíram para a expedição'),
+        kpiAnd(t.prontos, 'PRONTOS (' + p.pctProntos + '%)', 'pronto'), kpiAnd(t.faltam, 'FALTAM', t.faltam ? 'falta' : 'pronto'), kpiAnd(t.atrasados, 'atrasados no corte', t.atrasados ? 'atraso' : ''), kpiAnd(t.aguardandoSc9, 'aguardando SC9', t.aguardandoSc9 ? 'espera' : ''), t.programados ? kpiAnd(t.programados, 'programados em dias anteriores para este dia', 'espera', 'Pedidos bipados antes e programados para este dia de trabalho: já entram no início do dia') : null),
       t.deAnteriores ? h('p', { class: 'dist-nota', style: 'margin-top:10px', text: 'Inclui ' + plural(t.deAnteriores, 'pedido', 'pedidos') + ' distribuído' + (t.deAnteriores === 1 ? '' : 's') + ' em dias anteriores (até ' + (p.diasAnteriores || 7) + ' dias) que ainda não estão finalizados, marcados como "de DD/MM". Ao ficarem prontos, saem da lista.' }) : null,
       h('p', { class: 'dist-nota', style: 'margin-top:10px', text: 'Falta fazer: ' + n0(t.pecasPendentes) + ' peças e ' + n0(t.linhasPendentes) + ' linhas. ' + (est.andEm ? 'Consultado às ' + hh(new Date(est.andEm).toISOString()) + '; a tela confere sozinha a cada 90 segundos enquanto está aberta.' : '')}),
       h('details', { class: 'dist-ajuda', style: 'margin-top:6px' }, h('summary', { class: 'peq', style: 'cursor:pointer;font-weight:700', text: 'Como ler estes números' }),
@@ -491,11 +615,35 @@
       fora ? h('p', { class: 'dist-nota', text: 'Fora da conta: ' + [p.fora.bloqueados ? plural(p.fora.bloqueados, 'pedido bloqueado', 'pedidos bloqueados') + ' (crédito ou estoque)' : '', p.fora.outroArmazem ? plural(p.fora.outroArmazem, 'pedido de outro armazém', 'pedidos de outro armazém') : ''].filter(Boolean).join(' e ') + '.' }) : null,
       p.semSeparador.pedidos ? h('details', { class: 'card', 'aria-label': 'Pedidos sem separador designado' },
         h('summary', { style: 'cursor:pointer;font-weight:700', text: 'Sem separador designado: ' + plural(p.semSeparador.pedidos, 'pedido', 'pedidos') + ' (' + n0(p.semSeparador.pecas) + ' peças, ' + n0(p.semSeparador.linhas) + ' linhas) ainda não distribuídos' }),
-        h('p', { class: 'dist-nota', style: 'margin:8px 0', text: 'Pedidos de Cambuci liberados nos últimos ' + p.semSeparador.janelaDias + ' dias, sem fim de pick no SC9, sem bloqueio e que ainda não entraram em nenhuma distribuição de hoje.' }),
+        h('p', { class: 'dist-nota', style: 'margin:8px 0', text: 'Pedidos de Cambuci liberados nos últimos ' + p.semSeparador.janelaDias + ' dias, sem fim de pick no SC9, sem bloqueio e que ainda não entraram em nenhuma distribuição de hoje nem estão programados para outro dia.' }),
+        h('div', { class: 'dist-acoes', style: 'margin-bottom:8px' }, h('button', { type: 'button', class: 'btn peq primario', onclick: () => enviarParaDia(p.semSeparador.lista.map((f) => f.pedido), proximoUtil()) }, ic('calendario'), 'Enviar estes ' + p.semSeparador.lista.length + ' para ' + rotuloDia(proximoUtil())), h('span', { class: 'dist-nota', text: 'Vão para a lista da aba Distribuir, sem bipar de novo; falta marcar os presentes e confirmar.' })),
         h('div', { class: 'dist-rolagem lista' }, h('table', { class: 'dist-tabela', 'aria-label': 'Pedidos sem separador designado' },
-          h('thead', null, h('tr', null, ['Pedido', 'Cliente', 'Prioridade e corte', 'Peças', 'Linhas'].map((t, i) => h('th', { class: i > 2 ? 'n' : '', text: t })))),
-          h('tbody', null, p.semSeparador.lista.map((f) => h('tr', null, cel('Pedido', f.pedido, 'pedido'), cel('Cliente', f.cliente || '—'), cel('Prioridade', f.grupoNome + (f.corte ? ' · até ' + f.corte : '')), cel('Peças', n0(f.pecas), 'n'), cel('Linhas', n0(f.linhas), 'n')))))),
+          h('thead', null, h('tr', null, ['Pedido', 'Cliente', 'Prioridade e corte', 'Peças', 'Linhas', ''].map((t, i) => h('th', { class: i > 2 && i < 5 ? 'n' : '', text: t })))),
+          h('tbody', null, p.semSeparador.lista.map((f) => h('tr', null, cel('Pedido', f.pedido, 'pedido'), cel('Cliente', f.cliente || '—'), cel('Prioridade', f.grupoNome + (f.corte ? ' · até ' + f.corte : '')), cel('Peças', n0(f.pecas), 'n'), cel('Linhas', n0(f.linhas), 'n'),
+            cel('Programar', h('button', { type: 'button', class: 'btn peq', 'aria-label': 'Enviar o pedido ' + f.pedido + ' para ' + rotuloDia(proximoUtil()), onclick: () => enviarParaDia([f.pedido], proximoUtil()) }, ic('calendario'), 'Para ' + dd(proximoUtil())), 'nao-imprimir')))))),
         p.semSeparador.pedidos > p.semSeparador.lista.length ? h('p', { class: 'dist-nota', style: 'margin-top:8px', text: 'Mostrando os ' + p.semSeparador.lista.length + ' mais urgentes.' }) : null) : null);
+  }
+
+  /* ----- aba Programação: o que já está distribuído para dias futuros ----- */
+  function abaProgramacao() {
+    const p = est.prog;
+    if (!p) return h('section', { class: 'card' }, est.progErro ? h('div', { class: 'erro', role: 'alert' }, ic('alerta'), est.progErro) : C.esqueleto(3));
+    const abrir = (dia, aba) => { est.aba = aba; irTopo = true; mudarData(dia).then(() => { if (aba === 'fila') atualizarEstado(false); }); };
+    const cartao = (x) => h('section', { class: 'card dist-prog-dia', 'aria-label': 'Programação de ' + rotuloDia(x.dia) },
+      h('div', { class: 'card-titulo' }, h('h2', { text: rotuloDia(x.dia) }), C.selo(plural(x.pedidos, 'pedido', 'pedidos') + ' · ' + n0(x.pecas) + ' peças · ' + n0(x.linhas) + ' linhas', x.pedidos ? 'azul' : '', true)),
+      x.separadores.length ? h('div', { class: 'dist-rolagem' }, h('table', { class: 'dist-tabela', 'aria-label': 'Programação de ' + rotuloDia(x.dia) + ' por separador' },
+        h('thead', null, h('tr', null, ['Separador', 'Pedidos', 'Peças', 'Linhas'].map((t, i) => h('th', { class: i ? 'n' : '', text: t })))),
+        h('tbody', null, x.separadores.map((s) => h('tr', null, h('td', { 'data-r': 'Separador', class: 'pedido', text: s.nome }), h('td', { 'data-r': 'Pedidos', class: 'n', text: n0(s.pedidos) }), h('td', { 'data-r': 'Peças', class: 'n', text: n0(s.pecas) }), h('td', { 'data-r': 'Linhas', class: 'n', text: n0(s.linhas) }))))))
+        : h('p', { class: 'dist-nota', text: 'Nenhum pedido programado ainda para este dia.' }),
+      h('p', { class: 'dist-nota', style: 'margin-top:8px', text: x.presentes.length ? 'Presentes marcados (' + x.presentes.length + '): ' + x.presentes.map((s) => s.nome).join(', ') + (x.presencaPor ? ' · por ' + x.presencaPor : '') + '.' : 'Presentes ainda não marcados para este dia.' }),
+      h('div', { class: 'dist-acoes', style: 'margin-top:8px' },
+        h('button', { type: 'button', class: 'btn peq primario', onclick: () => abrir(x.dia, 'fila') }, ic('lista'), 'Ver a fila deste dia'),
+        h('button', { type: 'button', class: 'btn peq', onclick: () => abrir(x.dia, 'distribuir') }, ic('calendario'), 'Acrescentar ou ajustar')));
+    return h('div', { style: 'display:flex;flex-direction:column;gap:14px' },
+      h('section', { class: 'card', 'aria-label': 'Programação' },
+        h('div', { class: 'card-titulo' }, h('h2', { text: 'Programação dos próximos dias' }), h('button', { type: 'button', class: 'btn peq', disabled: est.progCarregando, onclick: () => carregarProgramacao(true) }, ic('atualizar'), est.progCarregando ? 'Atualizando…' : 'Atualizar')),
+        h('p', { class: 'dist-nota', text: 'Pedidos já distribuídos para dias que ainda não chegaram, com a contagem por separador para conferir de relance. Eles não entram no andamento de hoje: quando o dia chega, aparecem como programados no início do dia. Para programar, escolha a data no topo da aba Distribuir (próximo dia útil: ' + rotuloDia(p.proximoDiaUtil) + ').' })),
+      p.dias.length ? p.dias.map(cartao) : h('section', { class: 'card' }, C.vazio('calendario', 'Nada programado', 'Quando você distribuir pedidos com uma data de trabalho futura, cada dia aparece aqui com os pedidos, peças e linhas de cada separador.')));
   }
 
   /* ----- aba Capacidade e histórico ----- */
@@ -568,14 +716,14 @@
   /* ----- aba Histórico do dia ----- */
   function abaHistorico() {
     const d = est.dia;
-    if (!d || (!d.lotes.length && !d.historico.length)) return h('section', { class: 'card' }, C.vazio('lista', 'Nada registrado hoje', 'Cada distribuição confirmada e cada reatribuição ficam aqui, com quem fez e a que horas. O histórico nunca é apagado.'));
+    if (!d || (!d.lotes.length && !d.historico.length)) return h('section', { class: 'card' }, C.vazio('lista', ehHoje() ? 'Nada registrado hoje' : 'Nada registrado para ' + rotuloDia(diaTrab()), 'Cada distribuição confirmada e cada reatribuição ficam aqui, com quem fez e a que horas. O histórico nunca é apagado.'));
     return h('div', { style: 'display:flex;flex-direction:column;gap:18px' },
-      h('section', { class: 'card' }, h('div', { class: 'card-titulo' }, h('h2', { text: 'Distribuições do dia' })),
-        h('ul', { class: 'dist-avisos', style: 'list-style:none;margin:0;padding:0;gap:10px' }, d.lotes.map((l) => h('li', null, h('b', { text: hora(l.em) + ' · ' + l.porNome }), ' ' + (l.origem === 'reatribuicao' ? 'reatribuiu ' : 'distribuiu ') + plural(l.pedidos, 'pedido', 'pedidos') + ' (' + n0(l.pecas) + ' peças, ' + n0(l.linhas) + ' linhas) · ' + l.separadores.map((s) => s.nome + ' ' + s.pedidos).join(', ') + (l.motivo ? ' · ' + l.motivo : '') + ' · lote ' + l.id)))),
+      h('section', { class: 'card' }, h('div', { class: 'card-titulo' }, h('h2', { text: ehHoje() ? 'Distribuições do dia' : 'Distribuições para ' + rotuloDia(diaTrab()) })),
+        h('ul', { class: 'dist-avisos', style: 'list-style:none;margin:0;padding:0;gap:10px' }, d.lotes.map((l) => h('li', null, h('b', { text: hora(l.em) + ' · ' + l.porNome }), ' ' + (l.origem === 'reatribuicao' ? 'reatribuiu ' : l.origem === 'remocao' ? 'removeu da programação ' : l.programado ? 'programou ' : 'distribuiu ') + plural(l.pedidos, 'pedido', 'pedidos') + ' (' + n0(l.pecas) + ' peças, ' + n0(l.linhas) + ' linhas) · ' + l.separadores.map((s) => s.nome + ' ' + s.pedidos).join(', ') + (l.motivo ? ' · ' + l.motivo : '') + ' · lote ' + l.id)))),
       h('section', { class: 'card' }, h('div', { class: 'card-titulo' }, h('h2', { text: 'Vínculos e reatribuições' }), C.selo(d.historicoTotal + ' registros', 'azul', true)),
         h('div', { class: 'dist-rolagem' }, h('table', { class: 'dist-tabela', 'aria-label': 'Histórico de vínculos' },
-          h('thead', null, h('tr', null, ['Hora', 'Pedido', 'Tipo', 'De', 'Para', 'Quem'].map((t) => h('th', { text: t })))),
-          h('tbody', null, d.historico.map((x) => h('tr', null, h('td', { 'data-r': 'Hora', text: hora(x.em) }), h('td', { 'data-r': 'Pedido', class: 'pedido', text: x.pedido }), h('td', { 'data-r': 'Tipo', text: x.tipo === 'reatribuicao' ? 'Reatribuição' : 'Vínculo' }), h('td', { 'data-r': 'De', text: x.de ? x.de.nome : '—' }), h('td', { 'data-r': 'Para', text: x.para.nome }), h('td', { 'data-r': 'Quem', text: x.por })))))),
+          h('thead', null, h('tr', null, ['Hora', 'Pedido', 'Tipo', 'De', 'Para', 'Quem', 'Justificativa'].map((t) => h('th', { text: t })))),
+          h('tbody', null, d.historico.map((x) => h('tr', null, h('td', { 'data-r': 'Hora', text: hora(x.em) }), h('td', { 'data-r': 'Pedido', class: 'pedido', text: x.pedido }), h('td', { 'data-r': 'Tipo', text: x.tipo === 'reatribuicao' ? 'Reatribuição' : x.tipo === 'remocao' ? 'Remoção da programação' : x.programado ? 'Vínculo programado' : 'Vínculo' }), h('td', { 'data-r': 'De', text: x.de ? x.de.nome : '—' }), h('td', { 'data-r': 'Para', text: x.para ? x.para.nome : '—' }), h('td', { 'data-r': 'Quem', text: x.por }), h('td', { 'data-r': 'Justificativa', text: x.motivo || '' })))))),
         d.historicoTotal > d.historico.length ? h('p', { class: 'dist-nota', style: 'margin-top:8px', text: 'Mostrando os ' + d.historico.length + ' mais recentes de ' + d.historicoTotal + '.' }) : null));
   }
 
@@ -585,13 +733,16 @@
     const v = a.vinculo, hs = a.historico || {};
     return h('section', { class: 'card dist-resultado', 'aria-label': 'Resultado da busca do pedido ' + a.pedido },
       h('div', { class: 'card-titulo' }, h('h2', { text: 'Pedido ' + a.pedido }), h('button', { type: 'button', class: 'btn peq', onclick: () => { est.achado = null; desenhar(); } }, ic('fechar'), 'Fechar')),
-      v ? faixa('ok', 'Está com ' + v.separador + '. Vinculado em ' + C.dataBR(a.dia + 'T12:00:00-03:00') + ' às ' + hora(v.em) + ' por ' + v.por + ' (lote ' + v.lote + ').', 'pessoa') : faixa('aviso', 'Este pedido não está vinculado a nenhum separador' + (a.separadorSc9 ? ', mas o SC9 mostra a separação por ' + a.separadorSc9 : '') + '.'),
+      v ? faixa('ok', 'Está com ' + v.separador + '. Vinculado em ' + C.dataBR(a.dia + 'T12:00:00-03:00') + ' às ' + hora(v.em) + ' por ' + v.por + ' (lote ' + v.lote + ').' + (v.programado ? ' Foi programado antes, em ' + C.dataBR(v.em) + ', para este dia.' : ''), 'pessoa') : (a.programacao || []).some((x) => !x.removido) ? null : faixa('aviso', 'Este pedido não está vinculado a nenhum separador' + (a.separadorSc9 ? ', mas o SC9 mostra a separação por ' + a.separadorSc9 : '') + '.'),
+      (a.programacao || []).map((x) => (x.removido
+        ? faixa('aviso', 'A programação para ' + rotuloDia(x.dia) + (x.de ? ' (com ' + x.de + ')' : '') + ' foi removida em ' + C.dataBR(x.em) + ' às ' + hora(x.em) + ' por ' + x.por + (x.motivo ? ': ' + x.motivo : '') + '.', 'calendario')
+        : faixa('ok', 'Programado para ' + rotuloDia(x.dia) + ' com ' + x.separador + '. Programado em ' + C.dataBR(x.em) + ' às ' + hora(x.em) + ' por ' + x.por + '.', 'calendario'))),
       a.estagio ? h('div', { class: 'dist-grupos', style: 'margin-top:8px', role: 'group', 'aria-label': 'Estágio do pedido' },
         C.selo('Estágio: ' + a.estagio.texto, a.estagio.pronto ? 'verde' : a.estagio.bloqueado || a.estagio.estagio === 'aguardando_sc9' ? 'laranja' : 'azul'),
         C.selo(a.estagio.separado ? 'Separado' : 'Não separado', a.estagio.separado ? 'verde' : ''), C.selo(a.estagio.conferido ? 'Conferido' : 'Não conferido', a.estagio.conferido ? 'verde' : ''),
         C.selo(a.estagio.saiu ? 'Saiu para a expedição' + (a.estagio.saidaEm ? ' às ' + hora(a.estagio.saidaEm) : '') : 'Ainda não saiu', a.estagio.saiu ? 'verde' : '')) : null,
       a.vinculo && a.separadorSc9 && D.semAcento(a.separadorSc9) !== D.semAcento(v.separador) ? h('p', { class: 'dist-nota', style: 'margin-top:8px', text: 'No SC9 a separação consta com ' + a.separadorSc9 + '.' }) : null,
-      a.reatribuicoes && a.reatribuicoes.length ? h('div', { style: 'margin-top:10px' }, h('h3', { text: 'Histórico do vínculo' }), h('ul', { class: 'dist-avisos', style: 'margin:6px 0 0;padding-left:18px' }, a.reatribuicoes.map((x) => h('li', { text: C.dataBR(a.dia + 'T12:00:00-03:00') + ' ' + hora(x.em) + ' · ' + (x.tipo === 'reatribuicao' ? 'reatribuído de ' + (x.de ? x.de.nome : '—') + ' para ' + x.para.nome : 'vinculado a ' + x.para.nome) + ' · por ' + x.por + (x.motivo ? ' · ' + x.motivo : '') })))) : null,
+      a.reatribuicoes && a.reatribuicoes.length ? h('div', { style: 'margin-top:10px' }, h('h3', { text: 'Histórico do vínculo' }), h('ul', { class: 'dist-avisos', style: 'margin:6px 0 0;padding-left:18px' }, a.reatribuicoes.map((x) => h('li', { text: C.dataBR(a.dia + 'T12:00:00-03:00') + ' ' + hora(x.em) + ' · ' + (x.tipo === 'reatribuicao' ? 'reatribuído de ' + (x.de ? x.de.nome : '—') + ' para ' + x.para.nome : x.tipo === 'remocao' ? 'removido da programação (era de ' + (x.de ? x.de.nome : '—') + ')' : 'vinculado a ' + x.para.nome) + ' · por ' + x.por + (x.motivo ? ' · ' + x.motivo : '') })))) : null,
       hs.achado ? h('div', { style: 'margin-top:12px' }, h('h3', { text: 'Histórico do pedido' }), h('p', { class: 'peq', style: 'margin:4px 0', text: hs.resumo || '' }),
         hs.bloqueio ? faixa('erro', hs.bloqueio.texto) : null,
         h('p', { class: 'dist-nota', text: [hs.detalhes.cliente, hs.detalhes.transportadora, hs.detalhes.linhas + ' linhas', n0(hs.detalhes.pecas) + ' peças'].filter(Boolean).join(' · ') }),
@@ -623,14 +774,14 @@
     else if (!logado) corpo = telaLogin();
     else if (est.carregando) corpo = h('main', { class: 'pagina' }, C.esqueleto(3));
     else {
-      const pagina = est.aba === 'andamento' ? abaAndamento() : est.aba === 'fila' ? abaFila() : est.aba === 'capacidade' ? abaCapacidade() : est.aba === 'historico' ? abaHistorico() : abaDistribuir();
+      const pagina = est.aba === 'andamento' ? abaAndamento() : est.aba === 'fila' ? abaFila() : est.aba === 'programacao' ? abaProgramacao() : est.aba === 'capacidade' ? abaCapacidade() : est.aba === 'historico' ? abaHistorico() : abaDistribuir();
       corpo = h('main', { class: 'pagina anima' },
-        h('div', { class: 'dist-abas nao-imprimir' }, h('div', { class: 'cx-abas', role: 'tablist', 'aria-label': 'Telas da Distribuição' }, ABAS.map(([id, rot]) => h('button', { type: 'button', role: 'tab', 'aria-pressed': String(est.aba === id), onclick: () => { est.aba = id; irTopo = true; desenhar(); if (id === 'fila' || id === 'historico') atualizarEstado(false); if (id === 'andamento') carregarAndamento(false); } }, rot))),
+        h('div', { class: 'dist-abas nao-imprimir' }, h('div', { class: 'cx-abas', role: 'tablist', 'aria-label': 'Telas da Distribuição' }, ABAS.map(([id, rot]) => h('button', { type: 'button', role: 'tab', 'aria-pressed': String(est.aba === id), onclick: () => { est.aba = id; irTopo = true; desenhar(); if (id === 'fila' || id === 'historico') atualizarEstado(false); if (id === 'andamento') carregarAndamento(false); if (id === 'programacao') carregarProgramacao(false); } }, rot))),
           h('form', { class: 'dist-busca', role: 'search', onsubmit: (ev) => { ev.preventDefault(); buscarPedido(); } },
             h('input', { id: 'busca-ped', class: 'entrada', type: 'search', inputmode: 'numeric', 'aria-label': 'Com quem está o pedido?', placeholder: 'Com quem está o pedido? Digite o número', value: est.busca, oninput: (ev) => { est.busca = ev.target.value; } }),
             h('button', { type: 'submit', class: 'btn peq', disabled: est.buscando }, ic('busca'), est.buscando ? 'Buscando…' : 'Buscar'))),
         est.erro ? h('div', { class: 'erro', role: 'alert' }, ic('alerta'), est.erro) : null,
-        resultadoBusca(), pagina);
+        resultadoBusca(), ['distribuir', 'andamento', 'fila', 'historico'].includes(est.aba) ? seletorData() : null, pagina);
     }
     $raiz.replaceChildren(topo, corpo);
     if (foco) { const el = root.document.getElementById(foco); if (el) { el.focus({ preventScroll: true }); if (ini != null && el.setSelectionRange && /^(text|search)$/.test(el.type || '')) { try { el.setSelectionRange(ini, ini); } catch (e) { /* tipo sem seleção */ } } } }
@@ -639,13 +790,13 @@
   }
 
   root.document.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey) && est.aba === 'distribuir' && est.sessao && est.sessao.pode && !est.enviando) { ev.preventDefault(); gerarPrevia(); } });
-  root.setInterval(() => { if (root.document.visibilityState === 'visible' && est.sessao && est.sessao.pode && (est.aba === 'fila' || est.aba === 'historico')) atualizarEstado(false); }, REFRESCO_MS);
+  root.setInterval(() => { if (root.document.visibilityState === 'visible' && est.sessao && est.sessao.pode && (est.aba === 'fila' || est.aba === 'historico')) atualizarEstado(false); if (root.document.visibilityState === 'visible' && est.sessao && est.sessao.pode && est.aba === 'programacao') carregarProgramacao(false); }, REFRESCO_MS);
   // Andamento: confere a cada 90 s só com a aba visível (e a tela da Distribuição na aba "Andamento do dia"); quase sempre volta 304. Ao voltar para a aba, confere uma vez se passou mais de 30 s.
   root.setInterval(() => { if (root.document.visibilityState === 'visible' && est.sessao && est.sessao.pode && est.aba === 'andamento') carregarAndamento(false); }, REFRESCO_ANDAMENTO_MS);
   root.setInterval(() => { if (root.document.visibilityState === 'visible' && est.aba === 'andamento') atualizarChipSc9(); }, 60000);
   root.document.addEventListener('visibilitychange', () => { if (root.document.visibilityState === 'visible' && est.sessao && est.sessao.pode && est.aba === 'andamento' && Date.now() - est.andEm > 30000) carregarAndamento(false); });
-  function irPara(id) { if (!ABAS.some(([k]) => k === id)) return false; est.aba = id; irTopo = true; desenhar(); if (id === 'fila' || id === 'historico') atualizarEstado(false); if (id === 'andamento') carregarAndamento(false); return true; }
+  function irPara(id) { if (!ABAS.some(([k]) => k === id)) return false; est.aba = id; irTopo = true; desenhar(); if (id === 'fila' || id === 'historico') atualizarEstado(false); if (id === 'andamento') carregarAndamento(false); if (id === 'programacao') carregarProgramacao(false); return true; }
   if (ABAS.some(([k]) => k === PARAMS.get('aba'))) est.aba = PARAMS.get('aba');
   root.DistribuicaoUI = { irPara, focar: () => { const b = root.document.getElementById('bip'); if (b && est.aba === 'distribuir') b.focus({ preventScroll: true }); } }; // usado pela moldura do SC9
-  (async () => { await carregarSessao(); await carregarTudo(); if (est.aba === 'andamento') carregarAndamento(false); desenhar(); })();
+  (async () => { await carregarSessao(); await carregarTudo(); if (est.aba === 'andamento') carregarAndamento(false); if (est.aba === 'programacao') carregarProgramacao(false); desenhar(); })();
 })(window);

@@ -74,3 +74,7 @@ Decisões do Arthur (respondidas)
 1. **Corte:** Retira 02, 03 e 04 às 16:00; Brasil e São Paulo às 18:00; os demais sem corte de horário (seção 3).
 2. **Capacidade:** top 3 para todos, com "Recalcular pelo histórico" (seção 5).
 3. **Quem acessa o perfil `distribuicao`:** proposta implementada e documentada: painel único do administrador, padrão sugerido "liderança da expedição/separação + administrador", vendedora nunca, concessão e retirada na auditoria (ver `docs/erros-separacao-analise.md`, seção 6).
+
+## 7. Programar para outro dia
+
+Pedido do líder: bipar e distribuir hoje o que será separado amanhã (ou no próximo dia útil) sem misturar com o trabalho do dia. Solução: o arquivo diário passa a ser o do **dia de trabalho**; o vínculo guarda a hora do bipe e a data de trabalho, tudo só acrescenta (remoção programada vira evento com justificativa) e o Andamento de hoje nunca lê o arquivo de dias futuros. Custo de rede: um arquivo por dia, um índice de datas programadas e ETag/304 nas leituras novas. Detalhes de uso: seção "Programar para outro dia" do README.
