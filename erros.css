@@ -177,3 +177,20 @@ body.er.embed .pagina { padding-top: 12px; }
   .er-tabela-cartoes tr.er-leitura { margin: -11px 0 10px; border-top: 0; border-radius: 0 0 var(--raio-md) var(--raio-md); background: var(--suave); }
   .er-comp tr.er-leitura td { display: block; padding: 4px 0 6px; }
 }
+
+/* vários lotes e vários erros por item */
+.er-multilote { display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: 999px; background: #e7edfb; color: #1c3f94; font-size: 12px; font-weight: 700; vertical-align: middle; }
+.er-itens tr.multilote td:first-child { box-shadow: inset 4px 0 0 #7d97dc; }
+.er-itens tr.er-detalhe li { display: inline-flex; align-items: center; gap: 8px; }
+.er-itens tr.er-detalhe li.mais { background: transparent; border: 0; padding: 0; }
+.er-itens tr.er-detalhe .er-x { border: 0; background: #fff0ee; color: #9e2217; width: 24px; height: 24px; border-radius: 50%; cursor: pointer; font-weight: 800; line-height: 1; }
+.er-chip-erro.travado { background: #eef1f7; color: #3b4663; border-color: #cdd6ea; padding-right: 12px; }
+.er-quadro .dica { color: var(--mudo); font-size: 13px; }
+.er-acoes-registro { display: grid; gap: 10px; }
+.er-diario .barra-dia { display: block; height: 10px; border-radius: 6px; background: #f2c4bf; min-width: 2px; }
+.er-diario tr.baixa td { color: var(--mudo); }
+.er-diario .rotulo-baixa { display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 999px; background: #fff3d6; color: #8a5a00; font-size: 12px; font-weight: 700; }
+.er-regra dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 8px 0 0; }
+.er-regra dt { font-weight: 800; }
+.er-regra dd { margin: 0; color: var(--tinta); }
+@media (max-width: 720px) { .er-regra dl { grid-template-columns: 1fr; } .er-regra dd { margin-bottom: 6px; } }

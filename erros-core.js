@@ -21,7 +21,7 @@
     { id: 'outro', nome: 'Outro (descrever)' }
   ];
   const TIPO_NOME = Object.fromEntries(TIPOS.map((t) => [t.id, t.nome]));
-  const LIMITES = { linhasPedido: 400, errosPorLinha: 5, obs: 200, justificativa: 300, justificativaMin: 10, qtMax: 999999, registrosDia: 2500, ajustesDia: 1500, diasPainel: 366 };
+  const LIMITES = { linhasPedido: 400, errosPorLinha: 10, errosPorPedido: 50, obs: 200, justificativa: 300, justificativaMin: 10, qtMax: 999999, registrosDia: 2500, ajustesDia: 1500, diasPainel: 366 };
   // Metas padrão (o administrador ajusta; ver docs/erros-separacao-analise.md, seção "Metas adotadas", com a justificativa e as fontes).
   //   metaPedidos = % de pedidos com algum erro (verde até a meta); metaLinhas = % de linhas com erro (99,5% de acerto por linha);
   //   metaPecasPorMil = peças divergentes por 1.000 peças (1 por mil = 99,9% das peças certas); faixaAmarela = até quantas vezes a meta ainda é "atenção"
@@ -31,6 +31,7 @@
   // Primeira versão das metas (1% de pedidos com erro, sem meta própria de linhas e peças). Config gravada com exatamente isso e sem 'metasVersao' nunca foi escolha de ninguém:
   // passa ao padrão novo. Qualquer outro valor gravado é escolha do administrador e é mantido. Os registros de conferência nunca são tocados.
   const METAS_VERSAO = 2;
+  const DIA_BAIXA_AMOSTRA = 10; // dia em que o separador teve menos de 10 pedidos: 'dia de baixa amostra' (entra na média com aviso; o administrador pode ignorar)
   const PERIODO_CURTO_DIAS = 5; // menos de 5 dias com conferência no período: leitura apenas indicativa (aviso na tela)
 
   /* ---------- texto, datas, nomes ---------- */
@@ -165,7 +166,7 @@
   // erros: [{ tipo, qt, obs }]. Devolve { erros } normalizados ou { erro } (texto para a tela).
   function validarErrosDaLinha(lista, linha) {
     if (!Array.isArray(lista)) return { erro: 'Erros da linha ' + linha + ' em formato inválido.' };
-    if (lista.length > LIMITES.errosPorLinha) return { erro: 'No máximo ' + LIMITES.errosPorLinha + ' erros por linha (linha ' + linha + ').' };
+    if (lista.length > LIMITES.errosPorLinha) return { erro: 'A linha ' + linha + ' tem ' + lista.length + ' erros; o máximo é ' + LIMITES.errosPorLinha + ' por linha. Agrupe os erros parecidos ou descreva o restante na observação.' };
     const saida = [];
     for (const e of lista) {
       const tipo = e && TIPO_NOME[e.tipo] ? e.tipo : '';
@@ -190,6 +191,8 @@
       const v = validarErrosDaLinha(m.erros, n); if (v.erro) return v;
       saida.set(n, v.erros);
     }
+    const total = [...saida.values()].reduce((s, e) => s + e.length, 0);
+    if (total > LIMITES.errosPorPedido) return { erro: 'Este pedido tem ' + total + ' erros marcados; o máximo é ' + LIMITES.errosPorPedido + ' por pedido. Remova os que não forem necessários ou agrupe os parecidos (some as peças).' };
     return { marcadas: saida };
   }
 
@@ -225,17 +228,25 @@
     return Object.assign({}, registro, { linhas, resultado: total ? 'com_erros' : 'sem_erros', ajustes: lista.length, ultimoAjusteEm: lista[lista.length - 1].em });
   }
   // Ajuste: novo registro com justificativa; troca os erros das linhas informadas (lista vazia = nenhum erro naquela linha).
+  // Acréscimo (entrada.acrescimo): só ACRESCENTA erros ao que já foi registrado (nenhum erro existente muda ou some) e a justificativa é opcional.
+  const estende = (antes, depois) => depois.length > antes.length && antes.every((e, i) => JSON.stringify(e) === JSON.stringify(depois[i]));
   function validarAjuste(registro, entrada) {
-    const just = texto(entrada && entrada.justificativa, LIMITES.justificativa);
+    const acrescimo = Boolean(entrada && entrada.acrescimo);
+    let just = texto(entrada && entrada.justificativa, LIMITES.justificativa);
+    if (acrescimo && !just) just = 'Erro(s) acrescentado(s) depois da conclusão.';
     if (just.length < LIMITES.justificativaMin) return { erro: 'Explique o motivo do ajuste (pelo menos ' + LIMITES.justificativaMin + ' letras).' };
     const base = registro.linhas.map((l) => ({ n: l.n }));
     const v = validarMarcacoes(base, entrada && entrada.linhas); if (v.erro) return v;
     if (!v.marcadas.size) return { erro: 'Informe ao menos uma linha para ajustar.' };
-    const antes = new Map(registro.linhas.map((l) => [l.n, JSON.stringify(l.erros || [])]));
-    const mudou = [...v.marcadas].filter(([n, e]) => JSON.stringify(e) !== antes.get(n));
+    const antes = new Map(registro.linhas.map((l) => [l.n, l.erros || []]));
+    const mudou = [...v.marcadas].filter(([n, e]) => JSON.stringify(e) !== JSON.stringify(antes.get(n)));
     if (!mudou.length) return { erro: 'Nada mudou em relação ao registro atual.' };
-    const complemento = mudou.every(([n, e]) => (registro.linhas.find((l) => l.n === n).erros || []).length === 0 && e.length > 0);
-    return { justificativa: just, linhas: mudou.map(([n, erros]) => ({ n, erros })), tipo: complemento ? 'complemento' : 'retificacao' };
+    if (acrescimo && !mudou.every(([n, e]) => estende(antes.get(n), e))) return { erro: 'Ao acrescentar, os erros já registrados não podem mudar nem sair. Para corrigir ou remover um erro registrado, use o ajuste com justificativa.' };
+    const depois = new Map(antes); for (const [n, e] of mudou) depois.set(n, e);
+    const total = [...depois.values()].reduce((s, e) => s + e.length, 0);
+    if (total > LIMITES.errosPorPedido) return { erro: 'O pedido ficaria com ' + total + ' erros; o máximo é ' + LIMITES.errosPorPedido + ' por pedido. Fale com o administrador para os demais.' };
+    const complemento = mudou.every(([n, e]) => estende(antes.get(n), e));
+    return { justificativa: just, linhas: mudou.map(([n, erros]) => ({ n, erros })), tipo: complemento ? 'complemento' : 'retificacao', acrescimo };
   }
 
   /* ---------- estatística ---------- */
@@ -249,7 +260,7 @@
   }
 
   /* ---------- agregação ---------- */
-  const novoAgg = () => ({ pedidos: new Set(), pedidosErro: new Set(), linhas: 0, linhasErro: 0, pecas: 0, pecasDiv: 0, erros: 0, tipos: {}, dias: new Set() });
+  const novoAgg = () => ({ pedidos: new Set(), pedidosErro: new Set(), linhas: 0, linhasErro: 0, pecas: 0, pecasDiv: 0, pecasDivBruto: 0, erros: 0, tipos: {}, dias: new Set(), porDia: null });
   // chaveDe(registro, linha) -> chave (ou lista de chaves) do grupo. O pedido conta UMA vez em cada grupo em que tem linha.
   function agrupar(registros, chaveDe) {
     const mapa = new Map();
@@ -265,7 +276,7 @@
             a.pedidosErro.add(r.id); a.linhasErro++; a.erros += erros.length;
             // peças divergentes de uma linha nunca passam das peças da linha (evita taxa acima de 100% quando o erro é "a mais")
             const div = erros.reduce((s, e) => s + (Number(e.qt) || 0), 0);
-            a.pecasDiv += Math.min(div, Number(l.q) > 0 ? Number(l.q) : div);
+            a.pecasDiv += Math.min(div, Number(l.q) > 0 ? Number(l.q) : div); a.pecasDivBruto += div;
             for (const e of erros) a.tipos[e.tipo] = (a.tipos[e.tipo] || 0) + 1;
           }
         }
@@ -275,48 +286,82 @@
   }
 
   /* ---------- indicadores de um grupo ---------- */
-  function indicadores(a, cfg) {
-    const c = normalizarConfig(cfg);
+  const media = (l) => (l.length ? l.reduce((s, x) => s + x, 0) / l.length : null);
+  const mediana = (l) => { if (!l.length) return null; const o = l.slice().sort((x, y) => x - y), m = Math.floor(o.length / 2); return o.length % 2 ? o[m] : (o[m - 1] + o[m]) / 2; };
+  /* Regra de contagem (README): OCORRÊNCIA = cada erro lançado (vários por linha e por pedido); LINHA COM ERRO = linha distinta com 1 ou mais ocorrências; PEDIDO COM ERRO = pedido distinto
+   * com 1 ou mais ocorrências. Peças divergentes somam todas as ocorrências, limitadas às peças da linha só na TAXA (nunca passa de 100%).
+   * Quando o grupo traz `porDia` (medição pelo universo do SC9), as taxas são a MÉDIA DAS TAXAS DIÁRIAS dos dias com produção (cada dia pesa igual); o agregado do período
+   * fica em `total` como informação secundária. opc.ignorarBaixa = deixa de fora da média os dias com menos de DIA_BAIXA_AMOSTRA pedidos do grupo. */
+  function indicadores(a, cfg, opc) {
+    const c = normalizarConfig(cfg), o = opc || {};
     const n = a.pedidos.size, pe = a.pedidosErro.size, lin = a.linhas, le = a.linhasErro, pec = a.pecas, pd = a.pecasDiv;
-    const taxaPedidos = n ? pe / n : null, taxaLinhas = lin ? le / lin : null, taxaPecas = pec ? pd / pec : null;
+    const totTaxaPedidos = n ? pe / n : null, totTaxaLinhas = lin ? le / lin : null, totTaxaPecas = pec ? pd / pec : null;
     const soma = c.pesos.pedidos + c.pesos.linhas + c.pesos.pecas;
     const w = { pedidos: c.pesos.pedidos / soma, linhas: c.pesos.linhas / soma, pecas: c.pesos.pecas / soma };
     const icP = wilson(pe, n), icL = wilson(le, lin);
     // peças: os erros se agrupam por linha, então a incerteza é medida com as LINHAS como unidade (não as peças): fica mais larga e mais honesta
-    const icC = taxaPecas == null || !lin ? null : wilson(taxaPecas * lin, lin);
-    let indiceErro = null, indiceQualidade = null, icIndice = null;
-    if (n) {
-      indiceErro = w.pedidos * taxaPedidos + w.linhas * taxaLinhas + w.pecas * (taxaPecas || 0);
+    const icC = totTaxaPecas == null || !lin ? null : wilson(totTaxaPecas * lin, lin);
+    const meta = c.metaPedidos / 100, metaLin = c.metaLinhas / 100, metaPec = c.metaPecasPorMil / 1000;
+    const metaIndiceErro = w.pedidos * meta + w.linhas * metaLin + w.pecas * metaPec;
+    // Semáforo: verde até a meta, amarelo até `faixaAmarela` vezes a meta, vermelho acima. Cada taxa tem o seu e o PRINCIPAL é o do índice composto
+    // (meta do índice = média ponderada das três metas, com os mesmos pesos). Amostra pequena (menos de `amostraMinima` pedidos): sem semáforo.
+    const luzDe = (taxa, m, pequena) => (pequena || taxa == null ? 'insuficiente' : taxa <= m + 1e-12 ? 'verde' : taxa <= m * c.faixaAmarela + 1e-12 ? 'amarelo' : 'vermelho');
+    // taxas que valem: no agregado (grupos antigos) ou a média diária (grupos com `porDia`)
+    let taxaPedidos = totTaxaPedidos, taxaLinhas = totTaxaLinhas, taxaPecas = totTaxaPecas, indiceErro = null, base = null, porDia = null, diaInfo = null;
+    let nAmostra = n;
+    if (a.porDia && a.porDia.size) {
+      porDia = [...a.porDia.entries()].sort((x, y) => (x[0] < y[0] ? -1 : 1)).map(([dia, x]) => {
+        const dn = x.pedidos.size, dpe = x.pedidosErro.size, dl = x.linhas, dle = x.linhasErro, dpc = x.pecas, dpd = x.pecasDiv;
+        const tp = dn ? dpe / dn : null, tl = dl ? dle / dl : null, tc = dpc ? dpd / dpc : null;
+        const ie = dn ? w.pedidos * tp + w.linhas * tl + w.pecas * (tc || 0) : null;
+        const baixa = dn < DIA_BAIXA_AMOSTRA;
+        return { dia, pedidos: dn, pedidosComErro: dpe, linhas: dl, linhasComErro: dle, pecas: arred(dpc, 2), pecasDivergentes: arred(dpd, 2), pecasDivergentesBrutas: arred(x.pecasDivBruto, 2), erros: x.erros,
+          taxaPedidos: tp, taxaLinhas: tl, taxaPecas: tc, pecasPorMil: dpc ? arred((dpd / dpc) * 1000, 2) : null, icPedidos: wilson(dpe, dn), indiceErro: ie == null ? null : arred(ie),
+          baixaAmostra: baixa, semaforo: baixa ? 'insuficiente' : luzDe(ie, metaIndiceErro, false), semaforoPedidos: baixa ? 'insuficiente' : luzDe(tp, meta, false) };
+      });
+      const usados = porDia.filter((d) => d.pedidos > 0 && !(o.ignorarBaixa && d.baixaAmostra));
+      taxaPedidos = media(usados.map((d) => d.taxaPedidos)); taxaLinhas = media(usados.map((d) => d.taxaLinhas)); taxaPecas = media(usados.map((d) => d.taxaPecas || 0));
+      indiceErro = media(usados.map((d) => d.indiceErro));
+      nAmostra = usados.reduce((s, d) => s + d.pedidos, 0);
+      const ordenados = usados.map((d) => d.taxaPedidos);
+      const pior = usados.slice().sort((x, y) => (y.taxaPedidos - x.taxaPedidos) || (x.dia < y.dia ? -1 : 1))[0] || null;
+      diaInfo = { dias: usados.length, diasComProducao: porDia.length, diasBaixaAmostra: porDia.filter((d) => d.baixaAmostra).length, diasIgnorados: porDia.length - usados.length, ignorouBaixa: Boolean(o.ignorarBaixa),
+        medianaTaxaPedidos: mediana(ordenados) == null ? null : arred(mediana(ordenados)), piorDia: pior ? { dia: pior.dia, taxaPedidos: pior.taxaPedidos, pedidos: pior.pedidos, pedidosComErro: pior.pedidosComErro } : null, baixaAmostraMinima: DIA_BAIXA_AMOSTRA };
+      base = 'media_diaria';
+    } else if (n) indiceErro = w.pedidos * totTaxaPedidos + w.linhas * totTaxaLinhas + w.pecas * (totTaxaPecas || 0);
+    let indiceQualidade = null, icIndice = null;
+    if (indiceErro != null) {
       indiceQualidade = arred(100 * (1 - indiceErro), 2);
       if (icP && icL && icC) {
         const hi = w.pedidos * icP.hi + w.linhas * icL.hi + w.pecas * icC.hi, lo = w.pedidos * icP.lo + w.linhas * icL.lo + w.pecas * icC.lo;
         icIndice = { lo: arred(100 * (1 - hi), 2), hi: arred(100 * (1 - lo), 2) };
       }
     }
-    const amostraPequena = n < c.amostraMinima;
-    const meta = c.metaPedidos / 100;
-    // Semáforo: verde até a meta, amarelo até `faixaAmarela` vezes a meta, vermelho acima. Cada taxa tem o seu e o PRINCIPAL é o do índice composto
-    // (meta do índice = média ponderada das três metas, com os mesmos pesos). Amostra pequena (menos de `amostraMinima` pedidos): sem semáforo.
-    const metaLin = c.metaLinhas / 100, metaPec = c.metaPecasPorMil / 1000;
-    const metaIndiceErro = w.pedidos * meta + w.linhas * metaLin + w.pecas * metaPec;
-    const luz = (taxa, m) => (amostraPequena || taxa == null ? 'insuficiente' : taxa <= m + 1e-12 ? 'verde' : taxa <= m * c.faixaAmarela + 1e-12 ? 'amarelo' : 'vermelho');
+    const amostraPequena = nAmostra < c.amostraMinima;
+    const luz = (taxa, m) => luzDe(taxa, m, amostraPequena);
     const semaforos = { pedidos: luz(taxaPedidos, meta), linhas: luz(taxaLinhas, metaLin), pecas: luz(taxaPecas, metaPec), indice: luz(indiceErro, metaIndiceErro) };
     const semaforo = semaforos.indice;
     // conclusivo: mesmo no melhor caso do intervalo de confiança (limite inferior do erro do índice) a meta continua sendo ultrapassada
     const conclusivo = semaforo !== 'verde' && semaforo !== 'insuficiente' && Boolean(icIndice) && (1 - icIndice.hi / 100) > metaIndiceErro;
-    return {
-      pedidos: n, pedidosComErro: pe, pedidosPerfeitos: n - pe, linhas: lin, linhasComErro: le, pecas: arred(pec, 2), pecasDivergentes: arred(pd, 2), erros: a.erros,
-      taxaPedidos, taxaLinhas, taxaPecas, pecasPorMil: pec ? arred((pd / pec) * 1000, 2) : null,
+    const dias = a.dias && a.dias.size ? a.dias.size : null;
+    const r = {
+      pedidos: n, pedidosComErro: pe, pedidosPerfeitos: n - pe, linhas: lin, linhasComErro: le, pecas: arred(pec, 2), pecasDivergentes: arred(pd, 2), pecasDivergentesBrutas: arred(a.pecasDivBruto || 0, 2), erros: a.erros, ocorrencias: a.erros,
+      taxaPedidos, taxaLinhas, taxaPecas, pecasPorMil: taxaPecas == null ? null : arred(taxaPecas * 1000, 2),
       acuracia: taxaLinhas == null ? null : arred(1 - taxaLinhas), pedidosPerfeitosPct: taxaPedidos == null ? null : arred(1 - taxaPedidos),
-      errosPor100Pedidos: n ? arred((a.erros / n) * 100, 2) : null,
-      diasTrabalhados: a.dias ? a.dias.size : null,
-      mediaPedidosDia: a.dias && a.dias.size ? arred(n / a.dias.size, 2) : null, mediaPedidosComErroDia: a.dias && a.dias.size ? arred(pe / a.dias.size, 2) : null,
-      mediaLinhasDia: a.dias && a.dias.size ? arred(lin / a.dias.size, 1) : null, mediaPecasDia: a.dias && a.dias.size ? arred(pec / a.dias.size, 0) : null, mediaErrosDia: a.dias && a.dias.size ? arred(a.erros / a.dias.size, 2) : null,
+      errosPor100Pedidos: n ? arred((a.erros / n) * 100, 2) : null, ocorrenciasPorLinhaComErro: le ? arred(a.erros / le, 2) : null,
+      diasTrabalhados: dias,
+      mediaPedidosDia: dias ? arred(n / dias, 2) : null, mediaPedidosComErroDia: dias ? arred(pe / dias, 2) : null,
+      mediaLinhasDia: dias ? arred(lin / dias, 1) : null, mediaPecasDia: dias ? arred(pec / dias, 0) : null, mediaErrosDia: dias ? arred(a.erros / dias, 2) : null,
       icPedidos: icP, icLinhas: icL, icPecas: icC,
       indiceErro: indiceErro == null ? null : arred(indiceErro), indiceQualidade, icIndice,
       amostraPequena, amostraMinima: c.amostraMinima, semaforo, semaforos, conclusivo, metaPedidos: c.metaPedidos, metaLinhas: c.metaLinhas, metaPecasPorMil: c.metaPecasPorMil, faixaAmarela: c.faixaAmarela,
       metaIndiceErro: arred(metaIndiceErro), metaIndiceQualidade: arred(100 * (1 - metaIndiceErro), 2), limiteIndiceQualidadeAmarelo: arred(100 * (1 - metaIndiceErro * c.faixaAmarela), 2)
     };
+    if (base) {
+      r.base = base; r.pedidosConsiderados = nAmostra; r.porDia = porDia; r.diaInfo = diaInfo;
+      r.total = { pedidos: n, pedidosComErro: pe, taxaPedidos: totTaxaPedidos, linhas: lin, linhasComErro: le, taxaLinhas: totTaxaLinhas, pecas: arred(pec, 2), pecasDivergentes: arred(pd, 2), taxaPecas: totTaxaPecas, pecasPorMil: pec ? arred((pd / pec) * 1000, 2) : null, ocorrencias: a.erros };
+    }
+    return r;
   }
   const comNome = (obj, nome, chave) => Object.assign({ chave, nome }, obj);
 
@@ -514,7 +559,7 @@
     let b = cacheConf.get(snapshot); if (b) return b;
     const bloq = pedidosBloqueados(snapshot), lista = [], porPedido = new Map();
     for (const [pedido, itens] of indiceDeLinhas(snapshot)) {
-      const linhas = itens.map((it, i) => ({ n: i + 1, a: texto(it.armazem, 20), sk: chavePessoa(it.separador), s: nomePessoa(it.separador), ck: chavePessoa(it.conferente), cn: nomePessoa(it.conferente), q: Math.max(0, Number(it.qt) || 0), p: texto(it.produto, 40), l: texto(it.lote, 40) }));
+      const linhas = itens.map((it, i) => ({ n: i + 1, a: texto(it.armazem, 20), sk: chavePessoa(it.separador), s: nomePessoa(it.separador), ck: chavePessoa(it.conferente), cn: nomePessoa(it.conferente), q: Math.max(0, Number(it.qt) || 0), p: texto(it.produto, 40), l: texto(it.lote, 40), dp: diaSP(it.pickEnd) }));
       const confEnds = itens.map((it) => iso(it.confEnd)).filter(Boolean).sort(), picks = itens.map((it) => iso(it.pickEnd)).filter(Boolean).sort();
       const e = { pedido, bloqueado: bloq.has(pedido), conferidoSC9: itens.every(linhaConferida), diaConf: confEnds.length ? diaSP(confEnds[confEnds.length - 1]) : '', diaPick: picks.length ? diaSP(picks[picks.length - 1]) : '', linhas };
       lista.push(e); porPedido.set(pedido, e);
@@ -561,25 +606,31 @@
         if (ff.sk != null && ul.sk !== ff.sk) continue;
         if (ff.ck != null && ul.ck !== ff.ck) continue;
         const m = porN.get(ul.n);
-        plano.push({ pedido: e.pedido, id: reg ? reg.id : '', dia: e.dia, a: ul.a, sk: ul.sk, s: ul.s, ck: ul.ck, cn: ul.cn, q: ul.q, p: ul.p, l: ul.l, d: m ? m.d : '', n: ul.n, erros: m ? m.erros : [] });
+        plano.push({ pedido: e.pedido, id: reg ? reg.id : '', dia: ul.dp || e.dia, semDataSep: !ul.dp, diaConf: e.dia, a: ul.a, sk: ul.sk, s: ul.s, ck: ul.ck, cn: ul.cn, q: ul.q, p: ul.p, l: ul.l, d: m ? m.d : '', n: ul.n, erros: m ? m.erros : [] });
       }
     }
     return { plano, naoLocalizados, casados };
+  }
+  // O dia de cada linha é o dia em que o separador separou (fim do pick no SC9; sem ele, o dia da conferência). Cada grupo guarda também o seu detalhe por dia (`porDia`).
+  function somarLinha(a, l) {
+    const erros = l.erros || [];
+    a.pedidos.add(l.pedido); a.linhas++; a.pecas += Number(l.q) || 0; a.dias.add(l.dia);
+    if (erros.length) {
+      a.pedidosErro.add(l.pedido); a.linhasErro++; a.erros += erros.length;
+      const div = erros.reduce((s, e) => s + (Number(e.qt) || 0), 0);
+      a.pecasDiv += Math.min(div, Number(l.q) > 0 ? Number(l.q) : div); a.pecasDivBruto += div;
+      for (const e of erros) a.tipos[e.tipo] = (a.tipos[e.tipo] || 0) + 1;
+    }
   }
   function agruparPlano(plano, chaveDe) {
     const mapa = new Map();
     for (const l of plano) {
       for (const k of [].concat(chaveDe(l))) {
         if (k == null) continue;
-        let a = mapa.get(k); if (!a) mapa.set(k, a = novoAgg());
-        const erros = l.erros || [];
-        a.pedidos.add(l.pedido); a.linhas++; a.pecas += Number(l.q) || 0; a.dias.add(l.dia);
-        if (erros.length) {
-          a.pedidosErro.add(l.pedido); a.linhasErro++; a.erros += erros.length;
-          const div = erros.reduce((s, e) => s + (Number(e.qt) || 0), 0);
-          a.pecasDiv += Math.min(div, Number(l.q) > 0 ? Number(l.q) : div);
-          for (const e of erros) a.tipos[e.tipo] = (a.tipos[e.tipo] || 0) + 1;
-        }
+        let a = mapa.get(k); if (!a) { mapa.set(k, a = novoAgg()); a.porDia = new Map(); }
+        somarLinha(a, l);
+        let d = a.porDia.get(l.dia); if (!d) a.porDia.set(l.dia, d = novoAgg());
+        somarLinha(d, l);
       }
     }
     return mapa;
@@ -594,7 +645,7 @@
     const jan = { ult7: [somaDias(ate, -6), ate], ult30: [somaDias(ate, -29), ate], ant30: [somaDias(ate, -59), somaDias(ate, -30)] };
     const por = (par) => agruparPlano(plano.filter((l) => noIntervalo(l.dia, par[0], par[1])), chaveDe);
     const m7 = por(jan.ult7), m30 = por(jan.ult30), a30 = por(jan.ant30), chaves = new Set([...m7.keys(), ...m30.keys(), ...a30.keys()]), saida = new Map();
-    const resumo = (a) => (a ? { pedidos: a.pedidos.size, comErro: a.pedidosErro.size, taxa: a.pedidos.size ? arred(a.pedidosErro.size / a.pedidos.size) : null } : { pedidos: 0, comErro: 0, taxa: null });
+    const resumo = (a) => { if (!a) return { pedidos: 0, comErro: 0, taxa: null }; const dd = a.porDia ? [...a.porDia.values()].filter((x) => x.pedidos.size).map((x) => x.pedidosErro.size / x.pedidos.size) : null; return { pedidos: a.pedidos.size, comErro: a.pedidosErro.size, taxa: dd ? (dd.length ? arred(dd.reduce((s, x) => s + x, 0) / dd.length) : null) : a.pedidos.size ? arred(a.pedidosErro.size / a.pedidos.size) : null }; };
     for (const k of chaves) {
       const t = { ult7: resumo(m7.get(k)), ult30: resumo(m30.get(k)), ant30: resumo(a30.get(k)), direcao: 'sem_base' };
       if (t.ult30.pedidos >= c.amostraMinima && t.ant30.pedidos >= c.amostraMinima) { const d = t.ult30.taxa - t.ant30.taxa; t.direcao = d <= -0.005 ? 'melhorando' : d >= 0.005 ? 'piorando' : 'estavel'; }
@@ -616,6 +667,12 @@
     if (tipo === 'separador') base = 'Separou ' + pl(n, 'pedido', 'pedidos') + (pe ? ' e teve ' + pe + ' com erro' : ' e nenhum teve erro') + ' (' + pctTxt(ind.taxaPedidos) + ')';
     else if (tipo === 'conferente') base = 'Conferiu ' + pl(n, 'pedido', 'pedidos') + (pe ? ' e ' + pl(pe, 'teve erro lançado', 'tiveram erro lançado') : ' e nenhum teve erro lançado') + ' (' + pctTxt(ind.taxaPedidos) + ')';
     else base = pl(n, 'pedido conferido', 'pedidos conferidos') + (pe ? ', ' + pe + ' com erro' : ', nenhum com erro') + ' (' + pctTxt(ind.taxaPedidos) + ')';
+    if (ind.base === 'media_diaria' && ind.diaInfo && ind.diaInfo.dias > 1 && ind.total) {
+      const dd = ind.diaInfo.dias + ' dias';
+      if (tipo === 'separador') base = 'Separou ' + pl(n, 'pedido', 'pedidos') + ' em ' + dd + ': média diária de ' + pctTxt(ind.taxaPedidos) + ' de pedidos com erro (total do período: ' + pe + ' de ' + n + ', ' + pctTxt(ind.total.taxaPedidos) + ')';
+      else if (tipo === 'conferente') base = 'Conferiu ' + pl(n, 'pedido', 'pedidos') + ' em ' + dd + ': média diária de ' + pctTxt(ind.taxaPedidos) + ' com erro lançado (total do período: ' + pe + ' de ' + n + ')';
+      else base = pl(n, 'pedido conferido', 'pedidos conferidos') + ' em ' + dd + ': média diária de ' + pctTxt(ind.taxaPedidos) + ' com erro (total do período: ' + pe + ' de ' + n + ', ' + pctTxt(ind.total.taxaPedidos) + ')';
+    }
     if (ind.amostraPequena) return base + '. Amostra pequena (menos de ' + ind.amostraMinima + ' pedidos): não concluir.';
     const st = (l) => (l === 'verde' ? 'dentro da meta' : l === 'amarelo' ? 'acima da meta' : 'bem acima da meta');
     const sp = ind.semaforos ? ind.semaforos.pedidos : ind.semaforo;
@@ -630,7 +687,7 @@
       chave, nome, pedidos: ind.pedidos, pedidosComErro: ind.pedidosComErro, taxaPedidos: ind.taxaPedidos, icPedidos: ind.icPedidos, intervalo: intervaloTexto(ind.icPedidos),
       linhas: ind.linhas, linhasComErro: ind.linhasComErro, taxaLinhas: ind.taxaLinhas, pecas: ind.pecas, pecasDivergentes: ind.pecasDivergentes, pecasPorMil: ind.pecasPorMil,
       acuracia: ind.acuracia, indiceQualidade: ind.indiceQualidade, semaforo: ind.semaforo, amostraPequena: ind.amostraPequena, conclusivo: ind.conclusivo,
-      difEquipePP: dif, diasTrabalhados: ind.diasTrabalhados, mediaPedidosDia: ind.mediaPedidosDia, mediaErrosDia: ind.mediaErrosDia, leitura: leituraDe(ind, tipo)
+      difEquipePP: dif, ocorrencias: ind.ocorrencias, pecasDivergentesBrutas: ind.pecasDivergentesBrutas, base: ind.base || 'agregado', total: ind.total || null, porDia: ind.porDia || null, diaInfo: ind.diaInfo || null, pedidosConsiderados: ind.pedidosConsiderados == null ? ind.pedidos : ind.pedidosConsiderados, diasTrabalhados: ind.diasTrabalhados, mediaPedidosDia: ind.mediaPedidosDia, mediaErrosDia: ind.mediaErrosDia, leitura: leituraDe(ind, tipo)
     }, extra || {});
   }
   // modo: 'posicao' (índice; para períodos, cronológico) | 'taxa' (maior taxa de pedidos) | 'erros' (mais pedidos com erro) | 'pedidos' (mais pedidos). Amostra pequena sempre depois (separador e conferente).
@@ -654,21 +711,26 @@
     const filtro = { armazem: f.armazem || '', sk: f.sk == null ? null : String(f.sk), ck: f.conferente ? String(f.conferente) : null };
     const inicio = somaDias(ate, -59) < de ? somaDias(ate, -59) : de;
     const sc9 = entrada.sc9 || null;
-    const uni = universoConferidos(sc9, entrada.saidas, inicio, ate);
+    const opc = { ignorarBaixa: Boolean(f.ignorarBaixa) };
+    // O dia de cada linha é o dia em que o separador separou. O pedido pode ser conferido DEPOIS desse dia (no dia seguinte): por isso a conferência é procurada
+    // de 10 dias antes do início até hoje, e depois só ficam as linhas separadas dentro do período.
+    const uni = universoConferidos(sc9, entrada.saidas, somaDias(inicio, -10), '9999-12-31');
     // registros por pedido (um por pedido; o mais antigo manda se houver duplicidade antiga)
     const regPorPedido = new Map();
     for (const r of entrada.registros) if (r && r.pedido && !regPorPedido.has(r.pedido)) regPorPedido.set(r.pedido, r);
     const todosPlano = linhasDoUniverso(uni.entradas, regPorPedido, filtro);
     const plano = todosPlano.plano, noPeriodo = plano.filter((l) => l.dia >= de && l.dia <= ate);
     const geralAgg = agruparPlano(noPeriodo, () => 'geral').get('geral') || novoAgg();
-    const geral = indicadores(geralAgg, cfg);
+    const geral = indicadores(geralAgg, cfg, opc);
     geral.diasComConferencia = geralAgg.dias.size; geral.periodoCurto = geral.diasComConferencia < PERIODO_CURTO_DIAS; geral.periodoCurtoDias = PERIODO_CURTO_DIAS;
     const tendG = tendenciaPlano(plano, ate, () => 'geral', cfg).get('geral') || null; if (tendG) geral.tendencia = tendG;
 
     // qualidade do dado (no lugar da antiga "cobertura"): o que NÃO conseguiu entrar na conta
-    const universoPeriodo = uni.entradas.filter((e) => e.dia >= de && e.dia <= ate);
+    const diaDaLinha = (e, l) => l.dp || e.dia;
+    const universoPeriodo = uni.entradas.filter((e) => e.linhas.some((l) => diaDaLinha(e, l) >= de && diaDaLinha(e, l) <= ate));
     const semSepPedidos = universoPeriodo.filter((e) => e.linhas.some((l) => !l.sk) && (!filtro.armazem || e.linhas.some((l) => l.a === filtro.armazem))).length;
     const semSepLinhas = noPeriodo.filter((l) => !l.sk).length;
+    const semDataSepLinhas = noPeriodo.filter((l) => l.semDataSep).length, semDataSepPedidos = new Set(noPeriodo.filter((l) => l.semDataSep).map((l) => l.pedido)).size;
     const semConfPedidos = universoPeriodo.filter((e) => e.linhas.some((l) => !l.ck)).length;
     const noUniverso = new Set(); for (const e of uni.entradas) noUniverso.add(e.pedido);
     const pendentes = []; let informativoSemErro = 0;
@@ -691,13 +753,14 @@
     const errosPendentes = pendentes.reduce((s, x) => s + x.erros, 0);
     const qualidadeDado = {
       semBase: !sc9, pedidosConferidosSC9: geral.pedidos,
-      pedidosViaSaida: uni.entradas.filter((e) => e.fonte === 'saida' && e.dia >= de && e.dia <= ate).length,
+      pedidosViaSaida: universoPeriodo.filter((e) => e.fonte === 'saida').length,
+      linhasSemDataSeparacao: semDataSepLinhas, pedidosSemDataSeparacao: semDataSepPedidos,
       conferidosSemSeparador: semSepPedidos, linhasSemSeparador: semSepLinhas, conferidosSemConferente: semConfPedidos,
       conferidosSemData: uni.qual.semData, bloqueadosFora: uni.qual.bloqueadosFora,
       errosForaDoSC9: errosPendentes, pedidosComErroForaDoSC9: new Set(pendentes.map((x) => x.pedido)).size,
       pendencias: pendentes.slice(0, 50), pendenciasTotal: pendentes.length,
       registrosSemErroAntigos: informativoSemErro,
-      alerta: !sc9 || errosPendentes > 0 || (geral.pedidos > 0 && semSepPedidos / geral.pedidos > 0.2)
+      alerta: !sc9 || errosPendentes > 0 || semDataSepLinhas > 0 || (geral.pedidos > 0 && semSepPedidos / geral.pedidos > 0.2)
     };
     geral.qualidadeDado = qualidadeDado;
 
@@ -705,12 +768,15 @@
     const nomes = new Map();
     for (const e of uni.entradas) for (const l of e.linhas) if (!nomes.has(l.sk)) nomes.set(l.sk, l.s || SEM_SEP.nome);
     const porSep = agruparPlano(noPeriodo, (l) => l.sk), tendSep = tendenciaPlano(plano, ate, (l) => l.sk, cfg);
-    const separadores = [...porSep.entries()].map(([k, a]) => comNome(Object.assign(indicadores(a, cfg), { tendencia: tendSep.get(k) || null, tipos: a.tipos }), k === '' ? SEM_SEP.nome : (nomes.get(k) || k), k));
+    const separadores = [...porSep.entries()].map(([k, a]) => comNome(Object.assign(indicadores(a, cfg, opc), { tendencia: tendSep.get(k) || null, tipos: a.tipos }), k === '' ? SEM_SEP.nome : (nomes.get(k) || k), k));
     const elegivel = (s) => s.chave !== '' && !s.amostraPequena;
     const ordem = (a, b) => (a.indiceQualidade === b.indiceQualidade ? (a.taxaPedidos - b.taxaPedidos) || (b.pedidos - a.pedidos) : b.indiceQualidade - a.indiceQualidade);
     const ranque = separadores.filter(elegivel).sort(ordem); ranque.forEach((s, i) => { s.posicao = i + 1; });
     const demais = separadores.filter((s) => !elegivel(s)).sort((a, b) => b.pedidos - a.pedidos || a.nome.localeCompare(b.nome, 'pt-BR'));
     demais.forEach((s) => { s.posicao = null; s.motivoSemRank = s.chave === '' ? 'Linhas sem separador identificado no SC9: não entram no ranking.' : 'Amostra insuficiente (menos de ' + cfg.amostraMinima + ' pedidos conferidos).'; });
+
+    // média das médias: média das médias diárias de cada separador identificado (cada separador pesa igual)
+    { const md = separadores.filter((x) => x.chave !== '' && x.taxaPedidos != null); geral.mediaDosSeparadores = md.length ? { separadores: md.length, taxaPedidos: arred(media(md.map((x) => x.taxaPedidos))), taxaLinhas: arred(media(md.map((x) => x.taxaLinhas || 0))) } : null; }
 
     // conferentes (o conferente do SC9): quanto cada um conferiu e quantos erros foram lançados nos pedidos que ele conferiu
     const nomeConf = new Map(); for (const e of uni.entradas) for (const l of e.linhas) if (!nomeConf.has(l.ck)) nomeConf.set(l.ck, l.cn || 'Conferente não identificado');
@@ -718,20 +784,20 @@
     const conferentes = [...porConf.entries()].map(([k, a]) => ({ usuario: k, nome: k === '' ? 'Conferente não identificado' : (nomeConf.get(k) || k), pedidos: a.pedidos.size, pedidosComErro: a.pedidosErro.size, linhas: a.linhas, pecas: arred(a.pecas, 2), errosEncontrados: a.erros, taxaPedidos: a.pedidos.size ? arred(a.pedidosErro.size / a.pedidos.size) : null,
       diasTrabalhados: a.dias.size, mediaPedidosDia: a.dias.size ? arred(a.pedidos.size / a.dias.size, 2) : null, mediaErrosDia: a.dias.size ? arred(a.erros / a.dias.size, 2) : null })).sort((a, b) => b.pedidos - a.pedidos || a.nome.localeCompare(b.nome, 'pt-BR'));
 
-    const periodo = (chave) => [...agruparPlano(noPeriodo, (l) => chave(l.dia)).entries()].map(([k, a]) => Object.assign({ periodo: k }, indicadores(a, cfg))).sort((a, b) => (a.periodo < b.periodo ? -1 : 1))
+    const periodo = (chave) => [...agruparPlano(noPeriodo, (l) => chave(l.dia)).entries()].map(([k, a]) => Object.assign({ periodo: k }, indicadores(a, cfg, opc))).sort((a, b) => (a.periodo < b.periodo ? -1 : 1))
       .map((x) => ({ periodo: x.periodo, pedidos: x.pedidos, pedidosComErro: x.pedidosComErro, linhas: x.linhas, linhasComErro: x.linhasComErro, pecas: x.pecas, pecasDivergentes: x.pecasDivergentes, erros: x.erros, taxaPedidos: x.taxaPedidos, taxaLinhas: x.taxaLinhas, pecasPorMil: x.pecasPorMil, icPedidos: x.icPedidos, amostraPequena: x.amostraPequena }));
-    const compPeriodo = (mapa, nomeDe) => [...mapa.entries()].map(([k, a]) => linhaComparativa(k, nomeDe(k), indicadores(a, cfg), geral, 'periodo')).sort((a, b) => (a.chave < b.chave ? -1 : 1));
+    const compPeriodo = (mapa, nomeDe) => [...mapa.entries()].map(([k, a]) => linhaComparativa(k, nomeDe(k), indicadores(a, cfg, opc), geral, 'periodo')).sort((a, b) => (a.chave < b.chave ? -1 : 1));
     const comparativo = {
-      equipe: { pedidos: geral.pedidos, pedidosComErro: geral.pedidosComErro, taxaPedidos: geral.taxaPedidos, taxaLinhas: geral.taxaLinhas, pecasPorMil: geral.pecasPorMil, indiceQualidade: geral.indiceQualidade, diasTrabalhados: geral.diasTrabalhados, mediaPedidosDia: geral.mediaPedidosDia, mediaErrosDia: geral.mediaErrosDia, metaPedidos: cfg.metaPedidos },
+      equipe: { base: geral.base, total: geral.total, porDia: geral.porDia, diaInfo: geral.diaInfo, mediaDosSeparadores: geral.mediaDosSeparadores, ocorrencias: geral.ocorrencias, pedidos: geral.pedidos, pedidosComErro: geral.pedidosComErro, taxaPedidos: geral.taxaPedidos, taxaLinhas: geral.taxaLinhas, pecasPorMil: geral.pecasPorMil, indiceQualidade: geral.indiceQualidade, diasTrabalhados: geral.diasTrabalhados, mediaPedidosDia: geral.mediaPedidosDia, mediaErrosDia: geral.mediaErrosDia, metaPedidos: cfg.metaPedidos },
       separadores: ranque.concat(demais).map((x) => linhaComparativa(x.chave, x.nome, x, geral, 'separador', { posicao: x.posicao, motivoSemRank: x.motivoSemRank || '' })),
-      conferentes: [...porConf.entries()].map(([k, a]) => linhaComparativa(k, k === '' ? 'Conferente não identificado' : (nomeConf.get(k) || k), indicadores(a, cfg), geral, 'conferente')),
+      conferentes: [...porConf.entries()].map(([k, a]) => linhaComparativa(k, k === '' ? 'Conferente não identificado' : (nomeConf.get(k) || k), indicadores(a, cfg, opc), geral, 'conferente')),
       dia: compPeriodo(agruparPlano(noPeriodo, (l) => l.dia), (k) => k),
       semana: compPeriodo(agruparPlano(noPeriodo, (l) => semanaDe(l.dia)), (k) => k),
       mes: compPeriodo(agruparPlano(noPeriodo, (l) => mesDe(l.dia)), (k) => k)
     };
     return {
-      definicao: 'universo_sc9', comparativo, periodo: { de, ate }, filtros: { armazem: filtro.armazem, sk: filtro.sk, conferente: f.conferente || '' },
-      config: { metaPedidos: cfg.metaPedidos, metaLinhas: cfg.metaLinhas, metaPecasPorMil: cfg.metaPecasPorMil, faixaAmarela: cfg.faixaAmarela, pesos: cfg.pesos, amostraMinima: cfg.amostraMinima, versao: cfg.versao },
+      definicao: 'universo_sc9', comparativo, periodo: { de, ate }, filtros: { armazem: filtro.armazem, sk: filtro.sk, conferente: f.conferente || '', ignorarBaixa: opc.ignorarBaixa },
+      config: { diaBaixaAmostra: DIA_BAIXA_AMOSTRA, metaPedidos: cfg.metaPedidos, metaLinhas: cfg.metaLinhas, metaPecasPorMil: cfg.metaPecasPorMil, faixaAmarela: cfg.faixaAmarela, pesos: cfg.pesos, amostraMinima: cfg.amostraMinima, versao: cfg.versao },
       geral, separadores: ranque.concat(demais), conferentes, tipos: paretoPlano(noPeriodo, 'tipo', 10),
       porDia: periodo(chaveDia), porSemana: periodo(semanaDe), porMes: periodo(mesDe),
       pareto: { produtos: paretoPlano(noPeriodo, 'produto', 10), lotes: paretoPlano(noPeriodo, 'lote', 10) },
@@ -745,7 +811,7 @@
   }
 
   return {
-    TIPOS, TIPO_NOME, LIMITES, CONFIG_PADRAO, METAS_VERSAO, PERIODO_CURTO_DIAS, SEM_SEP, FUSO,
+    TIPOS, TIPO_NOME, LIMITES, DIA_BAIXA_AMOSTRA, CONFIG_PADRAO, METAS_VERSAO, PERIODO_CURTO_DIAS, SEM_SEP, FUSO,
     texto, normalizarPedido, chavePessoa, nomePessoa, diaSP, somaDias, semanaDe, mesDe, diasEntre, DIA_RE,
     normalizarConfig, validarConfig,
     montarPedido, validarErrosDaLinha, validarMarcacoes, montarRegistro, efetivo, validarAjuste,
