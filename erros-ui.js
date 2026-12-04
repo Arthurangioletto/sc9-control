@@ -470,11 +470,19 @@
   }
   function cartoesTopo(d) {
     const g = d.geral, sm = SEMAFORO[g.semaforo];
-    return h('div', { class: 'er-kpis', 'aria-label': 'Resumo do período' },
-      kpi('Pedidos conferidos no período (SC9)', int(g.pedidos), int(g.linhas) + ' linhas · ' + int(g.pecas) + ' peças'),
-      kpi('Total do período: pedidos com erro', int(g.pedidosComErro), int(g.erros) + (g.erros === 1 ? ' ocorrência' : ' ocorrências') + ' em ' + int(g.linhasComErro) + (g.linhasComErro === 1 ? ' linha' : ' linhas') + ' · informação secundária' + (g.total ? ' (' + pct(g.total.taxaPedidos) + ' no agregado)' : '')),
-      kpi('Média diária de pedidos com erro', pct(g.taxaPedidos), (g.diaInfo ? 'média de ' + g.diaInfo.dias + (g.diaInfo.dias === 1 ? ' dia' : ' dias') + (g.mediaDosSeparadores ? ' · média dos ' + g.mediaDosSeparadores.separadores + ' separadores: ' + pct(g.mediaDosSeparadores.taxaPedidos) : '') + ' · ' : '') + (g.icPedidos ? 'entre ' + pct(g.icPedidos.lo) + ' e ' + pct(g.icPedidos.hi) + ' · ' : '') + 'meta ' + dec(g.metaPedidos) + '%', SEMAFORO[g.semaforos.pedidos][1]),
-      kpi('Média por dia', g.mediaPedidosDia == null ? '—' : dec(g.mediaPedidosDia, 1) + ' pedidos', g.diasTrabalhados == null ? '' : (g.mediaErrosDia == null ? '' : dec(g.mediaErrosDia, 2) + ' erros por dia · ') + g.diasTrabalhados + (g.diasTrabalhados === 1 ? ' dia' : ' dias') + ' com conferência'));
+    const pl = (k, um, varios) => int(k) + ' ' + (k === 1 ? um : varios);
+    return h('div', { 'aria-label': 'Resumo do período' },
+      g.leitura ? h('p', { class: 'er-leitura-geral', style: 'margin:0 0 12px;font-weight:600;line-height:1.5' }, h('span', { class: 'rot', text: 'Leitura do período: ' }), g.leitura) : null,
+      h('div', { class: 'er-kpis' },
+        kpi('Pedidos conferidos', int(g.pedidos), 'no período (SC9)' + (g.diaInfo ? ' · ' + g.diaInfo.dias + (g.diaInfo.dias === 1 ? ' dia' : ' dias') + ' com separação' : '')),
+        kpi('Linhas conferidas', int(g.linhas), 'soma das linhas dos pedidos conferidos'),
+        kpi('Peças conferidas', int(g.pecas), 'soma das peças dos pedidos conferidos'),
+        kpi('Pedidos com erro', int(g.pedidosComErro), 'de ' + int(g.pedidos) + (g.pedidos === 1 ? ' pedido' : ' pedidos') + (g.total ? ' · ' + pct(g.total.taxaPedidos) + ' no total do período' : ''), g.pedidosComErro ? 'amarelo' : null),
+        kpi('Linhas com erro', int(g.linhasComErro), 'de ' + pl(g.linhas, 'linha', 'linhas') + (g.total ? ' · ' + pct(g.total.taxaLinhas, 2) : ''), g.linhasComErro ? 'amarelo' : null),
+        kpi('Peças divergentes', int(g.pecasDivergentes), 'de ' + pl(g.pecas, 'peça', 'peças') + (g.total && g.total.pecasPorMil != null ? ' · ' + dec(g.total.pecasPorMil) + ' por 1.000' : ''), g.pecasDivergentes ? 'amarelo' : null),
+        kpi('Ocorrências de erro', int(g.erros), (g.erros === 1 ? 'erro lançado' : 'erros lançados') + ' (um pedido pode ter várias ocorrências)'),
+        kpi('Média diária de pedidos com erro', pct(g.taxaPedidos), (g.diaInfo ? 'média de ' + g.diaInfo.dias + (g.diaInfo.dias === 1 ? ' dia' : ' dias') + (g.mediaDosSeparadores ? ' · média dos ' + g.mediaDosSeparadores.separadores + ' separadores: ' + pct(g.mediaDosSeparadores.taxaPedidos) : '') + ' · ' : '') + (g.icPedidos ? 'entre ' + pct(g.icPedidos.lo) + ' e ' + pct(g.icPedidos.hi) + ' · ' : '') + 'meta ' + dec(g.metaPedidos) + '%', SEMAFORO[g.semaforos.pedidos][1]),
+        kpi('Média por dia', g.mediaPedidosDia == null ? '—' : dec(g.mediaPedidosDia, 1) + ' pedidos', g.diasTrabalhados == null ? '' : (g.mediaErrosDia == null ? '' : dec(g.mediaErrosDia, 2) + ' erros por dia · ') + g.diasTrabalhados + (g.diasTrabalhados === 1 ? ' dia' : ' dias') + ' com conferência')));
   }
   const dimLinhas = (d, dim) => (d.comparativo ? d.comparativo[dim === 'separador' ? 'separadores' : dim === 'conferente' ? 'conferentes' : dim] : []) || [];
   function barraComparativa(x, eq, meta, escala) {
@@ -489,25 +497,26 @@
     const lista = K.ordenarComparativo(dimLinhas(d, cp.dim), cp.ordem, cp.dim), meta = d.config.metaPedidos;
     const escala = Math.max(0.0001, meta / 100 * 2, eq.taxaPedidos || 0, ...lista.filter((x) => !x.amostraPequena).map((x) => x.taxaPedidos || 0));
     const periodo = ['dia', 'semana', 'mes'].includes(cp.dim);
-    const cab = [tipoNome, 'Pedidos conferidos (SC9)', 'Pedidos com erro', 'Média diária de pedidos com erro', 'Linhas conferidas', 'Linhas com erro', 'Taxa de linhas', 'Peças conferidas', 'Peças divergentes por 1.000', 'Acurácia', 'Índice', 'Semáforo', 'Diferença p/ média da equipe (p.p.)', 'Posição'];
-    const cabCurto = [tipoNome, 'Pedidos conferidos', 'Com erro', 'Média diária de pedidos', 'Linhas', 'Linhas com erro', 'Taxa de linhas', 'Peças', 'Peças div. /1.000', 'Acurácia', 'Índice', 'Semáforo', 'Dif. p/ equipe (p.p.)', 'Posição'];
+    const rotPedidos = cp.dim === 'conferente' ? 'Pedidos conferidos' : 'Pedidos separados';
+    const rotAbs = (c) => (c[0] === 'pedidos' ? rotPedidos : c[1]);
+    const cab = [tipoNome].concat(K.COLUNAS_ABS.map(rotAbs), ['Média diária de pedidos com erro', 'Taxa de linhas', 'Peças div. por 1.000', 'Acurácia', 'Índice', 'Semáforo', 'Dif. p/ equipe (p.p.)', 'Posição']);
     const SEMC = { verde: ['Na meta', 'verde'], amarelo: ['Atenção', 'amarelo'], vermelho: ['Acima', 'vermelho'], insuficiente: ['Pequena', 'cinza'] };
     const linhas = lista.map((x) => {
       const sm = x.amostraPequena ? SEMC.insuficiente : SEMC[x.semaforo];
       const nomeCel = periodo ? rotPeriodo(cp.dim, x.chave) : x.nome;
       return [h('tr', { class: x.amostraPequena ? 'fraca' : null },
         td(tipoNome, h('b', { text: nomeCel }), 'nome-comp'),
-        td('Pedidos conferidos (SC9)', int(x.pedidos), 'num'), td('Pedidos com erro', int(x.pedidosComErro), 'num'),
+        ...K.COLUNAS_ABS.map((c) => td(rotAbs(c), int(x[c[0]]), 'num' + (c[0] === 'pedidosComErro' || c[0] === 'linhasComErro' || c[0] === 'pecasDivergentes' || c[0] === 'ocorrencias' ? ' abs-erro' : ' abs-prod'))),
         td('Média diária de pedidos com erro', h('span', null, pct(x.taxaPedidos), h('span', { class: 'ic', text: x.intervalo }), x.diaInfo ? h('span', { class: 'ic', text: x.diaInfo.dias + (x.diaInfo.dias === 1 ? ' dia' : ' dias') + (x.diaInfo.diasBaixaAmostra ? ' (' + x.diaInfo.diasBaixaAmostra + ' de baixa amostra)' : '') + (x.diaInfo.piorDia && x.diaInfo.dias > 1 ? ' · pior dia ' + dataBr(x.diaInfo.piorDia.dia).slice(0, 5) + ': ' + pct(x.diaInfo.piorDia.taxaPedidos) : '') }) : null, x.total && x.diaInfo && x.diaInfo.dias > 1 ? h('span', { class: 'ic', text: 'total do período: ' + pct(x.total.taxaPedidos) }) : null), 'num'),
-        td('Linhas conferidas', int(x.linhas), 'num'), td('Linhas com erro', int(x.linhasComErro), 'num'), td('Taxa de linhas', pct(x.taxaLinhas, 2), 'num'),
-        td('Peças conferidas', int(x.pecas), 'num'), td('Peças divergentes por 1.000', dec(x.pecasPorMil), 'num'), td('Acurácia', pct(x.acuracia, 2), 'num'),
+        td('Taxa de linhas', pct(x.taxaLinhas, 2), 'num'),
+        td('Peças divergentes por 1.000', dec(x.pecasPorMil), 'num'), td('Acurácia', pct(x.acuracia, 2), 'num'),
         td('Índice', x.indiceQualidade == null ? '—' : dec(x.indiceQualidade, 1), 'num'),
         td('Semáforo', h('span', { title: x.amostraPequena ? 'Amostra pequena: não concluir' : SEMAFORO[x.semaforo][0] }, C.selo(sm[0], sm[1]))),
         td('Diferença p/ média da equipe (p.p.)', x.difEquipePP == null ? '—' : (x.difEquipePP > 0 ? '+' : '') + dec(x.difEquipePP, 1).replace('-', '−'), 'num'),
         td('Posição', x.posicao ? x.posicao + 'º' : '—', 'num')),
       h('tr', { class: 'er-leitura' + (x.amostraPequena ? ' fraca' : '') },
-        h('td', { colspan: '9' }, h('span', { class: 'rot', text: 'Leitura: ' }), x.leitura, x.motivoSemRank && !x.amostraPequena ? ' ' + x.motivoSemRank : ''),
-        h('td', { colspan: '5', 'data-rotulo': 'Taxa x meta x média da equipe' }, barraComparativa(x, eq.taxaPedidos, meta, escala)))];
+        h('td', { colspan: '10' }, h('span', { class: 'rot', text: 'Leitura: ' }), x.leitura, x.chave === '' && !periodo && cp.dim === 'separador' ? ' Não entra no ranking; a contagem está em "Qualidade do dado".' : x.motivoSemRank && !x.amostraPequena && x.chave !== '' ? ' ' + x.motivoSemRank : ''),
+        h('td', { colspan: '6', 'data-rotulo': 'Taxa x meta x média da equipe' }, barraComparativa(x, eq.taxaPedidos, meta, escala)))];
     });
     return h('section', { class: 'card', 'aria-label': 'Comparativo' },
       h('div', { class: 'card-titulo' }, h('h3', { text: 'Comparativo lado a lado' }), h('span', { class: 'mudo peq', text: 'Todos os pedidos conferidos no SC9 entram na conta; erro lançado é o numerador.' })),
@@ -515,7 +524,7 @@
       periodo ? null : h('div', { class: 'er-atalhos', style: 'margin-top:8px', role: 'group', 'aria-label': 'Ordenar por' }, h('span', { class: 'mudo peq', text: 'Ordenar: ' }), ORDENS.map(([k, t]) => h('button', { class: 'btn peq' + (cp.ordem === k ? ' primario' : ''), type: 'button', 'aria-pressed': cp.ordem === k ? 'true' : 'false', onclick: () => { cp.ordem = k; desenhar(); }, text: t }))),
       h('div', { class: 'er-comp-eq' }, h('b', { text: 'Média da equipe: ' }), pct(d.geral.taxaPedidos) + ' de pedidos com erro (média das taxas diárias' + (eq.mediaDosSeparadores ? '; média das médias dos separadores: ' + pct(eq.mediaDosSeparadores.taxaPedidos) : '') + '; total do período: ' + int(eq.pedidosComErro) + ' de ' + int(eq.pedidos) + ') · meta ' + dec(meta) + '% · ', h('span', { class: 'leg meta', text: 'traço azul = meta' }), ' ', h('span', { class: 'leg media', text: 'traço preto = média da equipe' })),
       cp.dim === 'conferente' ? h('p', { class: 'er-nota', style: 'margin-top:8px', text: 'Por conferente: o erro é de quem separou. Aqui aparece em quantos pedidos conferidos por essa pessoa houve erro lançado; não é nota de qualidade do conferente.' }) : null,
-      lista.length ? h('div', { class: 'tabela-rolagem' }, h('table', { class: 'er-tabela er-tabela-cartoes er-comp' }, h('thead', null, h('tr', null, cab.map((x, i) => h('th', { class: i && i !== 11 ? 'num' : null, title: x, text: cabCurto[i] })))), h('tbody', null, [].concat(...linhas))))
+      lista.length ? h('div', { class: 'tabela-rolagem' }, h('table', { class: 'er-tabela er-tabela-cartoes er-comp' }, h('thead', null, h('tr', { class: 'er-grupos' }, h('th', { text: '' }), h('th', { class: 'g-prod', colspan: '3', text: 'Produção (números absolutos)' }), h('th', { class: 'g-erro', colspan: '4', text: 'Erros (números absolutos)' }), h('th', { class: 'g-taxa', colspan: '8', text: 'Taxas e situação' })), h('tr', null, cab.map((x, i) => h('th', { class: i && i !== 13 ? 'num' : null, title: x, text: x })))), h('tbody', null, [].concat(...linhas))))
         : C.vazio('busca', 'Nenhum pedido conferido no período', 'Confira o período e a data de carga do SC9 acima.'),
       h('p', { class: 'er-nota', style: 'margin-top:10px', text: 'Como ler: a taxa de cada dia é pedidos com erro ÷ pedidos que o separador separou naquele dia (e foram conferidos no SC9); a média é a das taxas diárias, e "total do período" é só o agregado, informação secundária. "Entre x% e y%" é a margem de erro (Wilson 95%): quanto menos pedidos, mais larga. Quem tem menos de ' + d.config.amostraMinima + ' pedidos aparece em cinza, depois dos demais, e não entra na posição: não conclua nada sobre ele. Diferença p/ a média da equipe = taxa da pessoa menos a taxa geral, em pontos percentuais (negativo = melhor que a média). O erro é de quem separou a linha no SC9.' }));
   }
@@ -538,7 +547,7 @@
     const escolhido = est.painel.diaSel, eq = d.comparativo.equipe;
     const seps = d.comparativo.separadores.filter((x) => x.porDia && x.porDia.length);
     const alvo = escolhido ? seps.find((x) => x.chave === escolhido) || null : null;
-    const dados = alvo || Object.assign({}, eq, { nome: 'Equipe (todos os separadores no dia)', taxaPedidos: d.geral.taxaPedidos, diaInfo: d.geral.diaInfo, total: d.geral.total, semaforo: d.geral.semaforo, amostraPequena: d.geral.amostraPequena, pedidosComErro: d.geral.pedidosComErro, pedidos: d.geral.pedidos });
+    const dados = alvo || Object.assign({}, eq, { nome: 'Equipe (todos os separadores no dia)', taxaPedidos: d.geral.taxaPedidos, diaInfo: d.geral.diaInfo, total: d.geral.total, semaforo: d.geral.semaforo, amostraPequena: d.geral.amostraPequena, pedidosComErro: d.geral.pedidosComErro, pedidos: d.geral.pedidos, leitura: d.geral.leitura });
     const dias = (dados.porDia || []).slice().reverse(), di = dados.diaInfo, meta = d.config.metaPedidos;
     const max = Math.max(0.0001, meta / 100 * 2, ...dias.map((x) => x.taxaPedidos || 0));
     const sm = dados.amostraPequena ? SEMAFORO.insuficiente : SEMAFORO[dados.semaforo];
@@ -546,23 +555,23 @@
       kpi('Média diária de pedidos com erro', pct(dados.taxaPedidos), 'média de ' + di.dias + (di.dias === 1 ? ' dia' : ' dias') + ' com produção · meta ' + dec(meta) + '%', sm[1]),
       kpi('Mediana dos dias', pct(di.medianaTaxaPedidos), di.piorDia ? 'Pior dia: ' + dataBr(di.piorDia.dia) + ' · ' + pct(di.piorDia.taxaPedidos) + ' (' + di.piorDia.pedidosComErro + ' de ' + di.piorDia.pedidos + ')' : ''),
       kpi('Dias de baixa amostra', int(di.diasBaixaAmostra), di.ignorouBaixa ? di.diasIgnorados + ' fora da média (você marcou ignorar)' : 'entram na média com aviso (menos de ' + di.baixaAmostraMinima + ' pedidos no dia)', di.diasBaixaAmostra ? 'amarelo' : null),
-      kpi('Total do período (secundário)', dados.total ? dados.total.pedidosComErro + ' de ' + dados.total.pedidos : '—', dados.total ? 'agregado de todos os dias: ' + pct(dados.total.taxaPedidos) + ' de pedidos · ' + dados.total.ocorrencias + (dados.total.ocorrencias === 1 ? ' ocorrência' : ' ocorrências') : '')) : null;
+      kpi('Total do período (secundário)', dados.total ? int(dados.total.pedidosComErro) + ' de ' + int(dados.total.pedidos) + ' pedidos' : '—', dados.total ? 'agregado de todos os dias: ' + pct(dados.total.taxaPedidos) + ' · ' + int(dados.total.linhasComErro) + ' de ' + int(dados.total.linhas) + ' linhas · ' + int(dados.total.pecasDivergentes) + ' de ' + int(dados.total.pecas) + ' peças · ' + int(dados.total.ocorrencias) + (dados.total.ocorrencias === 1 ? ' ocorrência' : ' ocorrências') : '')) : null;
     return h('section', { class: 'card er-diario', 'aria-label': 'Dia a dia' },
       h('div', { class: 'card-titulo' }, h('h3', { text: 'Dia a dia · ' + dados.nome }), h('div', null, sel('f-dia', 'Quem', escolhido, [['', 'Equipe (todos no dia)']].concat(seps.filter((x) => x.chave !== '').map((x) => [x.chave, x.nome])), (v) => { est.painel.diaSel = v; desenhar(); }))),
-      h('p', { class: 'er-nota', text: 'Cada linha é um dia em que houve separação. A taxa do dia é o que foi lançado naquele dia de separação ÷ o que foi separado e conferido naquele dia. O resumo acima é a média dos dias, não o total do período.' }),
+      h('p', { class: 'er-nota', text: 'Cada linha é um dia em que houve separação. A taxa do dia é o que foi lançado naquele dia de separação ÷ o que foi separado e conferido naquele dia. O resumo abaixo é a média dos dias, não o total do período.' }),
+      (dados.leitura || (alvo ? alvo.leitura : '')) ? h('p', { class: 'er-leitura-geral', style: 'margin:0;font-weight:600;line-height:1.5' }, h('span', { class: 'rot', text: 'Leitura: ' }), dados.leitura || alvo.leitura) : null,
       resumo,
       dias.length ? h('div', { class: 'tabela-rolagem' }, h('table', { class: 'er-tabela er-tabela-cartoes', 'aria-label': 'Dia a dia de ' + dados.nome },
-        h('thead', null, h('tr', null, ['Dia', 'Separou (pedidos)', 'Linhas', 'Peças', 'Ocorrências', 'Pedidos com erro', 'Taxa do dia', '', 'Semáforo'].map((x, i) => h('th', { class: i && i !== 7 && i !== 8 ? 'num' : null, text: x })))),
+        h('thead', null, h('tr', null, ['Dia', 'Pedidos separados', 'Linhas', 'Peças', 'Pedidos com erro', 'Linhas com erro', 'Peças divergentes', 'Ocorrências de erro', 'Taxa do dia', '', 'Semáforo'].map((x, i) => h('th', { class: i && i !== 9 && i !== 10 ? 'num' : null, text: x })))),
         h('tbody', null, dias.map((x) => { const m = dsem(x); return h('tr', { class: x.baixaAmostra ? 'baixa' : null },
-          td('Dia', h('span', null, dataBr(x.dia), x.baixaAmostra ? h('span', { class: 'rotulo-baixa', text: 'dia de baixa amostra' }) : null)), td('Separou (pedidos)', int(x.pedidos), 'num'), td('Linhas', int(x.linhas), 'num'), td('Peças', int(x.pecas), 'num'), td('Ocorrências', int(x.erros), 'num'),
-          td('Pedidos com erro', int(x.pedidosComErro), 'num'), td('Taxa do dia', h('span', null, pct(x.taxaPedidos), x.icPedidos ? h('span', { class: 'ic', text: faixa(x.icPedidos) }) : null), 'num'),
+          td('Dia', h('span', null, dataBr(x.dia), x.baixaAmostra ? h('span', { class: 'rotulo-baixa', text: 'dia de baixa amostra' }) : null)), ...K.COLUNAS_ABS.map((c) => td(c[1], int(c[0] === 'ocorrencias' ? x.erros : x[c[0]]), 'num')), td('Taxa do dia', h('span', null, pct(x.taxaPedidos), x.icPedidos ? h('span', { class: 'ic', text: faixa(x.icPedidos) }) : null), 'num'),
           h('td', null, h('div', { class: 'er-barra verm', 'aria-hidden': 'true' }, h('i', { style: 'width:' + Math.round(((x.taxaPedidos || 0) / max) * 100) + '%' }))), td('Semáforo', C.selo(m[0], m[1], true))); })))) : h('p', { class: 'mudo', text: 'Nenhum dia com produção conferida no período.' }),
       h('p', { class: 'er-nota', style: 'margin-top:8px', text: 'Semáforo do dia pelo índice composto (pesos ' + d.config.pesos.pedidos + '/' + d.config.pesos.linhas + '/' + d.config.pesos.pecas + '). A barra vai até o dobro da meta de pedidos (' + dec(meta) + '%). Dia de baixa amostra fica em cinza: a taxa oscila muito.' }));
   }
   function cartaoQualidadeDado(d) {
     const q = d.geral.qualidadeDado; if (!q) return null;
     const itens = [
-      ['Pedidos conferidos sem separador identificado no SC9', q.conferidosSemSeparador, q.linhasSemSeparador + ' linhas sem separador (ficam em "Sem separador", fora da posição)'],
+      ['Pedidos conferidos sem separador identificado no SC9', q.conferidosSemSeparador, int(q.linhasSemSeparador) + (q.linhasSemSeparador === 1 ? ' linha' : ' linhas') + ' e ' + int(q.pecasSemSeparador || 0) + (q.pecasSemSeparador === 1 ? ' peça' : ' peças') + ' sem separador (ficam em "Sem separador", fora do ranking)'],
       ['Pedidos conferidos sem conferente identificado no SC9', q.conferidosSemConferente, 'viram "Conferente não identificado"'],
       ['Pedidos que entraram pela Saída p/ Expedição', q.pedidosViaSaida, 'o SC9 ainda não refletia a conferência'],
       ['Erros lançados cujo pedido não está na conta', q.errosForaDoSC9, q.pedidosComErroForaDoSC9 + (q.pedidosComErroForaDoSC9 === 1 ? ' pedido' : ' pedidos') + ' fora da taxa até o SC9 refletir'],
@@ -571,8 +580,9 @@
       ['Registros antigos "sem erros" (só informação)', q.registrosSemErroAntigos, 'não entram em taxa nenhuma']
     ];
     return h('section', { class: 'card', 'aria-label': 'Qualidade do dado' },
-      h('div', { class: 'card-titulo' }, h('h3', { text: 'Qualidade do dado' }), q.alerta ? C.selo('Há pendências', 'amarelo') : C.selo('Sem pendências', 'verde')),
+      h('div', { class: 'card-titulo' }, h('h3', { text: 'Qualidade do dado' }), (q.alerta || q.avisoSemSeparador) ? C.selo('Há pendências', 'amarelo') : C.selo('Sem pendências', 'verde')),
       q.semBase ? h('div', { class: 'aviso', role: 'status' }, ic('alerta'), 'Nenhuma base SC9 carregada: sem ela não há pedidos conferidos para a conta.') : null,
+      q.avisoSemSeparador ? h('div', { class: 'aviso', role: 'status', 'data-aviso': 'sem-separador' }, ic('alerta'), q.avisoSemSeparador) : null,
       h('div', { class: 'er-kpis' }, itens.map(([r, v, n]) => kpi(r, int(v), n, v && /Erros lançados|sem separador|sem data de separação/.test(r) ? 'amarelo' : null))),
       q.pendenciasTotal ? h('details', { class: 'er-pedido-erro' }, h('summary', null, h('b', { text: 'Erros lançados que ainda não entram na taxa' }), h('span', { class: 'mudo peq', text: q.pendenciasTotal + (q.pendenciasTotal === 1 ? ' pendência' : ' pendências') })),
         h('div', { class: 'corpo' }, h('div', { class: 'tabela-rolagem' }, h('table', { class: 'er-tabela er-tabela-cartoes' }, h('thead', null, h('tr', null, ['Pedido', 'Dia do lançamento', 'Erros', 'Motivo'].map((x, i) => h('th', { class: i === 2 ? 'num' : null, text: x })))), h('tbody', null, q.pendencias.map((x) => h('tr', null, td('Pedido', x.pedido), td('Dia do lançamento', dataBr(x.dia)), td('Erros', int(x.erros), 'num'), td('Motivo', x.motivoTexto)))))))) : null);
@@ -594,35 +604,33 @@
 
   function exportarComparativo() {
     const d = est.painel.dados; if (!d) return;
-    const cp = est.painel.comp, nomeDim = (DIMS.find((x) => x[0] === cp.dim) || DIMS[0])[1].replace('Por ', '');
+    const cp = est.painel.comp, nomeDim = (DIMS.find((x) => x[0] === cp.dim) || DIMS[0])[1].replace('Por ', '').replace(/^./, (c) => c.toUpperCase());
     const lista = K.ordenarComparativo(dimLinhas(d, cp.dim), cp.ordem, cp.dim), periodo = ['dia', 'semana', 'mes'].includes(cp.dim);
-    const lin = lista.map((x) => [periodo ? rotPeriodo(cp.dim, x.chave) : x.nome, x.pedidos, x.pedidosComErro, num2(x.taxaPedidos), x.icPedidos ? num2(x.icPedidos.lo) : '', x.icPedidos ? num2(x.icPedidos.hi) : '', x.linhas, x.linhasComErro, num2(x.taxaLinhas), x.pecas, x.pecasDivergentes, x.pecasPorMil == null ? '' : String(x.pecasPorMil).replace('.', ','), num2(x.acuracia), x.indiceQualidade == null ? '' : String(x.indiceQualidade).replace('.', ','), x.amostraPequena ? 'Amostra pequena' : SEMAFORO[x.semaforo][0], x.difEquipePP == null ? '' : String(x.difEquipePP).replace('.', ','), x.posicao || '', x.leitura, x.diaInfo ? x.diaInfo.dias : '', x.total ? num2(x.total.taxaPedidos) : '', x.diaInfo ? num2(x.diaInfo.medianaTaxaPedidos) : '', x.diaInfo && x.diaInfo.piorDia ? dataBr(x.diaInfo.piorDia.dia) + ' (' + num2(x.diaInfo.piorDia.taxaPedidos) + '%)' : '', x.ocorrencias == null ? '' : x.ocorrencias, x.pecasDivergentesBrutas == null ? '' : String(x.pecasDivergentesBrutas).replace('.', ',')]);
+    const lin = lista.map((x) => K.linhaCsvComparativo(x, periodo ? rotPeriodo(cp.dim, x.chave) : x.nome));
     const eq = d.comparativo.equipe, sc = d.sc9 || {}, v = '';
     const como = [
       ['COMO LER', v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v],
       ['Período analisado: ' + dataBr(d.periodo.de) + ' a ' + dataBr(d.periodo.ate) + '. SC9 carregado em ' + dataHoraBr(sc.cargaEm) + '.'],
       ['Média da equipe: ' + pct(eq.taxaPedidos) + ' de pedidos com erro (' + eq.pedidosComErro + ' de ' + eq.pedidos + '). Meta de pedidos: ' + dec(d.config.metaPedidos) + '%. Pesos do índice (pedidos/linhas/peças): ' + d.config.pesos.pedidos + '/' + d.config.pesos.linhas + '/' + d.config.pesos.pecas + '.'],
-      ['Pedidos conferidos (SC9) = todos os pedidos com conferência concluída no SC9 (ou com saída p/ Expedição), sem bloqueio de crédito/estoque. É o denominador. Só se lança erro; pedido sem lançamento conta como sem erro.'],
+      ['Números absolutos: Pedidos separados, Linhas e Peças = a produção conferida; Pedidos com erro, Linhas com erro, Peças divergentes e Ocorrências de erro = o que foi lançado nela (um pedido, uma linha ou uma peça entra uma vez; a ocorrência é cada erro lançado).'],
+      ['Pedidos separados (conferidos no SC9) = todos os pedidos com conferência concluída no SC9 (ou com saída p/ Expedição), sem bloqueio de crédito/estoque. É o denominador. Só se lança erro; pedido sem lançamento conta como sem erro.'],
       ['Taxa de erro de pedidos (MÉDIA DIÁRIA) = média das taxas de cada dia; taxa do dia = pedidos com erro do dia ÷ pedidos separados e conferidos no dia (o erro conta no dia da separação). A coluna "Taxa total do período" é o agregado, informação secundária. Ocorrência = cada erro lançado; linha com erro = linha distinta; pedido com erro = pedido distinto.'],
       ['Taxa de linhas = linhas com erro ÷ linhas conferidas (também média diária). Taxa de linhas = linhas com erro ÷ linhas conferidas. Peças divergentes por 1.000 = peças divergentes ÷ peças conferidas × 1.000. Acurácia = 1 − taxa de linhas.'],
       ['IC 95% (Wilson) = margem de erro da taxa de pedidos: entre o inferior e o superior. Com poucos pedidos a faixa é larga.'],
       ['Amostra pequena = menos de ' + d.config.amostraMinima + ' pedidos conferidos: não concluir nada, fica sem posição e depois dos demais.'],
       ['Diferença para a média da equipe, em pontos percentuais: taxa da pessoa menos a taxa geral (negativo = melhor que a média). O erro é atribuído a quem separou a linha no SC9.']
     ];
-    C.baixarCsv('comparativo-' + cp.dim + '-' + d.periodo.de + '-a-' + d.periodo.ate + '.csv', [nomeDim, 'Pedidos conferidos (SC9)', 'Pedidos com erro', 'Taxa de erro de pedidos (%)', 'IC 95% inferior (%)', 'IC 95% superior (%)', 'Linhas conferidas', 'Linhas com erro', 'Taxa de linhas (%)', 'Peças conferidas', 'Peças divergentes', 'Peças divergentes por 1.000', 'Acurácia (%)', 'Índice de qualidade', 'Semáforo', 'Diferença p/ média da equipe (p.p.)', 'Posição', 'Leitura', 'Dias com produção', 'Taxa total do período (%) (secundária)', 'Mediana das taxas diárias (%)', 'Pior dia', 'Ocorrências de erro', 'Peças divergentes (soma de todas as ocorrências)'], lin.concat([[]], como));
+    const qd = d.geral.qualidadeDado;
+    if (qd && qd.avisoSemSeparador) como.push(['Qualidade do dado: ' + qd.avisoSemSeparador]);
+    C.baixarCsv('comparativo-' + cp.dim + '-' + d.periodo.de + '-a-' + d.periodo.ate + '.csv', K.cabecalhoCsvComparativo(nomeDim), lin.concat([[]], como));
   }
   // Dia a dia por separador (e da equipe) + resumo de cada um (média diária, mediana, pior dia, total do período como informação secundária)
   function exportarDiaADia() {
     const d = est.painel.dados; if (!d) return;
-    const nom = (x) => String(x == null ? '' : x).replace('.', ',');
-    const grupos = [{ nome: 'EQUIPE (todos os separadores no dia)', x: Object.assign({}, d.comparativo.equipe, { taxaPedidos: d.geral.taxaPedidos, taxaLinhas: d.geral.taxaLinhas, diaInfo: d.geral.diaInfo, total: d.geral.total, porDia: d.geral.porDia }) }]
+    const grupos = [{ nome: 'EQUIPE (todos os separadores no dia)', x: Object.assign({}, d.comparativo.equipe, { taxaPedidos: d.geral.taxaPedidos, taxaLinhas: d.geral.taxaLinhas, diaInfo: d.geral.diaInfo, total: d.geral.total, porDia: d.geral.porDia, leitura: d.geral.leitura }) }]
       .concat(d.comparativo.separadores.filter((x) => x.porDia).map((x) => ({ nome: x.nome, x })));
-    const linhas = [];
-    for (const g of grupos) {
-      for (const y of (g.x.porDia || [])) linhas.push([g.nome, dataBr(y.dia), y.pedidos, y.linhas, nom(y.pecas), y.erros, y.pedidosComErro, y.linhasComErro, nom(y.pecasDivergentes), num2(y.taxaPedidos), num2(y.taxaLinhas), y.pecasPorMil == null ? '' : nom(y.pecasPorMil), (dsem(y) || [''])[0], y.baixaAmostra ? 'dia de baixa amostra' : '']);
-    }
-    const resumo = grupos.map((g) => { const di = g.x.diaInfo, t = g.x.total; return [g.nome, 'RESUMO', t ? t.pedidos : '', t ? t.linhas : '', t ? nom(t.pecas) : '', t ? t.ocorrencias : '', t ? t.pedidosComErro : '', t ? t.linhasComErro : '', t ? nom(t.pecasDivergentes) : '', 'média diária ' + num2(g.x.taxaPedidos) + '%', 'média diária ' + num2(g.x.taxaLinhas) + '%', '', di ? di.dias + ' dias; mediana ' + num2(di.medianaTaxaPedidos) + '%; pior dia ' + (di.piorDia ? dataBr(di.piorDia.dia) + ' (' + num2(di.piorDia.taxaPedidos) + '%)' : '—') : '', 'total do período (secundário): ' + (t ? num2(t.taxaPedidos) + '%' : '—')]; });
-    C.baixarCsv('dia-a-dia-' + d.periodo.de + '-a-' + d.periodo.ate + '.csv', ['Separador', 'Dia da separação', 'Separou (pedidos)', 'Linhas', 'Peças', 'Ocorrências de erro', 'Pedidos com erro', 'Linhas com erro', 'Peças divergentes', 'Taxa de pedidos com erro do dia (%)', 'Taxa de linhas com erro do dia (%)', 'Peças divergentes por 1.000', 'Semáforo do dia', 'Observação'], linhas.concat([[]], resumo));
+    const r = K.linhasCsvDiaADia(grupos);
+    C.baixarCsv('dia-a-dia-' + d.periodo.de + '-a-' + d.periodo.ate + '.csv', K.cabecalhoCsvDiaADia(), r.linhas.concat([[]], r.resumo));
   }
   function exportarLista() {
     const l = est.painel.lista; if (!l) return;

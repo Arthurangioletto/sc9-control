@@ -156,7 +156,7 @@ test('média diária: A separou 50 no dia 1 (1 erro) e 10 no dia 2 (0 erros) →
   assert.equal(ana.diaInfo.dias, 2); assert.equal(ana.diaInfo.medianaTaxaPedidos, 0.01); assert.equal(ana.diaInfo.piorDia.dia, '2026-12-01'); assert.equal(ana.diaInfo.diasBaixaAmostra, 0, '10 pedidos não é baixa amostra');
   assert.equal(p.geral.taxaPedidos, 0.01, 'o resumo do topo também é a média dos dias'); assert.ok(Math.abs(p.geral.total.taxaPedidos - 1 / 60) < 1e-6);
   assert.equal(p.geral.semaforos.pedidos, 'verde', 'a meta avalia a média diária (1% ≤ 3%)');
-  assert.match(ana.leitura, /média diária de 1,0%.*total do período: 1 de 60, 1,7%/);
+  assert.equal(ana.leitura, 'Em 2 dias separou 60 pedidos (60 linhas, 600 peças); errou em 1 pedido (1 linha, 1 peça; 1 ocorrência). Média diária: 1,0% de pedidos com erro (total do período: 1 de 60, 1,7%) — dentro da meta de pedidos (3,0%).');
 });
 
 test('média diária: dia de baixa amostra (menos de 10 pedidos) entra com aviso e pode ser ignorado; dia sem produção não entra', () => {

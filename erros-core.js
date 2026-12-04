@@ -496,7 +496,7 @@
     const ranque = separadores.filter(elegivel).sort(ordem);
     ranque.forEach((s, i) => { s.posicao = i + 1; });
     const demais = separadores.filter((s) => !elegivel(s)).sort((a, b) => b.pedidos - a.pedidos || a.nome.localeCompare(b.nome, 'pt-BR'));
-    demais.forEach((s) => { s.posicao = null; s.motivoSemRank = s.chave === '' ? 'Linhas sem separador identificado no SC9: não entram no ranking.' : 'Amostra insuficiente (menos de ' + cfg.amostraMinima + ' pedidos conferidos).'; });
+    demais.forEach((s) => { s.posicao = null; s.motivoSemRank = s.chave === '' ? 'Linhas sem separador identificado no SC9 (' + qtdTxt(s.pedidos, 'pedido', 'pedidos') + ', ' + qtdTxt(s.linhas, 'linha', 'linhas') + ', ' + qtdTxt(s.pecas, 'peça', 'peças') + '): não entram no ranking.' : 'Amostra insuficiente (menos de ' + cfg.amostraMinima + ' pedidos conferidos).'; });
 
     // conferentes (volume conferido e erros encontrados)
     const porConf = agrupar(todosNoPeriodo, (r) => r.conferente.usuario || '(não identificado)');
@@ -657,29 +657,82 @@
 
   /* ---------- comparativo (admin): leitura em linguagem simples, diferença para a média da equipe e ordenação ---------- */
   const pctTxt = (v, c) => (v == null ? '—' : (v * 100).toFixed(c == null ? 1 : c).replace('.', ',') + '%');
+  // Taxa em texto: 1 casa; se a taxa existe mas arredondaria para 0,0%, mostra 2 casas (0,04% não vira "0,0%").
+  const pctFino = (v) => (v == null ? '—' : v > 0 && v * 100 < 0.05 ? pctTxt(v, 2) : pctTxt(v, 1));
   const intervaloTexto = (ic) => (ic ? 'entre ' + pctTxt(ic.lo, 1) + ' e ' + pctTxt(ic.hi, 1) : '');
-  // tipo: 'separador' | 'conferente' | 'periodo'. Frases curtas, sem jargão.
+  // Número em pt-BR com separador de milhar (2.318) e vírgula decimal, sem depender do ICU do ambiente. casas = máximo de casas decimais (sem zeros sobrando).
+  function numeroBr(v, casas, fixo) {
+    if (v == null || v === '' || !Number.isFinite(Number(v))) return '—';
+    const n = Number(v), c = casas == null ? 2 : casas, neg = n < 0;
+    const f = Math.pow(10, c), r = Math.round(Math.abs(n) * f) / f;
+    const [inteiro, dec] = r.toFixed(c).split('.');
+    const milhar = inteiro.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    const d = fixo ? (dec || '') : (dec || '').replace(/0+$/, '');
+    return (neg && r !== 0 ? '−' : '') + milhar + (d ? ',' + d : '');
+  }
+  // Quantidade com unidade no singular/plural: 1 pedido, 30 pedidos, 2.318 peças.
+  const qtdTxt = (k, um, varios) => numeroBr(k, 2) + ' ' + (Number(k) === 1 ? um : varios);
+  // Produção completa: "30 pedidos (412 linhas, 2.318 peças)".
+  const producaoTexto = (ind, um1, umN) => qtdTxt(ind.pedidos || 0, um1 || 'pedido', umN || 'pedidos') + ' (' + qtdTxt(ind.linhas || 0, 'linha', 'linhas') + ', ' + qtdTxt(ind.pecas || 0, 'peça', 'peças') + ')';
+  // Erros completos: "1 pedido (2 linhas, 5 peças; 2 ocorrências)". Peças = divergentes (as mesmas da taxa por 1.000).
+  const errosTexto = (ind) => qtdTxt(ind.pedidosComErro || 0, 'pedido', 'pedidos') + ' (' + qtdTxt(ind.linhasComErro || 0, 'linha', 'linhas') + ', ' + qtdTxt(ind.pecasDivergentes || 0, 'peça', 'peças') + '; ' + qtdTxt(ind.ocorrencias != null ? ind.ocorrencias : (ind.erros || 0), 'ocorrência', 'ocorrências') + ')';
+  const taxasTexto = (ind) => pctFino(ind.taxaPedidos) + ' dos pedidos, ' + pctFino(ind.taxaLinhas) + ' das linhas, ' + (ind.pecasPorMil == null ? '—' : numeroBr(ind.pecasPorMil, 1, true)) + ' por 1.000 peças';
+  // tipo: 'separador' | 'sem_separador' | 'conferente' | 'periodo'. Frases curtas, sem jargão, com a produção e os erros em números absolutos (pedidos, linhas e peças).
   function leituraDe(ind, tipo) {
     const n = ind.pedidos, pe = ind.pedidosComErro;
     if (!n) return 'Sem pedidos conferidos no período.';
-    const pl = (k, um, varios) => k + ' ' + (k === 1 ? um : varios);
+    const mais = ind.base === 'media_diaria' && ind.diaInfo && ind.diaInfo.dias > 1 && ind.total;
+    const dd = mais ? numeroBr(ind.diaInfo.dias, 0) + ' dias' : '';
     let base;
-    if (tipo === 'separador') base = 'Separou ' + pl(n, 'pedido', 'pedidos') + (pe ? ' e teve ' + pe + ' com erro' : ' e nenhum teve erro') + ' (' + pctTxt(ind.taxaPedidos) + ')';
-    else if (tipo === 'conferente') base = 'Conferiu ' + pl(n, 'pedido', 'pedidos') + (pe ? ' e ' + pl(pe, 'teve erro lançado', 'tiveram erro lançado') : ' e nenhum teve erro lançado') + ' (' + pctTxt(ind.taxaPedidos) + ')';
-    else base = pl(n, 'pedido conferido', 'pedidos conferidos') + (pe ? ', ' + pe + ' com erro' : ', nenhum com erro') + ' (' + pctTxt(ind.taxaPedidos) + ')';
-    if (ind.base === 'media_diaria' && ind.diaInfo && ind.diaInfo.dias > 1 && ind.total) {
-      const dd = ind.diaInfo.dias + ' dias';
-      if (tipo === 'separador') base = 'Separou ' + pl(n, 'pedido', 'pedidos') + ' em ' + dd + ': média diária de ' + pctTxt(ind.taxaPedidos) + ' de pedidos com erro (total do período: ' + pe + ' de ' + n + ', ' + pctTxt(ind.total.taxaPedidos) + ')';
-      else if (tipo === 'conferente') base = 'Conferiu ' + pl(n, 'pedido', 'pedidos') + ' em ' + dd + ': média diária de ' + pctTxt(ind.taxaPedidos) + ' com erro lançado (total do período: ' + pe + ' de ' + n + ')';
-      else base = pl(n, 'pedido conferido', 'pedidos conferidos') + ' em ' + dd + ': média diária de ' + pctTxt(ind.taxaPedidos) + ' com erro (total do período: ' + pe + ' de ' + n + ', ' + pctTxt(ind.total.taxaPedidos) + ')';
+    if (!mais) {
+      if (tipo === 'separador') base = 'Separou ' + producaoTexto(ind) + (pe ? ' e errou em ' + errosTexto(ind) : ' e não errou em nenhum pedido') + ': ' + taxasTexto(ind);
+      else if (tipo === 'conferente') base = 'Conferiu ' + producaoTexto(ind) + (pe ? ' e registrou erro em ' + errosTexto(ind) : ' e não registrou nenhum erro') + ': ' + taxasTexto(ind);
+      else if (tipo === 'sem_separador') base = 'Sem separador identificado no SC9: ' + producaoTexto(ind) + (pe ? ', com erro em ' + errosTexto(ind) : ', nenhum com erro') + ': ' + taxasTexto(ind);
+      else base = producaoTexto(ind, 'pedido conferido', 'pedidos conferidos') + (pe ? ', com erro em ' + errosTexto(ind) : ', nenhum com erro') + ': ' + taxasTexto(ind);
+    } else {
+      const tot = pe + ' de ' + numeroBr(n, 0) + ', ' + pctFino(ind.total.taxaPedidos);
+      if (tipo === 'separador') base = 'Em ' + dd + ' separou ' + producaoTexto(ind) + (pe ? '; errou em ' + errosTexto(ind) : '; não errou em nenhum pedido') + '. Média diária: ' + pctFino(ind.taxaPedidos) + ' de pedidos com erro (total do período: ' + tot + ')';
+      else if (tipo === 'sem_separador') base = 'Em ' + dd + ', sem separador identificado no SC9: ' + producaoTexto(ind) + (pe ? ', com erro em ' + errosTexto(ind) : ', nenhum com erro') + '. Média diária: ' + pctFino(ind.taxaPedidos) + ' de pedidos com erro (total do período: ' + tot + ')';
+      else if (tipo === 'conferente') base = 'Em ' + dd + ' conferiu ' + producaoTexto(ind) + (pe ? '; registrou erro em ' + errosTexto(ind) : '; não registrou nenhum erro') + '. Média diária: ' + pctFino(ind.taxaPedidos) + ' de pedidos com erro lançado (total do período: ' + tot + ')';
+      else base = 'Em ' + dd + ', ' + producaoTexto(ind, 'pedido conferido', 'pedidos conferidos') + (pe ? ', com erro em ' + errosTexto(ind) : ', nenhum com erro') + '. Média diária: ' + pctFino(ind.taxaPedidos) + ' de pedidos com erro (total do período: ' + tot + ')';
     }
     if (ind.amostraPequena) return base + '. Amostra pequena (menos de ' + ind.amostraMinima + ' pedidos): não concluir.';
     const st = (l) => (l === 'verde' ? 'dentro da meta' : l === 'amarelo' ? 'acima da meta' : 'bem acima da meta');
     const sp = ind.semaforos ? ind.semaforos.pedidos : ind.semaforo;
-    let t = base + ': ' + st(sp) + ' de pedidos (' + Number(ind.metaPedidos).toFixed(1).replace('.', ',') + '%)';
+    let t = base + ' — ' + st(sp) + ' de pedidos (' + Number(ind.metaPedidos).toFixed(1).replace('.', ',') + '%)';
     if (ind.semaforo !== sp) t += '; no índice composto, ' + (ind.semaforo === 'verde' ? 'dentro da meta' : ind.semaforo === 'amarelo' ? 'em atenção' : 'vermelho');
     else if (ind.semaforo !== 'verde' && !ind.conclusivo) t += ', mas a margem de erro ainda inclui a meta';
     return t + '.';
+  }
+  // Aviso de "Qualidade do dado" sobre as linhas sem separador identificado no SC9, COM a contagem. sem = { pedidos, linhas, pecas, pedidosComErro, linhasComErro, ocorrencias }.
+  function avisoSemSeparador(sem) {
+    if (!sem || !(sem.linhas > 0)) return '';
+    const erro = sem.ocorrencias ? ' Delas, ' + qtdTxt(sem.pedidosComErro, 'pedido tem', 'pedidos têm') + ' erro lançado (' + qtdTxt(sem.linhasComErro, 'linha', 'linhas') + ', ' + qtdTxt(sem.ocorrencias, 'ocorrência', 'ocorrências') + ').' : '';
+    return qtdTxt(sem.pedidos, 'pedido conferido tem', 'pedidos conferidos têm') + ' linhas sem separador identificado no SC9: ' + qtdTxt(sem.linhas, 'linha', 'linhas') + ' e ' + qtdTxt(sem.pecas, 'peça', 'peças') + '. Elas ficam em "Sem separador" e não entram no ranking.' + erro;
+  }
+  /* ---------- colunas absolutas (tabelas e CSV): pedidos, linhas e peças separados, depois os erros, lado a lado ---------- */
+  const COLUNAS_ABS = [['pedidos', 'Pedidos separados'], ['linhas', 'Linhas'], ['pecas', 'Peças'], ['pedidosComErro', 'Pedidos com erro'], ['linhasComErro', 'Linhas com erro'], ['pecasDivergentes', 'Peças divergentes'], ['ocorrencias', 'Ocorrências de erro']];
+  const csvNum = (v) => (v == null || v === '' ? '' : String(v).replace('.', ','));
+  const csvPct = (v) => (v == null ? '' : (Math.round(v * 10000) / 100).toFixed(2).replace('.', ','));
+  const dataBrTxt = (d) => (d && DIA_RE.test(d) ? d.slice(8, 10) + '/' + d.slice(5, 7) + '/' + d.slice(0, 4) : '');
+  const SEMAFORO_TXT = { verde: 'Dentro da meta', amarelo: 'Atenção', vermelho: 'Acima da meta', insuficiente: 'Amostra insuficiente' };
+  const cabecalhoCsvComparativo = (nomeDim) => [nomeDim].concat(COLUNAS_ABS.map((c) => c[1]), ['Taxa de pedidos com erro (%) (média diária)', 'IC 95% inferior (%)', 'IC 95% superior (%)', 'Taxa de linhas com erro (%)', 'Peças divergentes por 1.000', 'Acurácia (%)', 'Índice de qualidade', 'Semáforo', 'Diferença p/ média da equipe (p.p.)', 'Posição', 'Leitura', 'Dias com produção', 'Taxa total do período (%) (secundária)', 'Mediana das taxas diárias (%)', 'Pior dia', 'Peças divergentes (soma de todas as ocorrências, sem o limite da linha)']);
+  function linhaCsvComparativo(x, nomeCel) {
+    return [nomeCel].concat(COLUNAS_ABS.map((c) => csvNum(x[c[0]])), [csvPct(x.taxaPedidos), x.icPedidos ? csvPct(x.icPedidos.lo) : '', x.icPedidos ? csvPct(x.icPedidos.hi) : '', csvPct(x.taxaLinhas), csvNum(x.pecasPorMil), csvPct(x.acuracia), csvNum(x.indiceQualidade),
+      x.amostraPequena ? 'Amostra pequena' : SEMAFORO_TXT[x.semaforo] || '', x.difEquipePP == null ? '' : csvNum(x.difEquipePP), x.posicao || '', x.leitura || '', x.diaInfo ? x.diaInfo.dias : '', x.total ? csvPct(x.total.taxaPedidos) : '', x.diaInfo ? csvPct(x.diaInfo.medianaTaxaPedidos) : '',
+      x.diaInfo && x.diaInfo.piorDia ? dataBrTxt(x.diaInfo.piorDia.dia) + ' (' + csvPct(x.diaInfo.piorDia.taxaPedidos) + '%)' : '', csvNum(x.pecasDivergentesBrutas)]);
+  }
+  const cabecalhoCsvDiaADia = () => ['Separador', 'Dia da separação'].concat(COLUNAS_ABS.map((c) => (c[0] === 'pedidos' ? 'Separou (pedidos)' : c[1])), ['Taxa de pedidos com erro do dia (%)', 'Taxa de linhas com erro do dia (%)', 'Peças divergentes por 1.000', 'Semáforo do dia', 'Observação']);
+  // grupos: [{ nome, x }] com x.porDia (dias) e x.diaInfo / x.total / x.taxaPedidos / x.taxaLinhas (resumo). Dias primeiro, depois uma linha RESUMO por grupo.
+  function linhasCsvDiaADia(grupos) {
+    const linhas = [];
+    for (const g of grupos) for (const y of (g.x.porDia || [])) linhas.push([g.nome, dataBrTxt(y.dia)].concat(COLUNAS_ABS.map((c) => csvNum(c[0] === 'ocorrencias' && y.ocorrencias == null ? y.erros : y[c[0]])), [csvPct(y.taxaPedidos), csvPct(y.taxaLinhas), csvNum(y.pecasPorMil), y.baixaAmostra ? 'Baixa amostra' : SEMAFORO_TXT[y.semaforo] || '', y.baixaAmostra ? 'dia de baixa amostra' : '']));
+    const resumo = grupos.map((g) => {
+      const di = g.x.diaInfo, t = g.x.total || {};
+      return [g.nome, 'RESUMO'].concat(COLUNAS_ABS.map((c) => csvNum(c[0] === 'pedidos' ? t.pedidos : c[0] === 'linhas' ? t.linhas : c[0] === 'pecas' ? t.pecas : c[0] === 'pedidosComErro' ? t.pedidosComErro : c[0] === 'linhasComErro' ? t.linhasComErro : c[0] === 'pecasDivergentes' ? t.pecasDivergentes : t.ocorrencias)),
+        ['média diária ' + csvPct(g.x.taxaPedidos) + '%', 'média diária ' + csvPct(g.x.taxaLinhas) + '%', '', '', (di ? di.dias + ' dias; mediana ' + csvPct(di.medianaTaxaPedidos) + '%; pior dia ' + (di.piorDia ? dataBrTxt(di.piorDia.dia) + ' (' + csvPct(di.piorDia.taxaPedidos) + '%)' : '—') + '; ' : '') + 'total do período (secundário): ' + (t.taxaPedidos != null ? csvPct(t.taxaPedidos) + '%' : '—') + (g.x.leitura ? ' | ' + g.x.leitura : '')]);
+    });
+    return { linhas, resumo };
   }
   function linhaComparativa(chave, nome, ind, equipe, tipo, extra) {
     const dif = ind.taxaPedidos != null && equipe.taxaPedidos != null ? arred((ind.taxaPedidos - equipe.taxaPedidos) * 100, 2) : null;
@@ -722,6 +775,7 @@
     const plano = todosPlano.plano, noPeriodo = plano.filter((l) => l.dia >= de && l.dia <= ate);
     const geralAgg = agruparPlano(noPeriodo, () => 'geral').get('geral') || novoAgg();
     const geral = indicadores(geralAgg, cfg, opc);
+    geral.leitura = leituraDe(geral, 'periodo');
     geral.diasComConferencia = geralAgg.dias.size; geral.periodoCurto = geral.diasComConferencia < PERIODO_CURTO_DIAS; geral.periodoCurtoDias = PERIODO_CURTO_DIAS;
     const tendG = tendenciaPlano(plano, ate, () => 'geral', cfg).get('geral') || null; if (tendG) geral.tendencia = tendG;
 
@@ -731,6 +785,8 @@
     const semSepPedidos = universoPeriodo.filter((e) => e.linhas.some((l) => !l.sk) && (!filtro.armazem || e.linhas.some((l) => l.a === filtro.armazem))).length;
     const semSepLinhas = noPeriodo.filter((l) => !l.sk).length;
     const semDataSepLinhas = noPeriodo.filter((l) => l.semDataSep).length, semDataSepPedidos = new Set(noPeriodo.filter((l) => l.semDataSep).map((l) => l.pedido)).size;
+    const semSepAgg = novoAgg(); for (const l of noPeriodo) if (!l.sk) somarLinha(semSepAgg, l);
+    const semSeparador = { pedidos: semSepPedidos, linhas: semSepLinhas, pecas: arred(semSepAgg.pecas, 2), pedidosComErro: semSepAgg.pedidosErro.size, linhasComErro: semSepAgg.linhasErro, pecasDivergentes: arred(semSepAgg.pecasDiv, 2), ocorrencias: semSepAgg.erros };
     const semConfPedidos = universoPeriodo.filter((e) => e.linhas.some((l) => !l.ck)).length;
     const noUniverso = new Set(); for (const e of uni.entradas) noUniverso.add(e.pedido);
     const pendentes = []; let informativoSemErro = 0;
@@ -755,7 +811,7 @@
       semBase: !sc9, pedidosConferidosSC9: geral.pedidos,
       pedidosViaSaida: universoPeriodo.filter((e) => e.fonte === 'saida').length,
       linhasSemDataSeparacao: semDataSepLinhas, pedidosSemDataSeparacao: semDataSepPedidos,
-      conferidosSemSeparador: semSepPedidos, linhasSemSeparador: semSepLinhas, conferidosSemConferente: semConfPedidos,
+      conferidosSemSeparador: semSepPedidos, linhasSemSeparador: semSepLinhas, pecasSemSeparador: semSeparador.pecas, semSeparador, avisoSemSeparador: avisoSemSeparador(semSeparador), conferidosSemConferente: semConfPedidos,
       conferidosSemData: uni.qual.semData, bloqueadosFora: uni.qual.bloqueadosFora,
       errosForaDoSC9: errosPendentes, pedidosComErroForaDoSC9: new Set(pendentes.map((x) => x.pedido)).size,
       pendencias: pendentes.slice(0, 50), pendenciasTotal: pendentes.length,
@@ -773,7 +829,7 @@
     const ordem = (a, b) => (a.indiceQualidade === b.indiceQualidade ? (a.taxaPedidos - b.taxaPedidos) || (b.pedidos - a.pedidos) : b.indiceQualidade - a.indiceQualidade);
     const ranque = separadores.filter(elegivel).sort(ordem); ranque.forEach((s, i) => { s.posicao = i + 1; });
     const demais = separadores.filter((s) => !elegivel(s)).sort((a, b) => b.pedidos - a.pedidos || a.nome.localeCompare(b.nome, 'pt-BR'));
-    demais.forEach((s) => { s.posicao = null; s.motivoSemRank = s.chave === '' ? 'Linhas sem separador identificado no SC9: não entram no ranking.' : 'Amostra insuficiente (menos de ' + cfg.amostraMinima + ' pedidos conferidos).'; });
+    demais.forEach((s) => { s.posicao = null; s.motivoSemRank = s.chave === '' ? 'Linhas sem separador identificado no SC9 (' + qtdTxt(s.pedidos, 'pedido', 'pedidos') + ', ' + qtdTxt(s.linhas, 'linha', 'linhas') + ', ' + qtdTxt(s.pecas, 'peça', 'peças') + '): não entram no ranking.' : 'Amostra insuficiente (menos de ' + cfg.amostraMinima + ' pedidos conferidos).'; });
 
     // média das médias: média das médias diárias de cada separador identificado (cada separador pesa igual)
     { const md = separadores.filter((x) => x.chave !== '' && x.taxaPedidos != null); geral.mediaDosSeparadores = md.length ? { separadores: md.length, taxaPedidos: arred(media(md.map((x) => x.taxaPedidos))), taxaLinhas: arred(media(md.map((x) => x.taxaLinhas || 0))) } : null; }
@@ -788,8 +844,8 @@
       .map((x) => ({ periodo: x.periodo, pedidos: x.pedidos, pedidosComErro: x.pedidosComErro, linhas: x.linhas, linhasComErro: x.linhasComErro, pecas: x.pecas, pecasDivergentes: x.pecasDivergentes, erros: x.erros, taxaPedidos: x.taxaPedidos, taxaLinhas: x.taxaLinhas, pecasPorMil: x.pecasPorMil, icPedidos: x.icPedidos, amostraPequena: x.amostraPequena }));
     const compPeriodo = (mapa, nomeDe) => [...mapa.entries()].map(([k, a]) => linhaComparativa(k, nomeDe(k), indicadores(a, cfg, opc), geral, 'periodo')).sort((a, b) => (a.chave < b.chave ? -1 : 1));
     const comparativo = {
-      equipe: { base: geral.base, total: geral.total, porDia: geral.porDia, diaInfo: geral.diaInfo, mediaDosSeparadores: geral.mediaDosSeparadores, ocorrencias: geral.ocorrencias, pedidos: geral.pedidos, pedidosComErro: geral.pedidosComErro, taxaPedidos: geral.taxaPedidos, taxaLinhas: geral.taxaLinhas, pecasPorMil: geral.pecasPorMil, indiceQualidade: geral.indiceQualidade, diasTrabalhados: geral.diasTrabalhados, mediaPedidosDia: geral.mediaPedidosDia, mediaErrosDia: geral.mediaErrosDia, metaPedidos: cfg.metaPedidos },
-      separadores: ranque.concat(demais).map((x) => linhaComparativa(x.chave, x.nome, x, geral, 'separador', { posicao: x.posicao, motivoSemRank: x.motivoSemRank || '' })),
+      equipe: { leitura: geral.leitura, base: geral.base, total: geral.total, porDia: geral.porDia, diaInfo: geral.diaInfo, mediaDosSeparadores: geral.mediaDosSeparadores, ocorrencias: geral.ocorrencias, pedidos: geral.pedidos, pedidosComErro: geral.pedidosComErro, taxaPedidos: geral.taxaPedidos, taxaLinhas: geral.taxaLinhas, pecasPorMil: geral.pecasPorMil, indiceQualidade: geral.indiceQualidade, diasTrabalhados: geral.diasTrabalhados, mediaPedidosDia: geral.mediaPedidosDia, mediaErrosDia: geral.mediaErrosDia, metaPedidos: cfg.metaPedidos },
+      separadores: ranque.concat(demais).map((x) => linhaComparativa(x.chave, x.nome, x, geral, x.chave === '' ? 'sem_separador' : 'separador', { posicao: x.posicao, motivoSemRank: x.motivoSemRank || '' })),
       conferentes: [...porConf.entries()].map(([k, a]) => linhaComparativa(k, k === '' ? 'Conferente não identificado' : (nomeConf.get(k) || k), indicadores(a, cfg, opc), geral, 'conferente')),
       dia: compPeriodo(agruparPlano(noPeriodo, (l) => l.dia), (k) => k),
       semana: compPeriodo(agruparPlano(noPeriodo, (l) => semanaDe(l.dia)), (k) => k),
@@ -815,6 +871,6 @@
     texto, normalizarPedido, chavePessoa, nomePessoa, diaSP, somaDias, semanaDe, mesDe, diasEntre, DIA_RE,
     normalizarConfig, validarConfig,
     montarPedido, validarErrosDaLinha, validarMarcacoes, montarRegistro, efetivo, validarAjuste,
-    wilson, agrupar, indicadores, pedidosBloqueados, baseConferidos, universoConferidos, linhasDoUniverso, agruparPlano, montarPainelConferidos, leituraDe, ordenarComparativo, intervaloTexto, baseSeparados, contarSeparados, cobertura, pareto, tendenciaDe, recortar, montarPainel, listaComErro, resumoErroDoPedido
+    wilson, agrupar, indicadores, pedidosBloqueados, baseConferidos, universoConferidos, linhasDoUniverso, agruparPlano, montarPainelConferidos, leituraDe, avisoSemSeparador, numeroBr, COLUNAS_ABS, cabecalhoCsvComparativo, linhaCsvComparativo, cabecalhoCsvDiaADia, linhasCsvDiaADia, ordenarComparativo, intervaloTexto, baseSeparados, contarSeparados, cobertura, pareto, tendenciaDe, recortar, montarPainel, listaComErro, resumoErroDoPedido
   };
 });

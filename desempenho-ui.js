@@ -21,16 +21,17 @@
     st.carregando = false; ctx.desenhar();
   }
 
+  const vz = (v) => (v == null ? '' : String(v).replace('.', ','));
   function csvResumo(d) {
     C.baixarCsv('desempenho-separador-' + d.de + '-a-' + d.ate + '.csv',
-      ['Posição', 'Separador', 'Dias trabalhados', 'Pedidos por dia', 'Linhas por dia', 'Peças por dia (volume)', 'Pedidos no período', 'Linhas no período', 'Peças no período', 'Índice de produtividade', 'Pedidos conferidos (erros)', 'Índice de qualidade', 'Amostra de erros', 'Índice de desempenho', 'Base do índice'],
+      ['Posição', 'Separador', 'Dias trabalhados', 'Pedidos por dia', 'Linhas por dia', 'Peças por dia (volume)', 'Pedidos no período', 'Linhas no período', 'Peças no período', 'Índice de produtividade', 'Pedidos conferidos (erros)', 'Linhas conferidas (erros)', 'Peças conferidas (erros)', 'Pedidos com erro', 'Linhas com erro', 'Peças divergentes', 'Ocorrências de erro', 'Índice de qualidade', 'Amostra de erros', 'Índice de desempenho', 'Base do índice'],
       d.pessoas.map((p) => [p.posicao || '', p.nome, p.diasTrabalhados, String(p.mediaDia.pedidos).replace('.', ','), String(p.mediaDia.linhas).replace('.', ','), p.mediaDia.pecas, p.total.pedidos, p.total.linhas, String(p.total.pecas).replace('.', ','),
-        p.indiceProdutividade == null ? '' : String(p.indiceProdutividade).replace('.', ','), p.qualidade.pedidosConferidos, p.qualidade.indiceQualidade == null ? '' : String(p.qualidade.indiceQualidade).replace('.', ','), (AMOSTRA[p.qualidade.amostra] || [''])[0],
+        p.indiceProdutividade == null ? '' : String(p.indiceProdutividade).replace('.', ','), p.qualidade.pedidosConferidos, vz(p.qualidade.linhasConferidas), vz(p.qualidade.pecasConferidas), p.qualidade.amostra === 'sem_dados' ? '' : p.qualidade.pedidosComErro, vz(p.qualidade.linhasComErro), vz(p.qualidade.pecasDivergentes), vz(p.qualidade.ocorrencias), p.qualidade.indiceQualidade == null ? '' : String(p.qualidade.indiceQualidade).replace('.', ','), (AMOSTRA[p.qualidade.amostra] || [''])[0],
         p.indiceDesempenho == null ? '' : String(p.indiceDesempenho).replace('.', ','), BASE[p.base] || '']));
   }
   function csvDias(d) {
-    const linhas = []; for (const p of d.pessoas) for (const x of p.porDia) { const e = (p.qualidade.porDia || []).find((y) => y.dia === x.dia); linhas.push([p.nome, dataBr(x.dia), x.pedidos, x.linhas, String(x.pecas).replace('.', ','), e ? e.pedidos : '', e ? e.pedidosComErro : '', e && e.taxaPedidos != null ? String(Math.round(e.taxaPedidos * 10000) / 100).replace('.', ',') : '', e && e.baixaAmostra ? 'baixa amostra' : '']); }
-    C.baixarCsv('desempenho-separador-por-dia-' + d.de + '-a-' + d.ate + '.csv', ['Separador', 'Dia', 'Pedidos', 'Linhas', 'Peças (volume)', 'Pedidos conferidos', 'Pedidos com erro', 'Taxa de erro do dia (%)', 'Observação'], linhas);
+    const linhas = []; for (const p of d.pessoas) for (const x of p.porDia) { const e = (p.qualidade.porDia || []).find((y) => y.dia === x.dia); linhas.push([p.nome, dataBr(x.dia), x.pedidos, x.linhas, String(x.pecas).replace('.', ','), e ? e.pedidos : '', e ? vz(e.linhas) : '', e ? vz(e.pecas) : '', e ? e.pedidosComErro : '', e ? vz(e.linhasComErro) : '', e ? vz(e.pecasDivergentes) : '', e ? vz(e.erros) : '', e && e.taxaPedidos != null ? String(Math.round(e.taxaPedidos * 10000) / 100).replace('.', ',') : '', e && e.baixaAmostra ? 'baixa amostra' : '']); }
+    C.baixarCsv('desempenho-separador-por-dia-' + d.de + '-a-' + d.ate + '.csv', ['Separador', 'Dia', 'Pedidos', 'Linhas', 'Peças (volume)', 'Pedidos conferidos', 'Linhas conferidas', 'Peças conferidas', 'Pedidos com erro', 'Linhas com erro', 'Peças divergentes', 'Ocorrências de erro', 'Taxa de erro do dia (%)', 'Observação'], linhas);
   }
 
   function celulaQualidade(p) {
@@ -38,17 +39,19 @@
     return h('div', null,
       h('b', { text: q.indiceQualidade == null ? '—' : n1(q.indiceQualidade) }),
       h('span', { class: 'ic', text: n0(q.pedidosConferidos) + (q.pedidosConferidos === 1 ? ' pedido conferido' : ' pedidos conferidos') + (q.diasConsiderados ? ' em ' + q.diasConsiderados + (q.diasConsiderados === 1 ? ' dia' : ' dias') : '') }),
+      q.linhasConferidas != null && q.amostra !== 'sem_dados' ? h('span', { class: 'ic leitura-abs', text: n0(q.linhasConferidas) + ' linhas, ' + n0(q.pecasConferidas) + ' peças · erro em ' + n0(q.pedidosComErro) + (q.pedidosComErro === 1 ? ' pedido' : ' pedidos') + ' (' + n0(q.linhasComErro) + (q.linhasComErro === 1 ? ' linha' : ' linhas') + ', ' + n0(q.pecasDivergentes) + (q.pecasDivergentes === 1 ? ' peça' : ' peças') + ')' }) : null,
       q.taxaPedidos != null && q.amostra !== 'sem_dados' ? h('span', { class: 'ic', text: 'Média diária de pedidos com erro: ' + (q.taxaPedidos * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + '%' + (q.piorDia ? ' · pior dia ' + dataBr(q.piorDia.dia) + ': ' + (q.piorDia.taxaPedidos * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + '%' : '') }) : null,
       q.totalPeriodo && q.totalPeriodo.pedidos ? h('span', { class: 'ic', text: 'Total do período: ' + n0(q.totalPeriodo.pedidosComErro) + ' de ' + n0(q.totalPeriodo.pedidos) + ' pedidos' }) : null,
       C.selo(a[0], a[1], true), q.amostra === 'ok' && sm ? C.selo(sm[0], sm[1], true) : null);
   }
   function detalheDias(p) {
     return h('div', { class: 'corpo' },
+      p.qualidade.leitura && p.qualidade.amostra !== 'sem_dados' ? h('p', { class: 'er-nota', style: 'font-weight:600;margin:0 0 8px', text: p.qualidade.leitura }) : null,
       p.avisos.length ? h('ul', { class: 'er-nota', style: 'margin:0 0 8px;padding-left:18px' }, p.avisos.map((a) => h('li', { text: a }))) : null,
       h('p', { class: 'er-nota', text: 'Componentes (média diária ÷ referência): pedidos ' + (p.componentes.pedidos == null ? '—' : p.componentes.pedidos.toLocaleString('pt-BR')) + ' · linhas ' + (p.componentes.linhas == null ? '—' : p.componentes.linhas.toLocaleString('pt-BR')) + ' · peças ' + (p.componentes.pecas == null ? '—' : p.componentes.pecas.toLocaleString('pt-BR')) + '. Melhor dia: ' + n0(p.melhorDia.pedidos) + ' pedidos, ' + n0(p.melhorDia.linhas) + ' linhas, ' + n0(p.melhorDia.pecas) + ' peças.' }),
       h('div', { class: 'tabela-rolagem' }, h('table', { class: 'er-tabela er-tabela-cartoes', 'aria-label': 'Produção por dia de ' + p.nome },
-        h('thead', null, h('tr', null, ['Dia', 'Pedidos', 'Linhas', 'Peças (volume)', 'Conferidos', 'Com erro', 'Taxa de erro do dia'].map((t, i) => h('th', { class: i ? 'num' : null, text: t })))),
-        h('tbody', null, p.porDia.map((x) => { const e = (p.qualidade.porDia || []).find((y) => y.dia === x.dia); return h('tr', null, td('Dia', dataBr(x.dia)), td('Pedidos', n0(x.pedidos), 'num'), td('Linhas', n0(x.linhas), 'num'), td('Peças (volume)', n0(x.pecas), 'num'), td('Conferidos', e ? n0(e.pedidos) : '—', 'num'), td('Com erro', e ? n0(e.pedidosComErro) : '—', 'num'), td('Taxa de erro do dia', e && e.taxaPedidos != null ? (e.taxaPedidos * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + '%' + (e.baixaAmostra ? ' (baixa amostra)' : '') : '—', 'num')); })))));
+        h('thead', null, h('tr', null, ['Dia', 'Pedidos', 'Linhas', 'Peças (volume)', 'Pedidos conferidos', 'Linhas conferidas', 'Peças conferidas', 'Pedidos com erro', 'Linhas com erro', 'Peças divergentes', 'Ocorrências de erro', 'Taxa de erro do dia'].map((t, i) => h('th', { class: i ? 'num' : null, text: t })))),
+        h('tbody', null, p.porDia.map((x) => { const e = (p.qualidade.porDia || []).find((y) => y.dia === x.dia); return h('tr', null, td('Dia', dataBr(x.dia)), td('Pedidos', n0(x.pedidos), 'num'), td('Linhas', n0(x.linhas), 'num'), td('Peças (volume)', n0(x.pecas), 'num'), ...[['Pedidos conferidos', 'pedidos'], ['Linhas conferidas', 'linhas'], ['Peças conferidas', 'pecas'], ['Pedidos com erro', 'pedidosComErro'], ['Linhas com erro', 'linhasComErro'], ['Peças divergentes', 'pecasDivergentes'], ['Ocorrências de erro', 'erros']].map(([r, k]) => td(r, e && e[k] != null ? n0(e[k]) : '—', 'num')), td('Taxa de erro do dia', e && e.taxaPedidos != null ? (e.taxaPedidos * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + '%' + (e.baixaAmostra ? ' (baixa amostra)' : '') : '—', 'num')); })))));
   }
 
   function tela(ctx) {

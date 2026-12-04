@@ -190,7 +190,7 @@ test('painel (denominador = pedidos conferidos no SC9): erro lançado é o numer
     assert.ok(d.separadores.some((s) => s.nome === 'Sem separador'));
     assert.equal(d.conferentes.length, 1); assert.equal(d.conferentes[0].pedidos, 7);
     // comparativo lado a lado e leitura em linguagem simples
-    const cs = d.comparativo.separadores.find((s) => s.chave === 'sergio carlos'); assert.ok(/Separou 2 pedidos e teve 1 com erro/.test(cs.leitura)); assert.ok(/Amostra pequena \(menos de 30 pedidos\): não concluir/.test(cs.leitura)); assert.ok(/^entre /.test(cs.intervalo)); assert.equal(typeof cs.difEquipePP, 'number');
+    const cs = d.comparativo.separadores.find((s) => s.chave === 'sergio carlos'); assert.ok(/Separou 2 pedidos \(\d+ linhas?, [\d.,]+ peças?\) e errou em 1 pedido \(\d+ linhas?, [\d.,]+ peças?; \d+ ocorrências?\)/.test(cs.leitura), cs.leitura); assert.ok(/Amostra pequena \(menos de 30 pedidos\): não concluir/.test(cs.leitura)); assert.ok(/^entre /.test(cs.intervalo)); assert.equal(typeof cs.difEquipePP, 'number');
     assert.equal(d.comparativo.equipe.pedidos, 7); assert.equal(d.comparativo.dia.length >= 1, true);
     // qualidade do dado: o erro dos pedidos antigos não está no SC9 carregado, então não entra na taxa e aparece como pendência
     const q = d.geral.qualidadeDado; assert.equal(q.errosForaDoSC9, 1); assert.equal(q.pendencias[0].pedido, '200000'); assert.equal(q.pendencias[0].motivo, 'nao_na_base');
