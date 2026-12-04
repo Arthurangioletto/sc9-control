@@ -278,7 +278,7 @@ test('separou 50 e 1 pedido com erro x separou 3 e 1 com erro: o denominador é 
   const p = painelSC9(items, regs);
   const ana = p.comparativo.separadores.find((x) => x.nome === 'Ana Souza'), bia = p.comparativo.separadores.find((x) => x.nome === 'Bia Lima'), caio = p.comparativo.separadores.find((x) => x.nome === 'Caio Reis');
   assert.equal(ana.pedidos, 50); assert.equal(ana.pedidosComErro, 1); assert.equal(ana.taxaPedidos, 0.02); assert.equal(ana.intervalo, 'entre 0,4% e 10,5%');
-  assert.match(ana.leitura, /^Separou 50 pedidos e teve 1 com erro \(2,0%\): dentro da meta de pedidos/);
+  assert.match(ana.leitura, /^Separou 50 pedidos \(50 linhas, 500 peças\) e errou em 1 pedido \(1 linha, 1 peça; 1 ocorrência\): 2,0% dos pedidos, 2,0% das linhas, 2,0 por 1\.000 peças — dentro da meta de pedidos/);
   assert.equal(bia.pedidos, 3); assert.equal(bia.taxaPedidos, 1 / 3); assert.equal(bia.intervalo, 'entre 6,1% e 79,2%'); assert.equal(bia.amostraPequena, true); assert.equal(bia.posicao, null);
   assert.match(bia.leitura, /Amostra pequena \(menos de 30 pedidos\): não concluir\.$/);
   assert.equal(caio.pedidos, 300); assert.equal(caio.pedidosComErro, 5); assert.equal(caio.amostraPequena, false);
@@ -361,8 +361,8 @@ test('registros antigos "sem erros" são só informação: não entram em taxa n
 });
 
 test('leitura em linguagem simples: conferente, período e semáforo', () => {
-  const base = { pedidos: 100, pedidosComErro: 1, taxaPedidos: 0.01, amostraPequena: false, amostraMinima: 30, semaforo: 'verde', semaforos: { pedidos: 'verde' }, metaPedidos: 3, conclusivo: false };
-  assert.equal(C.leituraDe(base, 'conferente'), 'Conferiu 100 pedidos e 1 teve erro lançado (1,0%): dentro da meta de pedidos (3,0%).');
-  assert.equal(C.leituraDe(Object.assign({}, base, { pedidosComErro: 0, taxaPedidos: 0 }), 'periodo'), '100 pedidos conferidos, nenhum com erro (0,0%): dentro da meta de pedidos (3,0%).');
+  const base = { pedidos: 100, pedidosComErro: 1, linhas: 900, linhasComErro: 2, pecas: 5400, pecasDivergentes: 7, ocorrencias: 3, taxaLinhas: 2 / 900, pecasPorMil: 1.3, taxaPedidos: 0.01, amostraPequena: false, amostraMinima: 30, semaforo: 'verde', semaforos: { pedidos: 'verde' }, metaPedidos: 3, conclusivo: false };
+  assert.equal(C.leituraDe(base, 'conferente'), 'Conferiu 100 pedidos (900 linhas, 5.400 peças) e registrou erro em 1 pedido (2 linhas, 7 peças; 3 ocorrências): 1,0% dos pedidos, 0,2% das linhas, 1,3 por 1.000 peças — dentro da meta de pedidos (3,0%).');
+  assert.equal(C.leituraDe(Object.assign({}, base, { pedidosComErro: 0, linhasComErro: 0, pecasDivergentes: 0, ocorrencias: 0, taxaPedidos: 0, taxaLinhas: 0, pecasPorMil: 0 }), 'periodo'), '100 pedidos conferidos (900 linhas, 5.400 peças), nenhum com erro: 0,0% dos pedidos, 0,0% das linhas, 0,0 por 1.000 peças — dentro da meta de pedidos (3,0%).');
   assert.equal(C.leituraDe({ pedidos: 0 }, 'separador'), 'Sem pedidos conferidos no período.');
 });

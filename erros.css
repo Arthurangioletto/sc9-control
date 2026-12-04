@@ -164,6 +164,10 @@ body.er.embed .pagina { padding-top: 12px; }
 .er-comp tr.er-leitura td { padding: 2px 8px 12px; font-size: 13px; color: var(--texto); background: var(--suave); border-top: 0; }
 .er-comp tr.er-leitura .rot { font-weight: 700; color: var(--mudo); }
 .er-comp tr.er-leitura.fraca td { color: var(--mudo); }
+.er-comp tr.er-grupos th { text-align: center; font-size: 11px; text-transform: uppercase; letter-spacing: .03em; padding: 4px 4px; border-bottom: 0; border-left: 1px solid var(--linha); color: var(--mudo); }
+.er-comp tr.er-grupos th.g-prod { background: #eef3ff; } .er-comp tr.er-grupos th.g-erro { background: #fdeceb; } .er-comp tr.er-grupos th.g-taxa { background: var(--suave); }
+.er-comp td.abs-erro { background: #fffafa; }
+.er-leitura-geral .rot { color: var(--mudo); }
 .er-comp-barra { position: relative; height: 12px; min-width: 160px; max-width: 420px; border-radius: 999px; background: var(--suave); border: 1px solid var(--linha); }
 .er-comp-barra i { display: block; height: 100%; border-radius: 999px; background: #3a6cf5; }
 .er-comp-barra.verde i { background: #1f9d63; } .er-comp-barra.amarelo i { background: #e49a2e; } .er-comp-barra.vermelho i { background: #d02d20; } .er-comp-barra.cinza i { background: #aab0bd; }
