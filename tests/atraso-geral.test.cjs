@@ -74,6 +74,19 @@ test('rota /api/atraso-geral: sem login 401; com login devolve o geral do últim
     const j = await r.json();
     assert.equal(j.total.pedidos, 2); assert.equal(j.total.enviados, 1); assert.equal(j.total.pecas, 40); assert.equal(j.total.pecasEnviadas, 10);
     assert.equal((await (await fetch(base + '/api/atraso-geral?arm=BH', { headers: { ...hdr, Cookie: ck } })).json()).total.pedidos, 0);
+    const enviar = items => fetch(base + '/api/save', {method:'POST',headers:{...hdr,Cookie:ck},body:JSON.stringify({orders:[],items,entregaCounts:[['NOV1',1]],sc5PorPedido:[]})});
+    assert.equal((await enviar([it('NOV1','2026-11-23',100),it('NOV2','2026-11-30',200),it('DEZ1','2026-12-01',30)])).status,200);
+    assert.equal((await enviar([it('DEZ1','2026-12-01',30)])).status,200);
+    const nov = await (await fetch(base+'/api/atraso-geral?de=2026-11-01&ate=2026-11-30',{headers:{Cookie:ck}})).json();
+    assert.equal(nov.total.pedidos,2); assert.equal(nov.total.pecas,300);
+    assert.ok(fs.existsSync(path.join(dir,'data','atraso-geral-2026-11.json')));
+    assert.ok(fs.existsSync(path.join(dir,'data','atraso-geral-2026-11-anterior.json')));
+    assert.equal((await fetch(base+'/api/atraso-geral/recuperar',{method:'POST',headers:hdr,body:JSON.stringify({items:[it('X','2026-11-10',500)]})})).status,401);
+    const operacional=fs.readFileSync(path.join(dir,'data','latest.json'),'utf8');
+    const recuperar=await fetch(base+'/api/atraso-geral/recuperar',{method:'POST',headers:{...hdr,Cookie:ck},body:JSON.stringify({items:[it('NOV3','2026-11-10',500)]})});
+    assert.equal(recuperar.status,200);assert.equal(fs.readFileSync(path.join(dir,'data','latest.json'),'utf8'),operacional);
+    const recuperado=await(await fetch(base+'/api/atraso-geral?de=2026-11-01&ate=2026-11-30',{headers:{Cookie:ck}})).json();
+    assert.equal(recuperado.total.pedidos,3);assert.equal(recuperado.total.pecas,800);
   } finally { server.close(); }
 });
 
@@ -88,3 +101,4 @@ test('geral: Tamboré entra como armazém (regra do Cambuci) e o filtro aceita "
   assert.equal(G.montarGeral(snap, { arm: 'Tambore' }).total.pedidos, 2);
   assert.equal(G.montarGeral(snap, { arm: 'Cambuci' }).total.pedidos, 1);
 });
+
