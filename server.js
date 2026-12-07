@@ -65,13 +65,19 @@ const usingSupabase = Boolean(SB_URL && SB_KEY);
 // Antes era relido por inteiro a cada 30 s enquanto alguém consultasse (≈120 downloads de MBs por hora).
 const SNAPSHOT_TTL_MS = Number(process.env.SNAPSHOT_TTL_MS) || 5 * 60 * 1000;
 let snapshotCache = null, snapshotRead = null, snapshotGeneration = 0, snapshotEtag = null;
-const saveSnapshot = async data => {
+const saveSnapshot = async data => comFila('snapshot-sc9', async () => {
+  // Arquiva os meses da carga anterior ANTES de latest.json ser substituído.
+  // Falha na preservação interrompe a troca da base, em vez de perder histórico.
+  const historicoGeral = require('./atraso-geral-store.js').criar({objLoad, objLoadParaGravar, objSave, comFila});
+  const anterior = await loadSnapshot();
+  if (anterior) await historicoGeral.guardar(anterior);
+  await historicoGeral.guardar(data);
   const info = await objSave("latest.json", data);
   snapshotGeneration++;
   snapshotEtag = null; // o ETag do que acabou de ser gravado só é conhecido na próxima leitura completa
   snapshotCache = OBJ_CACHE_ON ? { data, at: Date.now() } : null;
   return info;
-};
+});
 const loadSnapshot = async () => {
   if (!OBJ_CACHE_ON) return (await objLoadCondicional("latest.json", null)).dado; // OBJ_CACHE=0: cada pedido lê do armazenamento, como antes
   if (snapshotCache && Date.now() - snapshotCache.at < SNAPSHOT_TTL_MS) return snapshotCache.data;
@@ -434,7 +440,7 @@ const registraFalha = (k) => { const f = falhas.get(k); const agora = Date.now()
 // tem teto de 8x o limite da rota — antes não havia teto nenhum (uma "bomba gzip" de poucos KB virava GBs na memória).
 const LIMITE_CORPO_PADRAO = 1024 * 1024;
 const LIMITES_CORPO = {
-  "/api/save": MAX_BODY_BYTES, "/api/cadastro-achados": MAX_BODY_BYTES, "/api/movimentacao-analise": MAX_BODY_BYTES,
+  "/api/save": MAX_BODY_BYTES, "/api/atraso-geral/recuperar": MAX_BODY_BYTES, "/api/cadastro-achados": MAX_BODY_BYTES, "/api/movimentacao-analise": MAX_BODY_BYTES,
   "/api/recebimento/entrega": 10 * 1024 * 1024, "/api/controle": 8 * 1024 * 1024, "/api/controle-sd3": 4 * 1024 * 1024, "/api/cadastro-saldos": 8 * 1024 * 1024,
   "/api/entradas-tdc/sd1": MAX_BODY_BYTES, "/api/indicador-i09": MAX_BODY_BYTES, "/api/atraso-historico": 8 * 1024 * 1024, // planilhas/fotos do dia (só admin/estoque)
   // Entradas TDC: conferência física (até 10.000 linhas) e lista de fichas (até 100.000 ids) passam de 1 MB em dias grandes
@@ -595,6 +601,7 @@ SERVABLE.add("consolidado-xlsx.js");
 SERVABLE.add("relatorio-geral-xlsx.js");
 SERVABLE.add("atraso-historico-xlsx.js");
 SERVABLE.add("atraso-historico-ui.js");
+SERVABLE.add("recuperar-historico.html");
 SERVABLE.add("pedidos-fixados.js");
 SERVABLE.add("ocorrencias.js");
 SERVABLE.add("ocorrencias-ui.js");
@@ -3426,6 +3433,19 @@ async function handleApi(req, res, pathname) {
   // Histórico de atraso do Relatório Geral: uma foto por dia, guardada por mês (arquivos atraso-historico-AAAA-MM.json).
   // Gravar um dia troca só aquele dia. GET devolve os últimos N meses (padrão 6) para o Excel montar uma aba por mês.
   // Geral lançado × feito (Histórico de Atraso): pedidos e peças lançados no SC9 num período contra o que foi feito (Enviado). Só leitura.
+  if (pathname === '/api/atraso-geral/recuperar' && method === 'POST') {
+    if (!(await exigir(req, res, ['admin']))) return;
+    try {
+      const corpo = await readJsonBody(req);
+      if (!corpo || !Array.isArray(corpo.items) || !corpo.items.length || corpo.items.length > 200000) return sendJson(res,400,{error:'Base preservada inválida.'});
+      const G = require('./atraso-geral.js');
+      if (corpo.items.some(it => !it || !it.pedido || !G.intervaloDaBase({items:[it]}).de || !Number.isFinite(it.qt) || it.qt < 0)) return sendJson(res,400,{error:'Há linhas com pedido, data, armazém ou quantidade inválidos.'});
+      const base = {items:corpo.items,entregaCounts:Array.isArray(corpo.entregaCounts)?corpo.entregaCounts:[],sc5PorPedido:Array.isArray(corpo.sc5PorPedido)?corpo.sc5PorPedido:[],savedAt:new Date().toISOString()};
+      const store = require('./atraso-geral-store.js');
+      await store.criar({objLoad,objLoadParaGravar,objSave,comFila}).guardar(base);
+      return sendJson(res,200,{ok:true,meses:Object.keys(store.separar(base)).sort(),linhas:base.items.length});
+    } catch(e) { return sendJson(res,500,erroPublico(e,'Erro ao recuperar o histórico mensal.')); }
+  }
   if (pathname === "/api/atraso-geral" && method === "GET") {
     if (!(await linkAtrasoValido(req)) && !(await exigir(req, res, ["admin", "operador"], "geral"))) return;
     res.setHeader("Cache-Control", "no-store");
@@ -3433,15 +3453,10 @@ async function handleApi(req, res, pathname) {
       const q = new URL(req.url, "http://x").searchParams;
       const op = { de: String(q.get("de") || "").slice(0, 10), ate: String(q.get("ate") || "").slice(0, 10), arm: String(q.get("arm") || "").slice(0, 20), tr: String(q.get("tr") || "").slice(0, 40) };
       const snap = await loadSnapshot();
-      const versao = snap && snap.savedAt ? String(snap.savedAt) : "";
-      const chave = [versao, op.de, op.ate, op.arm, op.tr].join("|");
-      if (!global.__atrasoGeralCache) global.__atrasoGeralCache = new Map();
-      const cache = global.__atrasoGeralCache;
-      let r = versao ? cache.get(chave) : null;
-      if (!r) {
-        r = require("./atraso-geral.js").montarGeral(snap, op);
-        if (versao) { if (cache.size >= 30) cache.delete(cache.keys().next().value); cache.set(chave, r); }
-      }
+      const baseHistorica = await require('./atraso-geral-store.js').criar({objLoad, objLoadParaGravar, objSave, comFila}).carregar(snap, op.de, op.ate);
+      const versao = baseHistorica.savedAt ? String(baseHistorica.savedAt) : "";
+      // A versão de um mês recuperado pode mudar sem alterar latest.json.
+      const r = require("./atraso-geral.js").montarGeral(baseHistorica, op);
       return sendJson(res, 200, Object.assign({ baseEm: versao ? new Date(versao).toISOString() : null }, r));
     } catch (e) {
       console.error("Erro no geral lançado x feito:", e);
@@ -5509,3 +5524,4 @@ setTimeout(async () => {
 }, 0).unref();
 
 module.exports = server;
+

@@ -47,7 +47,7 @@
   const MOB = !TV && typeof matchMedia === 'function' && matchMedia('(max-width:640px)').matches; // gráficos em viewBox estreito no celular: rótulos legíveis
   const TV_SLIDES = 6; // telas do rodízio da TV
   const dataIsoValida = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d || '')) && !Number.isNaN(Date.parse(d + 'T00:00:00Z')) && new Date(d + 'T00:00:00Z').toISOString().slice(0, 10) === d;
-  const S = { slide: 0, timer: 0, per: ['7', '15', '30', 'mes', 'todos', 'custom'].includes(q.get('p')) ? q.get('p') : '30', arm: q.get('arm') || '', transp: q.get('tr') || '', de: q.get('de') || '', ate: q.get('ate') || '', ver: {}, taxa: 'semana', geral: { chave: '', dados: null, erro: '', carregando: false }, gm: 'pecas', gn: 'normal', prod: 'pedidos', calor: 'faixa', mais: false };
+  const S = { slide: 0, timer: 0, per: ['7', '15', '30', 'mes', 'todos', 'custom'].includes(q.get('p')) ? q.get('p') : 'mes', arm: q.get('arm') || '', transp: q.get('tr') || '', de: q.get('de') || '', ate: q.get('ate') || '', ver: {}, taxa: 'semana', geral: { chave: '', dados: null, erro: '', carregando: false }, gm: 'pecas', gn: 'normal', prod: 'pedidos', calor: 'faixa', mais: false };
   // período personalizado da URL com data inválida ou faltando: volta para 30 dias (antes derrubava a página)
   if (S.per === 'custom' && !(dataIsoValida(S.de) && dataIsoValida(S.ate))) { S.per = '30'; S.de = ''; S.ate = ''; }
   let sincArm = '', sincTr = ''; // último valor dos filtros que o painel e a lista já combinaram entre si
@@ -55,7 +55,7 @@
     try {
       const u = new URL(location.href);
       const set = (k, v, padrao) => { if (v && v !== padrao) u.searchParams.set(k, v); else u.searchParams.delete(k); };
-      set('p', S.per, '30'); set('arm', S.arm, ''); set('tr', S.transp, '');
+      set('p', S.per, 'mes'); set('arm', S.arm, ''); set('tr', S.transp, '');
       if (S.per === 'custom') { set('de', S.de, ''); set('ate', S.ate, ''); } else { u.searchParams.delete('de'); u.searchParams.delete('ate'); }
       history.replaceState(null, '', u.pathname + u.search + u.hash);
     } catch (e) { /* sem histórico de navegação */ }
@@ -949,7 +949,7 @@
         h('div', { class: 'pn-tv-rodape' }, pontos, h('span', null, 'Alternância automática a cada 20 s · use as setas ← → para trocar de tela · ', h('a', { href: urlSairTv(), style: 'color:#cfe0ff', text: 'Sair (Esc)' }))));
     }
     return h('div', { class: 'pn', id: 'pn-raiz' },
-      hero, barra(p, fr), aviso, geralSeguro(de, ate || de, g), cartoesEl, maisEl,
+      hero, barra(p, fr), aviso, geralSeguro((dia || hoje).slice(0, 8) + '01', dia || hoje, g), cartoesEl, maisEl,
       h('div', { class: 'pn-par' }, evolucao(dias, fx, dia, mmPre), produtividade(dias, dia), taxaSegura(p, g, ate || dia || hoje), gargalosBloco(P().gargalos(p, dia, g)), armazensBloco(P().armazens(p, dia, g)), distribuicaoBloco(P().distribuicao(p, dia, g)), cascataBloco(P().cascata(p, dia, g), dia), calorBloco(P().mapaCalor(p, dia, g, S.calor), S.calor), paretoBloco(P().transportadoras(p, dia, g, 8))),
       tabelaCriticos(p, a, g, agora),
       h('p', { class: 'pn-sep', text: 'Detalhe do dia e pedidos' }));
@@ -966,3 +966,4 @@
 
   root.SC9AtrasoPainelUI = { montar, estado: S };
 })(typeof window === 'object' ? window : globalThis);
+

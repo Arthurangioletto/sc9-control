@@ -56,6 +56,8 @@ const somaDia = (dia, n) => { const d = new Date(dia + 'T00:00:00Z'); d.setUTCDa
 const nz = (x) => (x == null ? null : arred(x, 1));
 
 function analisarPicos(dias, de, ate) {
+  // Inclusive quando a função recebe uma série com meses anteriores.
+  dias = dias.filter(d => d.dia >= de && d.dia <= ate).map(d => Object.assign({}, d));
   // semanas (segunda a domingo) com o que foi lançado e expedido; a primeira e a última podem estar cortadas pelo período
   const mapaSem = new Map();
   for (const d of dias) { const s = segundaDe(d.dia); if (!mapaSem.has(s)) mapaSem.set(s, []); mapaSem.get(s).push(d); }
@@ -122,3 +124,4 @@ function montarGeral(snap, opcoes) {
 }
 
 module.exports = { analisarPicos, limitePico, montarGeral, intervaloDaBase, dadosDoSnapshot, resumo };
+

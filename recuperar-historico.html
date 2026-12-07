@@ -1,0 +1,17 @@
+<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="robots" content="noindex,nofollow"><title>Recuperar histórico · SC9</title>
+<main style="max-width:680px;margin:50px auto;font:16px system-ui;padding:20px"><h1>Recuperar histórico mensal</h1><p>Importa a base preservada para o histórico por mês de liberação. A base operacional atual e as posições diárias de atraso permanecem preservadas. Requer uma sessão de administrador no SC9.</p><label>Base preservada <input id="arquivo" type="file" accept="application/json,.json"></label><pre id="resumo" style="white-space:pre-wrap"></pre><button id="gravar" disabled>Recuperar meses</button><p id="resultado" role="status"></p><a href="/historico-atraso.html">Voltar ao histórico</a></main>
+<script>
+let base;
+document.getElementById('arquivo').onchange=async function(){
+ const msg=document.getElementById('resultado'),btn=document.getElementById('gravar');btn.disabled=true;msg.textContent='';
+ try{base=JSON.parse(await this.files[0].text());if(!Array.isArray(base.items)||!base.items.length)throw Error('Arquivo sem linhas válidas.');
+ const meses={};for(const it of base.items){const m=String(it.dt).slice(0,7);meses[m]=(meses[m]||0)+1;}
+ document.getElementById('resumo').textContent=Object.entries(meses).sort().map(([m,n])=>m+': '+n+' linhas').join('\n');btn.disabled=false;
+ }catch(e){base=null;msg.textContent=e.message;}
+};
+document.getElementById('gravar').onclick=async function(){this.disabled=true;const msg=document.getElementById('resultado');msg.textContent='Recuperando…';try{
+ const headers={'Content-Type':'application/json','X-Sc9-App':'1'};let body=JSON.stringify(base);
+ if(typeof CompressionStream==='function'){body=await new Response(new Blob([body]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();headers['Content-Encoding']='gzip';}
+ const r=await fetch('/api/atraso-geral/recuperar',{method:'POST',headers,body});const j=await r.json();if(!r.ok)throw Error(j.error||'Não foi possível recuperar.');msg.textContent='Recuperado: '+j.meses.join(', ')+'. '+j.linhas+' linhas conferidas. A base operacional atual foi preservada.';
+ }catch(e){msg.textContent=e.message;this.disabled=false;}};
+</script></html>
