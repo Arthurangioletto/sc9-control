@@ -86,10 +86,14 @@ module.exports = function criar(d) {
     const agora = agoraMs(), hoje = B.diaSP(agora), telefone = '+' + String(msg.de || '').replace(/\D/g, '');
     const hora = B.horaDaMensagem(msg.hora, agora);
     const cfg = await config();
-    const v = B.acharVendedora(cfg, telefone);
+    let v = B.acharVendedora(cfg, telefone);
     const base = { resposta: '', tipo: '', pedidos: [], decisoes: [], vendedora: v && v.ativo ? { id: v.id, nome: v.nome, mascarado: B.mascararTelefone(v.telefone) } : null, fixou: [], fixaria: [], item: null, gravou: false, duplicada: false, ignorada: false };
     const chave = B.chaveTelefone(telefone) || telefone, chaveMsg = msg.id ? origem + '|' + msg.id : '';
     if (msg.tipo === 'reaction') return Object.assign(base, { tipo: 'reacao', ignorada: true }); // reação (emoji) a uma mensagem: não é uma pergunta
+    if (!v && cfg.autoCadastro && real && (origem === 'whatsapp' || origem === 'ingest')) { // cadastro automático (ligado pelo administrador): entra com o nome do perfil do WhatsApp
+      const nova = await cadastrarAutomatico(telefone, msg.nome, agora);
+      if (nova) { v = nova; base.vendedora = { id: v.id, nome: v.nome, mascarado: B.mascararTelefone(v.telefone) }; }
+    }
     if (!v || !v.ativo) { // número desconhecido (ou vendedora inativa): resposta padrão, uma vez por dia por número; nada é consultado e nenhum item é criado
       if (real) {
         if (desconhecidos.get(chave) === hoje || desconhecidos.size > 5000) return Object.assign(base, { tipo: 'nao_autorizado', ignorada: true });
@@ -202,6 +206,21 @@ module.exports = function criar(d) {
     const texto = B.montarResposta({ blocos, excedeu, baseEm, agora, algumEncontrado: resultados.some((x) => x.resumo && x.resumo.encontrado), saudacao: B.saudacaoDaMensagem(msg.texto, agora), abertura: reaproveitou ? B.TEXTOS.abertura : '' });
     return Object.assign(base, { tipo: 'pedidos', pedidos, decisoes, resposta: texto, fixou: fixados, fixaria, gravou: gravouLog, item: item && !item.erro ? item : null });
   }
+  // Cadastro automático: dentro da fila do cadastro, relendo o arquivo (quem chegou junto não duplica). Devolve a vendedora (nova ou já existente) ou null.
+  async function cadastrarAutomatico(telefone, nome, agora) {
+    try {
+      let achada = null;
+      await d.comFila('whatsapp-bot-config', async () => {
+        const atual = B.normalizarConfig(await d.objLoadParaGravar(OBJ_CFG));
+        const ja = B.acharVendedora(atual, telefone);
+        if (ja) { achada = ja; return; }
+        const r = B.cadastrarAutomatico(atual, { telefone, nome }, { em: agora });
+        if (!r) return;
+        await d.objSave(OBJ_CFG, r.cfg); achada = r.vendedora;
+      });
+      return achada && achada.ativo ? achada : null;
+    } catch (e) { console.error('Bot de WhatsApp: falha no cadastro automático:', e && e.message); return null; }
+  }
   // código da decisão -> texto da linha de acompanhamento. Na simulação sem gravar, "fixou" aparece como o bot responderia se fixasse.
   function fixacaoDoTexto(motivo, fixaria) {
     if (motivo === 'fixou') return fixaria ? 'fixou' : '';
@@ -266,10 +285,11 @@ module.exports = function criar(d) {
     for (const en of p.entry) for (const ch of (en && Array.isArray(en.changes) ? en.changes : [])) {
       if (!ch || ch.field !== 'messages' || !ch.value) continue;
       const v = ch.value, pid = v.metadata && v.metadata.phone_number_id;
+      const nomes = new Map((Array.isArray(v.contacts) ? v.contacts : []).filter((c) => c && typeof c.wa_id === 'string' && c.profile && typeof c.profile.name === 'string').map((c) => [c.wa_id.slice(0, 20), c.profile.name.slice(0, 60)])); // nome do perfil do WhatsApp (usado só no cadastro automático)
       if (meu && String(pid || '') !== meu) continue; // evento de outro número da mesma conta: não é deste bot
       for (const m of (Array.isArray(v.messages) ? v.messages : [])) {
         if (!m || typeof m.from !== 'string' || typeof m.id !== 'string' || typeof m.type !== 'string') continue;
-        r.push({ de: m.from.slice(0, 20), id: m.id.slice(0, 200), hora: m.timestamp, tipo: m.type.slice(0, 20), texto: m.type === 'text' && m.text && typeof m.text.body === 'string' ? m.text.body.slice(0, B.MAX_TEXTO) : '' });
+        r.push({ de: m.from.slice(0, 20), nome: nomes.get(m.from.slice(0, 20)) || '', id: m.id.slice(0, 200), hora: m.timestamp, tipo: m.type.slice(0, 20), texto: m.type === 'text' && m.text && typeof m.text.body === 'string' ? m.text.body.slice(0, B.MAX_TEXTO) : '' });
         if (r.length >= MAX_MENSAGENS_POR_ENVIO) return r;
       }
     }
@@ -347,7 +367,7 @@ module.exports = function criar(d) {
     if (!/^[a-z_]{2,20}$/.test(tipo)) return d.sendJson(res, 400, { error: 'Tipo inválido.' });
     if (tipo === 'text' && typeof corpo.texto !== 'string') return d.sendJson(res, 400, { error: 'Informe "texto" (a mensagem recebida).' });
     if (tipo === 'text' && corpo.texto.length > B.MAX_TEXTO * 2) return d.sendJson(res, 413, { error: 'Texto muito longo.' });
-    const r = await atender({ de: tel, id, tipo, texto: tipo === 'text' ? corpo.texto.slice(0, B.MAX_TEXTO) : '', hora: corpo.hora }, { origem, ctx });
+    const r = await atender({ de: tel, id, tipo, texto: tipo === 'text' ? corpo.texto.slice(0, B.MAX_TEXTO) : '', hora: corpo.hora, nome: typeof corpo.nome === 'string' ? corpo.nome.slice(0, 60) : '' }, { origem, ctx });
     return d.sendJson(res, 200, { ok: true, duplicada: r.duplicada, autorizada: Boolean(r.vendedora), tipo: r.tipo, pedidos: r.pedidos, fixou: r.fixou, item: r.item ? { id: r.item.id, protocolo: r.item.protocolo, repetida: Boolean(r.item.duplicado) } : null, respostaSugerida: r.resposta });
   }
 
@@ -421,7 +441,7 @@ module.exports = function criar(d) {
       return d.sendJson(res, 500, d.erroPublico(e, 'erro no bot de WhatsApp'));
     }
   }
-  const visaoConfig = (cfg) => ({ versao: cfg.versao, vendedoras: cfg.vendedoras.map(B.visaoVendedora), limites: cfg.limites, padraoLimites: B.LIMITES_PADRAO, faixas: B.FAIXAS, alteracoes: cfg.alteracoes.slice(-50).reverse() });
+  const visaoConfig = (cfg) => ({ versao: cfg.versao, autoCadastro: cfg.autoCadastro === true, maxAutoDia: B.MAX_AUTO_DIA, vendedoras: cfg.vendedoras.map(B.visaoVendedora), limites: cfg.limites, padraoLimites: B.LIMITES_PADRAO, faixas: B.FAIXAS, alteracoes: cfg.alteracoes.slice(-50).reverse() });
 
   return { tratar, atender, respostaSugerida, mensagensDoPayload, processarPayload, assinaturaValida, ocioso: () => Promise.all([...pendentes]), ultimoEnvio: () => estadoEnvio.ultimo };
 };
