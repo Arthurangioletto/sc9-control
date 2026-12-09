@@ -163,11 +163,11 @@ test('a caixa na Central: resposta sugerida com a situação atual, sem nomes de
   const d = await lista(); const it = d.ativos.find((l) => l.origem === 'whatsapp' && l.pedido === '400002');
   assert.ok(it, 'item com vários pedidos'); assert.equal(it.pedidos.length, 5);
   const t = it.respostaSugerida;
-  semNomes(t); assert.match(t, /\*Pedido 400002\*\nSituação: Despachado em/); assert.ok(!/atras|prazo|venc/i.test(t), 'a vendedora não recebe a palavra atraso');
-  assert.match(t, /\*Pedido 400003\*\nSituação: [\s\S]*Vou pedir prioridade para este pedido\./);
+  semNomes(t); assert.match(t, /\*Pedido 400002\*\nSaiu em \d\d\/\d\d/); assert.ok(!/atras|prazo|venc/i.test(t), 'a vendedora não recebe a palavra atraso');
+  assert.match(t, /\*Pedido 400003\*\n[\s\S]*vou pedir prioridade\./);
   assert.match(t, /\*Pedido 400004\*[\s\S]*ainda não desceu para a expedição/); assert.ok(!/\*Pedido 400004\*[^*]*pronto/i.test(t), '"só a saída prova": nota emitida sem saída não é "pronto"');
-  assert.match(t, /\*Pedido 830001\*\nSituação: Bloqueado no Protheus por crédito \(código 01\)/, 'bloqueio só porque ela digitou o número');
-  assert.match(t, /Não localizei esse pedido; confirme o número\./); assert.match(t, /Posição de \d\d\/\d\d \d\d:\d\d\./); assert.ok(!/SC9/.test(t));
+  assert.match(t, /\*Pedido 830001\*\nEstá parado por uma pendência de crédito/, 'bloqueio só porque ela digitou o número'); assert.ok(!/Protheus|código 01/.test(t));
+  assert.match(t, /Não achei esse pedido por aqui; confere o número para mim\?/); assert.ok(!/SC9|Posição de/.test(t));
   const fx = (await fixados()).map((x) => x.pedido);
   assert.ok(fx.includes('400003') && fx.includes('400004') && fx.includes('830001')); assert.ok(!fx.includes('400002') && !fx.includes('999999'), 'despachado e não localizado não fixam');
   // filtro por origem e lista de bloqueados continua fechada para outros pedidos
@@ -194,7 +194,7 @@ test('limite diário de fixações por vendedora (configurável) e mensagem ao a
   assert.equal(fx.length, antes + 2, 'só 2 por dia');
   const it = (await todasZap()).find((l) => l.pedidoPor === 'Ana Teste');
   assert.deepEqual(Object.values(it.zap.fx).sort(), ['fixou', 'fixou', 'limite']);
-  assert.ok(!/limite/i.test(it.respostaSugerida), 'a resposta não expõe o limite interno'); assert.match(it.respostaSugerida, /Vou pedir prioridade para este pedido\./);
+  assert.ok(!/limite/i.test(it.respostaSugerida), 'a resposta não expõe o limite interno'); assert.match(it.respostaSugerida, /vou pedir prioridade\./);
   assert.equal((await salvar({ acao: 'limites', fixadosPorDia: 30, mensagensPorJanela: 20, janelaMin: 10 })).status, 200);
 });
 
@@ -204,7 +204,7 @@ test('número não cadastrado ou inativo: resposta padrão única, nenhum pedido
   saidas.length = 0;
   await msg(TEL_X, 'pedido 400008'); await msg(TEL_X, 'pedido 400008 de novo');
   assert.equal(saidas.length, 1, 'uma resposta só');
-  assert.equal(saidas[0].corpo.text.body, 'Este canal é exclusivo para vendedoras cadastradas. Fale com o responsável.');
+  assert.equal(saidas[0].corpo.text.body, 'Oi! Este número ainda não está liberado para consultar pedidos por aqui. Peça ao seu contato da logística para fazer o cadastro, combinado?');
   assert.equal((await todasZap()).length, itens); assert.equal((await fixados()).length, fx);
   delete process.env.BOT_WHATSAPP_RESPONDE;
 });
@@ -216,17 +216,26 @@ test('resposta automática OPCIONAL (BOT_WHATSAPP_RESPONDE=1): envio pela Cloud 
   const o = saidas[0];
   assert.equal(o.url, '/v26.0/' + PHONE_ID + '/messages'); assert.equal(o.auth, 'Bearer ' + TOKEN_META);
   assert.equal(o.corpo.messaging_product, 'whatsapp'); assert.equal(o.corpo.type, 'text'); assert.equal(o.corpo.recipient_type, 'individual'); assert.equal(o.corpo.to, TEL_VERA.slice(1));
-  assert.match(o.corpo.text.body, /^\*Pedido 400009\*\nSituação: /); semNomes(o.corpo.text.body);
+  assert.match(o.corpo.text.body, /^\*Pedido 400009\*\n(?:Foi liberado|Está sendo|Já )/); semNomes(o.corpo.text.body);
   const it = (await todasZap()).find((l) => l.pedido === '400009'); assert.equal(it.status, 'concluida'); assert.match(it.resposta, /automaticamente/);
   // áudio/imagem: pede o texto com o número do pedido e vira item para a equipe
   saidas.length = 0;
   await msg(TEL_VERA, '', 'audio'); await new Promise((r) => setTimeout(r, 150));
-  assert.match(saidas[0].corpo.text.body, /ainda não consigo ler imagem, PDF ou áudio/);
+  assert.match(saidas[0].corpo.text.body, /ainda não consigo abrir imagem, PDF ou áudio/);
   const m = (await todasZap()).find((l) => l.zap.tipoMsg === 'midia'); assert.ok(m); assert.equal(m.pedido, '');
   // saudação e agradecimento: resposta padrão curta, sem item
   const itens = (await todasZap()).length; saidas.length = 0;
   await msg(TEL_VERA, 'bom dia!'); await new Promise((r) => setTimeout(r, 150));
-  assert.match(saidas[0].corpo.text.body, /envie o número dele/); assert.equal((await todasZap()).length, itens);
+  assert.match(saidas[0].corpo.text.body, /^(Bom dia|Boa tarde|Boa noite)! Tudo bem\? Me manda o número do pedido que eu olho para você\.$/); assert.equal((await todasZap()).length, itens);
+  // assunto que o bot não entende e cobrança sem pedido recente: pergunta o que falta, sem criar item
+  saidas.length = 0;
+  await msg(TEL_VERA, 'me liga por favor'); await new Promise((r) => setTimeout(r, 120));
+  assert.match(saidas[0].corpo.text.body, /chame a logística direto/);
+  // PDF com o número do pedido no nome do arquivo: responde o pedido, sem pedir para digitar
+  saidas.length = 0;
+  const pdf = payloadMsg(TEL_VERA, 'wamid.PDF1', '', 'document'); pdf.entry[0].changes[0].value.messages[0].document.filename = 'PV_400009.pdf';
+  assert.equal((await webhook(pdf)).status, 200); await espera(); await new Promise((r) => setTimeout(r, 150));
+  assert.match(saidas[0].corpo.text.body, /^\*Pedido 400009\*/);
   delete process.env.BOT_WHATSAPP_RESPONDE;
 });
 
@@ -236,17 +245,24 @@ test('urgência e cobrança sem número: item urgente na Central, nota URGENTE n
   assert.equal(saidas.length, 1);
   const t1 = saidas[0].corpo.text.body;
   assert.match(t1, /^(Bom dia|Boa tarde|Boa noite)!\n\n\*Pedido 400013\*/);
-  assert.match(t1, /Vou pedir prioridade para este pedido\./); assert.ok(!/atras|prazo/i.test(t1));
+  assert.match(t1, /Entendi a urgência: vou pedir prioridade\./); assert.ok(!/atras|prazo/i.test(t1));
   const it = (await todasZap()).find((l) => l.pedido === '400013'); assert.ok(it); assert.equal(it.prioridade, 'urgente'); assert.match(it.texto, /urgente/); assert.ok(it.zap.int.includes('urgente'));
   assert.match((await fixados()).find((x) => x.pedido === '400013').nota, /URGENTE/);
   // cobrança sem número: usa o último pedido consultado e avisa isso
   saidas.length = 0;
   await msg(TEL_ANA, 'Conseguiu??'); await new Promise((r) => setTimeout(r, 200));
-  assert.match(saidas[0].corpo.text.body, /Sobre o pedido que você consultou antes:\n\n\*Pedido 400013\*/);
+  assert.match(saidas[0].corpo.text.body, /Estou olhando o pedido 400013, o último que você me mandou\. Se for outro, me avisa\.\n\n\*Pedido 400013\*/);
   // troca de endereço: não promete nada
   saidas.length = 0;
   await msg(TEL_ANA, 'consegue enviar para outro endereço?'); await new Promise((r) => setTimeout(r, 200));
-  assert.match(saidas[0].corpo.text.body, /Troca de endereço ou retirada precisa ser confirmada pela equipe/);
+  assert.equal(saidas[0].corpo.text.body, 'É sobre o pedido 400013, o último que você me mandou?', 'alterar algo sem número: pergunta antes de anotar');
+  const nItens = (await todasZap()).length;
+  await msg(TEL_ANA, 'pedido 400013 mudar endereço'); await new Promise((r) => setTimeout(r, 200));
+  assert.match(saidas[saidas.length - 1].corpo.text.body, /Anotei o pedido de mudança de endereço; a equipe confirma se ainda dá\./);
+  saidas.length = 0;
+  await msg(TEL_ANA, 'ok'); await new Promise((r) => setTimeout(r, 120)); assert.equal(saidas.length, 0, '"ok" não recebe resposta');
+  await msg(TEL_ANA, 'cancela'); await new Promise((r) => setTimeout(r, 200));
+  assert.match(saidas[0].corpo.text.body, /^É sobre o pedido/); void nItens;
   delete process.env.BOT_WHATSAPP_RESPONDE;
 });
 
@@ -256,7 +272,7 @@ test('cadastro automático: desligado não cadastra; ligado cadastra com o nome 
   const antes = (await cfgAtual()).data.vendedoras.length;
   await msg(TEL_NOVA, 'pedido 400005', 'text', NOME); await new Promise((r) => setTimeout(r, 150));
   assert.equal((await cfgAtual()).data.vendedoras.length, antes, 'desligado: ninguém é cadastrado');
-  assert.equal(saidas[0].corpo.text.body, 'Este canal é exclusivo para vendedoras cadastradas. Fale com o responsável.');
+  assert.equal(saidas[0].corpo.text.body, 'Oi! Este número ainda não está liberado para consultar pedidos por aqui. Peça ao seu contato da logística para fazer o cadastro, combinado?');
   assert.equal((await salvar({ acao: 'autocadastro', ativo: true })).status, 200);
   assert.equal((await cfgAtual()).data.autoCadastro, true);
   saidas.length = 0;
@@ -286,7 +302,7 @@ test('limite de mensagens por número: avisa uma vez e ignora o excesso', async 
   // a janela de 10 min da Vera já tem mensagens deste arquivo: o excesso chega logo; o aviso sai uma única vez
   saidas.length = 0;
   for (let i = 0; i < 4; i++) await msg(TEL_VERA, 'obrigada ' + i); await new Promise((r) => setTimeout(r, 200));
-  const avisos = saidas.filter((s) => /muitas mensagens em pouco tempo/.test(s.corpo.text.body));
+  const avisos = saidas.filter((s) => /muitas mensagens suas em pouco tempo/.test(s.corpo.text.body));
   assert.equal(avisos.length, 1);
   delete process.env.BOT_WHATSAPP_RESPONDE;
   assert.equal((await salvar({ acao: 'limites', fixadosPorDia: 30, mensagensPorJanela: 60, janelaMin: 1 })).status, 200);
@@ -304,7 +320,7 @@ test('/ingest: token em tempo constante, idempotência por id, texto livre, fixa
   const antes = (await fixados()).length;
   const r = await S.call('/api/whatsapp/ingest', corpo, { headers: H });
   assert.equal(r.status, 200, r.texto); assert.deepEqual(r.data.pedidos, ['400010', '400011']); assert.deepEqual(r.data.fixou.sort(), ['400010', '400011']); assert.ok(r.data.item.protocolo);
-  assert.match(r.data.respostaSugerida, /Vou pedir prioridade para este pedido\./); semNomes(r.data.respostaSugerida);
+  assert.match(r.data.respostaSugerida, /vou pedir prioridade\./); semNomes(r.data.respostaSugerida);
   assert.equal((await fixados()).length, antes + 2);
   const de = await S.call('/api/whatsapp/ingest', corpo, { headers: H });
   assert.equal(de.data.duplicada, true); assert.equal((await fixados()).length, antes + 2); assert.equal((await todasZap()).filter((l) => l.pedido === '400010').length, 1);
@@ -338,7 +354,7 @@ test('simulador: mostra a resposta exata, NÃO fixa por padrão, cria item de te
   r = await S.call('/api/whatsapp/simular', { telefone: TEL_VERA, mensagem: 'pedido 400006', fixar: true, criarItem: false }, { cookie: S.admin });
   assert.equal(r.data.fixouDeVerdade || jaTem, true); assert.ok((await fixados()).some((x) => x.pedido === '400006'));
   r = await S.call('/api/whatsapp/simular', { telefone: TEL_X, mensagem: 'pedido 400001' }, { cookie: S.admin });
-  assert.equal(r.data.autorizada, false); assert.equal(r.data.resposta, 'Este canal é exclusivo para vendedoras cadastradas. Fale com o responsável.');
+  assert.equal(r.data.autorizada, false); assert.equal(r.data.resposta, 'Oi! Este número ainda não está liberado para consultar pedidos por aqui. Peça ao seu contato da logística para fazer o cadastro, combinado?');
   r = await S.call('/api/whatsapp/simular', { telefone: 'abc', mensagem: 'x' }, { cookie: S.admin }); assert.equal(r.status, 400);
 });
 
