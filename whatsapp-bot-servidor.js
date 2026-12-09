@@ -112,16 +112,30 @@ module.exports = function criar(d) {
     }
 
     let tipo = '', resposta = '', pedidos = [], excedeu = false, intencoes = [], reaproveitou = false;
-    if (msg.tipo !== 'text') { tipo = 'midia'; resposta = B.TEXTOS.midia; }
+    const textoMsg = String(msg.texto || '');
+    const x = B.extrairPedidos(textoMsg);
+    if (msg.tipo !== 'text' && !x.pedidos.length) { tipo = 'midia'; resposta = B.TEXTOS.midia; } // imagem, PDF ou áudio sem número na legenda/nome do arquivo
     else {
-      const x = B.extrairPedidos(msg.texto);
       pedidos = x.pedidos; excedeu = x.excedeu;
-      intencoes = B.detectarIntencoes(msg.texto);
-      if (!pedidos.length && ['cobranca', 'rastreio', 'urgente', 'endereco', 'cancelar', 'estoque', 'substituto'].some((k) => intencoes.includes(k))) { // "Conseguiu??", "coloca emergência": vale para o último pedido que ela consultou (até 24 h)
+      intencoes = B.detectarIntencoes(textoMsg);
+      const classe = B.tipoSemPedido(textoMsg);
+      const leitura = ['cobranca', 'rastreio', 'urgente'].some((k) => intencoes.includes(k)), alteracao = ['endereco', 'cancelar', 'estoque', 'substituto'].some((k) => intencoes.includes(k));
+      let confirmar = null;
+      if (!pedidos.length && (leitura || alteracao)) { // "Conseguiu??", "coloca emergência": só consulta vale para o último pedido (até 2 h); alterar algo exige confirmar o pedido
         const u = ultimos.get(chave);
-        if (u && agora - u.em < 864e5 && !B.tipoSemPedido(String(msg.texto || '')).startsWith('agradec')) { pedidos = u.pedidos.slice(0, B.MAX_PEDIDOS); reaproveitou = true; }
+        const recente = u && agora - u.em < 2 * 36e5 && !/n[aã]o (?:localizei|achei|encontr)/i.test(textoMsg);
+        if (recente && !alteracao) { pedidos = u.pedidos.slice(0, B.MAX_PEDIDOS); reaproveitou = true; }
+        else if (recente) confirmar = B.textoConfirmaPedido(u.pedidos.slice(0, B.MAX_PEDIDOS));
+        else if (/n[aã]o (?:localizei|achei|encontr)/i.test(textoMsg)) confirmar = B.TEXTOS.naoLocalizeiEla;
       }
-      if (!pedidos.length) { tipo = B.tipoSemPedido(String(msg.texto || '')); resposta = intencoes.length && tipo === 'sem_pedido' ? B.TEXTOS.semNumero : B.TEXTOS[tipo === 'sem_pedido' ? 'semPedido' : tipo]; }
+      if (!pedidos.length) {
+        tipo = classe;
+        if (confirmar) resposta = confirmar;
+        else if (classe === 'ciente') resposta = '';
+        else if (classe === 'agradecimento') resposta = B.TEXTOS.agradecimento;
+        else if (classe === 'saudacao') resposta = B.textoSaudacao(B.saudacaoDaMensagem(textoMsg, agora));
+        else resposta = B.perguntaSemPedido(intencoes, x.ignorados) || (textoMsg.trim().split(/\s+/).length <= 3 ? B.TEXTOS.semNumeroGenerica : B.TEXTOS.semPedido);
+      }
     }
     const novoItem = async (extra) => { // item na Central das solicitações (mesmo fluxo e lista das vendedoras), em nome da vendedora cadastrada
       if (!criarItem || !opc.ctx || !opc.ctx.solicitacoes) return null;
@@ -160,7 +174,7 @@ module.exports = function criar(d) {
     const decisoes = resultados.map((x) => ({ pedido: x.pedido, situacao: x.resumo ? x.resumo.situacao : 'erro', fixacao: !x.resumo ? 'nenhuma' : !x.resumo.encontrado ? 'nao_encontrado' : x.resumo.concluido ? 'concluido' : 'nenhuma' }));
     const fixados = [], fixaria = []; let gravouLog = false, item = null, saiu = '';
     const trabalho = async () => {
-      const candidatos = resultados.filter((x) => x.resumo && x.resumo.encontrado && !x.resumo.concluido);
+      const candidatos = intencoes.includes('cancelar') ? [] : resultados.filter((x) => x.resumo && x.resumo.encontrado && !x.resumo.concluido); // cancelamento não vira acompanhamento
       const dia = fixar || gravarLog ? B.normalizarDia(await d.objLoadParaGravar(arquivoDoDia(hoje)), hoje) : await diaLer(hoje);
       if (real && chaveMsg && await idJaGravado(dia, chaveMsg, hoje, agora)) return 'duplicada';
       if (candidatos.length) {
@@ -203,7 +217,7 @@ module.exports = function criar(d) {
     if (real && pedidos.length && !resultados.every((x) => x.erro)) { if (ultimos.size > 5000) ultimos.clear(); ultimos.set(chave, { pedidos: pedidos.slice(), em: agora }); }
     const blocos = resultados.map((x) => B.blocoPedido(x.erro ? null : x.r, x.pedido, { intencoes, baseEm: x.r && x.r.atualizadoEm || baseEm, fixacao: x.erro ? '' : fixacaoDoTexto(decisoes.find((y) => y.pedido === x.pedido).fixacao, fixaria.includes(x.pedido)), limiteDia: cfg.limites.fixadosPorDia }));
     resultados.forEach((x, i) => { if (x.erro) blocos[i] = '*Pedido ' + x.pedido + '*\n' + B.TEXTOS.erro; });
-    const texto = B.montarResposta({ blocos, excedeu, baseEm, agora, algumEncontrado: resultados.some((x) => x.resumo && x.resumo.encontrado), saudacao: B.saudacaoDaMensagem(msg.texto, agora), abertura: reaproveitou ? B.TEXTOS.abertura : '' });
+    const texto = B.montarResposta({ blocos, excedeu, baseEm, agora, algumEncontrado: resultados.some((x) => x.resumo && x.resumo.encontrado), saudacao: B.saudacaoDaMensagem(msg.texto, agora), abertura: reaproveitou ? B.textoAbertura(pedidos) : '' });
     return Object.assign(base, { tipo: 'pedidos', pedidos, decisoes, resposta: texto, fixou: fixados, fixaria, gravou: gravouLog, item: item && !item.erro ? item : null });
   }
   // Cadastro automático: dentro da fila do cadastro, relendo o arquivo (quem chegou junto não duplica). Devolve a vendedora (nova ou já existente) ou null.
@@ -279,6 +293,14 @@ module.exports = function criar(d) {
   /* ---------- payload da Meta ---------- */
   // Campos conforme a documentação oficial (messages webhook): object="whatsapp_business_account"; entry[].changes[] com field="messages";
   // value.metadata.phone_number_id; value.messages[] { from, id, timestamp, type, text.body }; value.statuses[] (entrega/leitura) é ignorado.
+  // Texto lido da mensagem: corpo (texto) ou legenda e nome do arquivo (imagem/documento/vídeo), para achar o número do pedido ("PV_370142.pdf").
+  function textoDaMensagem(m) {
+    const t = typeof m.type === 'string' ? m.type : '';
+    if (t === 'text') return m.text && typeof m.text.body === 'string' ? m.text.body : '';
+    const o = m[t];
+    if (!o || typeof o !== 'object') return '';
+    return ['caption', 'filename'].map((k) => (typeof o[k] === 'string' ? o[k] : '')).filter(Boolean).join(' ');
+  }
   function mensagensDoPayload(p) {
     const r = [], meu = String(E().WHATSAPP_PHONE_ID || '');
     if (!p || p.object !== 'whatsapp_business_account' || !Array.isArray(p.entry)) return r;
@@ -289,7 +311,7 @@ module.exports = function criar(d) {
       if (meu && String(pid || '') !== meu) continue; // evento de outro número da mesma conta: não é deste bot
       for (const m of (Array.isArray(v.messages) ? v.messages : [])) {
         if (!m || typeof m.from !== 'string' || typeof m.id !== 'string' || typeof m.type !== 'string') continue;
-        r.push({ de: m.from.slice(0, 20), nome: nomes.get(m.from.slice(0, 20)) || '', id: m.id.slice(0, 200), hora: m.timestamp, tipo: m.type.slice(0, 20), texto: m.type === 'text' && m.text && typeof m.text.body === 'string' ? m.text.body.slice(0, B.MAX_TEXTO) : '' });
+        r.push({ de: m.from.slice(0, 20), nome: nomes.get(m.from.slice(0, 20)) || '', id: m.id.slice(0, 200), hora: m.timestamp, tipo: m.type.slice(0, 20), texto: textoDaMensagem(m).slice(0, B.MAX_TEXTO) });
         if (r.length >= MAX_MENSAGENS_POR_ENVIO) return r;
       }
     }
