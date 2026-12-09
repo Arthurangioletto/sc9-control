@@ -1053,6 +1053,71 @@ Volume vazio, `null`, em branco, 0 ou não numérico vale **1**, automaticamente
 - Na tela o 1 aparece com um discreto "auto" (dica: "Volume padrão: 1, não informado"); no papel sai só o número. Digitar 0 na edição conta como não preenchido (fica 1, com aviso). A edição manual continua igual (1 a 999) e tira a marca "auto".
 - Módulo puro compartilhado servidor/navegador (`SC9Volume`); testes em `tests/volume-padrao.test.cjs`. A lógica de pedidos bloqueados não foi tocada.
 
+## Bot de WhatsApp (vendedoras)
+
+O bot trata cada mensagem recebida como se fosse a própria vendedora: lê os números de pedido do texto, consulta a mesma lógica da Central das vendedoras (etapas do `rastreio.js`, "só a saída prova", faturamento antecipado, bloqueio apenas quando o número foi digitado) e registra **um item na lista de solicitações que a equipe já acompanha** (`/prioridades.html`, aba "Caixa de entrada"), em nome da vendedora cadastrada, com o selo "Via WhatsApp". Os pedidos que ainda não estão feitos são fixados pelo mecanismo de pedidos fixados que já existe (origem `whatsapp`). **Fica desligado por padrão.**
+
+### Arquitetura
+
+- **Um motor só** (`whatsapp-bot-servidor.js`, função `atender`, com as regras puras em `whatsapp-bot-core.js`), alimentado por quatro entradas: webhook oficial da Meta, `/api/whatsapp/ingest` (conector local), colagem manual pelo administrador e simulador.
+- **Sem caixa paralela.** O item é uma solicitação do tipo `consulta_pedido` (interno: a vendedora não consegue criá-lo pelo aplicativo), com os mesmos status (recebida, em atendimento, concluída), filtros, selo de "novas", prazo (SLA) e histórico. A tela de solicitações ganhou o filtro "Origem" (Via WhatsApp, Pelo aplicativo, Simulações) e, no detalhe do item, a resposta sugerida com "Copiar resposta" e "Marcar como respondida". Não foi criada tela própria para a caixa: o fluxo existente comporta o caso. A única tela nova é a do administrador (`/whatsapp-bot.html`: estado, cadastro, limites, simulador e registro).
+- **Resposta sugerida gerada na hora** a partir da situação atual do pedido (não é gravada); no item fica só o resumo (pedidos citados, tipo da mensagem, número mascarado, resultado da fixação por pedido). O texto da conversa não é guardado.
+- **Fixação** pelo `pedidos-fixados` (campos aditivos `origem` e `vid`): só quando o pedido não está feito e é a primeira vez do dia daquela vendedora para ele; despachado, não localizado e repetido não fixam. Limite diário por vendedora (padrão 30, configurável) e teto de 120 dos 200 lugares da lista para o bot.
+- **Auditoria** só acrescenta (`whatsapp-bot-AAAA-MM-DD.json`): hora, vendedora, número mascarado, tipo, pedidos citados, se fixou. Mensagens de saudação e de números não cadastrados aparecem apenas no registro; mídia (áudio/imagem) vira item para a equipe.
+- **Cadastro das vendedoras** em objeto próprio (`whatsapp-bot-config.json`) com ETag (`If-Match`: 428 sem o cabeçalho, 412 se desatualizado). Nome + telefone E.164 + ativa/inativa; nunca se apaga (inativar). O telefone só aparece inteiro para o administrador, no cadastro; no resto é mascarado (`+55*********78`). Número fora da lista recebe uma única vez por dia: "Este canal é exclusivo para vendedoras cadastradas. Fale com o responsável.", sem consulta e sem item.
+- **Ponto de extensão (ainda não faz):** filtrar pelos pedidos da própria vendedora. Hoje qualquer vendedora cadastrada consulta qualquer pedido, como na Central das vendedoras. Para restringir, ligar o cadastro (`vendedoras[].id`) à carteira/conta e filtrar em `atender`, depois de `acharVendedora` e antes de `ctx.rastrear`.
+
+### Variáveis de ambiente (só os nomes; nenhum valor fica no código)
+
+| Variável | Para quê |
+| --- | --- |
+| `BOT_WHATSAPP_ATIVO` | Chave geral. `1` liga. Desligado: webhook e conector respondem 404 e nada é processado ou enviado. |
+| `BOT_WHATSAPP_RESPONDE` | Opcional (padrão desligado). `1` envia a resposta de volta pela API oficial; sem ela a equipe copia a resposta sugerida. |
+| `WHATSAPP_VERIFY_TOKEN` | Verificação do webhook (GET). |
+| `WHATSAPP_APP_SECRET` | Segredo do app Meta, para validar `X-Hub-Signature-256` (HMAC-SHA256 sobre o corpo cru, comparação em tempo constante). |
+| `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_ID` | Envio pela Cloud API (só se `BOT_WHATSAPP_RESPONDE=1`). |
+| `WHATSAPP_INGEST_TOKEN` | Token do conector local em `/api/whatsapp/ingest`. |
+| `WHATSAPP_GRAPH_VERSION`, `WHATSAPP_GRAPH_BASE` | Opcionais: versão da Graph API (padrão `v26.0`, a vigente na documentação da Meta na data desta entrega) e endereço base (usado nos testes com um servidor falso). |
+
+### Três formas de alimentar a Central
+
+1. **Webhook oficial da Meta** (`GET/POST /api/whatsapp/webhook`). POST sem assinatura válida: 401. Responde 200 rápido e processa em segundo plano; idempotente pelo id da mensagem (a Meta reenvia por até 7 dias). Só mensagens de texto são tratadas (áudio e imagem pedem texto); status de entrega e mensagens de outro número da conta são ignorados.
+2. **Conector local com o WhatsApp Web já logado** (`POST /api/whatsapp/ingest`). O conector **não faz parte desta entrega**: só o contrato. Cabeçalho `X-Ingest-Token` (ou `Authorization: Bearer`), corpo `{id, telefone, texto, hora, tipo}`, idempotente pelo `id`. Nunca dispara envio pela Meta.
+
+   ```bash
+   curl -X POST "$URL/api/whatsapp/ingest" \
+     -H "Content-Type: application/json" -H "X-Ingest-Token: $WHATSAPP_INGEST_TOKEN" \
+     -d '{"id":"msg-0001","telefone":"+5511900000000","texto":"como está o pedido 123456?","hora":"2026-01-01T12:00:00-03:00","tipo":"text"}'
+   ```
+3. **Colagem manual** em `/whatsapp-bot.html` ("Registrar mensagem real (colar)"): vira item e fixa como uma mensagem real, em nome da vendedora cadastrada.
+
+O **simulador** (mesma tela) mostra a resposta exata e se fixaria, **sem enviar nada ao WhatsApp**. Por padrão não fixa; cria um item de teste já encerrado, com o selo "Simulação", que não conta como "nova". A fixação real é uma opção marcada de propósito.
+
+**Riscos de cada forma.** (1) API oficial: exige número de WhatsApp Business verificado, conta e app na Meta; o número deixa de funcionar no aplicativo comum, a não ser que a "Coexistência" se aplique. (2) Conector com WhatsApp Web: bibliotecas não oficiais violam os termos do WhatsApp e **podem levar ao banimento do número**; usar com cuidado e, de preferência, em número secundário. (3) Colagem: depende de pessoa, sem risco para o número.
+
+**Coexistência** (conferida na documentação da Meta em "Onboarding de usuários do app WhatsApp Business"): permite conectar um número que já usa o app WhatsApp Business à Cloud API e continuar usando o app nas conversas individuais, com as mensagens sincronizadas. Exige o app na versão 2.24.17 ou superior e o cadastro feito por um Solution Partner ou Tech Provider (Embedded Signup), com webhooks adicionais (`smb_message_echoes`, `history`, entre outros). Limites: vazão fixa de 20 mensagens por segundo; sem grupos, chamadas nem listas de transmissão; a conexão cai após cerca de 14 dias sem uso do celular principal. Precisa ser confirmada para o número e o país da operação antes de depender dela.
+
+### Como ligar (passo a passo para o responsável)
+
+1. Ter um número de WhatsApp Business verificado e uma conta na Meta for Developers (app do tipo Business com o produto WhatsApp).
+2. Cadastrar as vendedoras (nome + telefone) em `/whatsapp-bot.html` e testar no simulador, ainda com tudo desligado.
+3. No Render, definir `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET` e, se for o caso, `WHATSAPP_INGEST_TOKEN`; por último `BOT_WHATSAPP_ATIVO=1`.
+4. No app Meta, configurar o webhook com a URL `https://<endereço do sistema>/api/whatsapp/webhook` e o mesmo token de verificação, e **assinar o campo `messages`**.
+5. Só se quiser resposta automática: definir `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_ID` e `BOT_WHATSAPP_RESPONDE=1`. A resposta de texto só vale dentro da janela de 24 horas após a mensagem da vendedora (sem modelos de mensagem).
+6. A página mostra, sem expor valores, quais variáveis estão configuradas e se cada entrada está pronta.
+
+### Limites e proteções
+
+Por número, 20 mensagens a cada 10 minutos na entrada oficial (avisa uma vez e ignora o excesso); até 5 pedidos por mensagem; corpo do webhook até 512 KB e do conector até 64 KB; simulador com 60 chamadas por minuto; 20 tentativas com token inválido a cada 10 minutos por origem. As respostas nunca repetem o texto da vendedora (só os números de pedido normalizados) e **nunca citam separador ou conferente**. Rotas do administrador: 401 sem login, 403 para quem não é administrador. A exceção ao cabeçalho `X-SC9-App` (proteção contra CSRF) vale apenas para o webhook (autenticado por assinatura) e para o conector (autenticado por token).
+
+### O que ainda NÃO faz
+
+Filtrar pelos pedidos de cada vendedora (ponto de extensão acima); entender áudio; enviar modelos (templates) fora da janela de 24 horas; guardar as respostas enviadas; registrar saudações como itens. **Custos:** o recebimento de mensagens não é cobrado, mas as respostas e as regras de cobrança por conversa/mensagem mudam; confirmar na tabela de preços vigente da Meta antes de ligar a resposta automática.
+
+### Observações técnicas
+
+O arquivo de auditoria é um por dia (se o volume crescer, pode ser fatiado por hora). `server.js` estava com fim de linha LF (não CRLF); foi mantido LF para não gerar diferença no arquivo inteiro. `bundle.js` e o parser do SC9 não foram alterados.
+
 ## Próximos passos
 
 Revisão de 01/12/2026 (telas das vendedoras e do painel em 390×844 e 1440×900, mais o que as revisões de segurança deixaram para depois). Nada aqui está feito, exceto as linhas marcadas com **Feito** (detalhes na subseção "Feito em 01/12/2026", no fim desta seção). Esforço: **P** (horas), **M** (1 a 2 dias), **G** (mais que isso). Risco é o de mexer.

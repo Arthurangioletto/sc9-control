@@ -449,6 +449,8 @@ const LIMITES_CORPO = {
   "/api/gaveta/carga": MAX_BODY_BYTES, // cargas SB8/ZZ2/SB1 da Gaveta (milhares de linhas; já passava de 1 MB com ~15 mil)
   "/api/transferencia-documentos": 10 * 1024 * 1024, "/api/retem-documentos": 10 * 1024 * 1024,
   "/api/entradas-tdc/fotos": 2 * 1024 * 1024, // foto já reduzida (a rota barra > 900 KB; em base64 ≈ 1,2 MB)
+  "/api/whatsapp/ingest": 64 * 1024, // uma mensagem por chamada
+  "/api/whatsapp/webhook": 512 * 1024, // webhook da Meta (WhatsApp): mensagens de texto são pequenas; a Meta pode agrupar atualizações
   "/api/vendedoras/solicitacao/anexo": 7 * 1024 * 1024, // anexo da Central: PDF até 5 MB (≈ 6,7 MB em base64); só com o link válido
 };
 const limiteDaRota = (pathname) => LIMITES_CORPO[pathname] || LIMITE_CORPO_PADRAO;
@@ -653,6 +655,9 @@ SERVABLE.add("distribuicao.html");
 SERVABLE.add("distribuicao-ui.js");
 SERVABLE.add("distribuicao-core.js");
 SERVABLE.add("distribuicao.css");
+SERVABLE.add("whatsapp-bot.html");
+SERVABLE.add("whatsapp-bot-ui.js");
+SERVABLE.add("whatsapp-bot.css");
 SERVABLE.add("acessos-qualidade-ui.js");
 SERVABLE.add("desempenho-ui.js");
 SERVABLE.add("abas-extras.js");
@@ -667,7 +672,7 @@ function serveStatic(req, res, urlPath) {
   carregarEstatico(name, (err, e) => {
     if (err) { res.writeHead(404); return res.end("não encontrado"); }
     const cabecalhos = { "Content-Type": MIME[path.extname(name)] || "application/octet-stream", "Cache-Control": "no-cache", "ETag": e.etag, "Vary": "Accept-Encoding" };
-    if (name === "vendedoras.html" || name === "prioridades.html" || name === "fechamento-dia.html" || name === "expedicao.html" || name === "conferencia-erros.html" || name === "distribuicao.html") {
+    if (name === "vendedoras.html" || name === "prioridades.html" || name === "fechamento-dia.html" || name === "expedicao.html" || name === "conferencia-erros.html" || name === "distribuicao.html" || name === "whatsapp-bot.html") {
       // páginas sem React e sem scripts de terceiros: só o próprio servidor
       cabecalhos["Content-Security-Policy"] = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
       cabecalhos["Referrer-Policy"] = "no-referrer"; cabecalhos["X-Content-Type-Options"] = "nosniff"; cabecalhos["X-Robots-Tag"] = "noindex, nofollow";
@@ -1946,6 +1951,9 @@ const distribuicao = () => distribuicaoMod || (distribuicaoMod = require("./dist
   },
   saidaAssinatura: async () => { const dd = await saidaCarregar(diaSP()); return String(dd.versao || 0) + ":" + dd.entries.length; },
 }));
+// Bot de WhatsApp das vendedoras (rotas /api/whatsapp/*): módulo próprio (whatsapp-bot-servidor.js), DESLIGADO por padrão (BOT_WHATSAPP_ATIVO=1 liga o webhook). Telas e simulador: só administrador.
+let whatsappBotMod = null;
+const whatsappBot = () => whatsappBotMod || (whatsappBotMod = require("./whatsapp-bot-servidor.js")({ exigir, sendJson, erroPublico, objLoad, objSave, objLoadParaGravar, comFila, readJsonBody, loadSnapshot }));
 // Painel único "Acessos de Distribuição e Conferência" (rota /api/acessos-qualidade, só administrador) + auditoria de concessões e retiradas: módulo próprio (acessos-qualidade.js).
 let acessosQualidadeMod = null;
 const acessosQualidade = () => acessosQualidadeMod || (acessosQualidadeMod = require("./acessos-qualidade.js")({ exigir, sendJson, erroPublico, objLoad, objSave, objLoadParaGravar, comFila, readJsonBody, limite: limiteVendedoras, carregarUsuarios, alterarUsuarios }));
@@ -1974,7 +1982,7 @@ async function handleApi(req, res, pathname) {
     return sendJson(res, 413, { error: "corpo da requisição excede o limite" });
   }
 
-  if (method === "POST" && req.headers["x-sc9-app"] !== "1") {
+  if (method === "POST" && pathname !== "/api/whatsapp/webhook" && !(pathname === "/api/whatsapp/ingest" && (req.headers["x-ingest-token"] || /^Bearer\s/i.test(String(req.headers.authorization || "")))) && req.headers["x-sc9-app"] !== "1") { // o webhook do WhatsApp vem da Meta (vale a assinatura X-Hub-Signature-256) e o /ingest de um conector vale pelo token próprio; a colagem do administrador continua exigindo o cabeçalho
     // reforço contra CSRF: um <form> ou <img> de outro site não consegue
     // mandar esse cabeçalho customizado, e um fetch() de outra origem cairia
     // no bloqueio de CORS antes mesmo de chegar aqui (o servidor não libera
@@ -2594,6 +2602,23 @@ async function handleApi(req, res, pathname) {
     resposta.writeHead(200, A.cabecalhos(linha, anexo, bytes.length));
     return resposta.end(bytes);
   };
+  // Ligações do bot de WhatsApp com o resto do sistema: a MESMA consulta da Central das vendedoras e a MESMA lista de solicitações (item "via WhatsApp" em nome da vendedora cadastrada).
+  const whatsappCtx = () => ({
+    rastrear: async (p, oc) => comEtapa(await rastrearPedido(p, oc)),
+    ocorrencias: () => ocorrenciasParaRastreio(),
+    solicitacoes: async (corpo) => {
+      const SS = require("./solicitacoes-store.js");
+      let r;
+      await comFila("solicitacoes-vendedoras", async () => {
+        const atual = await objLoadParaGravar(SOLIC_OBJ);
+        const feito = SS.aplicar(SS.normalizarLista(atual), corpo, "Bot de WhatsApp", Date.now());
+        if (feito.erro) { r = { erro: feito.erro, limite: Boolean(feito.limite) }; return; }
+        r = feito.resultado;
+        await objSave(SOLIC_OBJ, { linhas: feito.linhas });
+      });
+      return r;
+    }
+  });
   const comEtapa = (r) => { const SS = require("./solicitacoes-store.js"), etapa = SS.etapaDoRastreio(r); return Object.assign({}, r, { etapa, avisoEtapa: SS.avisoDaEtapa(etapa) }); };
   // Acesso opcional das vendedoras (login + código, vendedoras-contas.js): a sessão vem no cabeçalho X-Vend-Token.
   const contasLinhas = async () => require("./vendedoras-contas.js").normalizarLista(await objLoad("vendedoras-contas.json", { fresh: true }));
@@ -2646,6 +2671,7 @@ async function handleApi(req, res, pathname) {
     const B = require("./bloqueados.js"), m = String(consulta.get("motivo") || "");
     return B.listar(snap, { agora: new Date(), motivo: ["credito", "estoque", "ambos"].includes(m) ? m : "", filial: String(consulta.get("filial") || "").slice(0, 20), busca: consulta.get("busca") || "", soContagem: consulta.get("contar") === "1" }); // contar=1: só o total, para o cartão do Início
   };
+  if (pathname.startsWith("/api/whatsapp/") && await whatsappBot().tratar(req, res, pathname, method, whatsappCtx())) return; // bot de WhatsApp: mesma consulta da Central das vendedoras (whatsapp-bot-servidor.js)
   if (pathname.startsWith("/api/erros/") && await erros().tratar(req, res, pathname, method)) return; // aba "Conferência de erros" e painel "Qualidade da separação" (erros-servidor.js)
   if (ROTAS_PESQUISA.has(pathname) && await pesquisa().tratar(req, res, pathname, method)) return; // /api/risco-hoje, /api/saude-cargas, /api/bloqueados/mudancas (servidor-pesquisa.js)
   if (pathname.startsWith("/api/vendedoras/")) {
@@ -2810,7 +2836,7 @@ async function handleApi(req, res, pathname) {
         let corpo;
         try { corpo = await readJsonBody(req); } catch (e) { return sendJson(res, 400, { error: e.message }); }
         const SS = require("./solicitacoes-store.js"), P = require("./prioridades-store.js"), AV = require("./armazens-vendedoras.js"), PQV = require("./para-quando.js");
-        if (!corpo || !SS.TIPOS[corpo.tipo]) return sendJson(res, 400, { error: "Escolha o tipo de solicitação." });
+        if (!corpo || !SS.TIPOS[corpo.tipo] || SS.TIPOS[corpo.tipo].interno) return sendJson(res, 400, { error: "Escolha o tipo de solicitação." });
         const def = SS.TIPOS[corpo.tipo], informou = corpo.pedido != null && String(corpo.pedido).trim() !== "";
         const listaP = SS.listaDePedidos(corpo, def); // um pedido (como sempre) ou um lote de até 20 (pedidos[]), normalizado e sem repetidos
         if (listaP.erro) return sendJson(res, 400, { error: listaP.erro });
@@ -3218,12 +3244,15 @@ async function handleApi(req, res, pathname) {
         res.writeHead(200, { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": 'attachment; filename="solicitacoes-' + SS.diaSP(Date.now()) + '.csv"', "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
         return res.end(csv);
       }
-      const filtros = { status: consultaEq.get("status"), tipo: consultaEq.get("tipo"), area: consultaEq.get("area"), de: consultaEq.get("de"), ate: consultaEq.get("ate"), q: consultaEq.get("q") };
+      const filtros = { status: consultaEq.get("status"), tipo: consultaEq.get("tipo"), area: consultaEq.get("area"), origem: consultaEq.get("origem"), de: consultaEq.get("de"), ate: consultaEq.get("ate"), q: consultaEq.get("q") };
       const responder = async (todas) => {
         const Rastreio = require("./rastreio.js"), snap = await loadSnapshot().catch(() => null), agora = Date.now();
         const lista = SS.filtrar(todas, filtros);
         const situacao = (l) => { if (!l.pedido) return null; const r = Rastreio.montarRastreio(snap, l.pedido, { agora: new Date(agora) }); return r.achado ? { texto: r.resumo.texto, nivel: r.resumo.nivel, cliente: r.detalhes.cliente, armazem: r.detalhes.armazem } : null; };
         const ativos = SS.ordenarFila(lista.filter((l) => SS.ATIVOS.includes(l.status))).map((l) => Object.assign({}, l, SS.slaDe(l, agora), { situacao: situacao(l) }));
+        // itens que vieram do WhatsApp: resposta sugerida refeita agora, com a situação atual do pedido (nunca nome de separador/conferente; bloqueio só do pedido citado)
+        let sugeridas = 0;
+        for (const l of ativos) if (l.origem === "whatsapp" && sugeridas++ < 40) l.respostaSugerida = await whatsappBot().respostaSugerida(l, whatsappCtx()).catch(() => "");
         const demais = lista.filter((l) => !SS.ATIVOS.includes(l.status)).sort((a, b) => String(b.atualizadoEm).localeCompare(String(a.atualizadoEm))).slice(0, 300).map((l) => Object.assign({}, l, SS.slaDe(l, agora)));
         const tipos = {}; for (const k of SS.TIPOS_IDS) tipos[k] = { rotulo: SS.TIPOS[k].rotulo, pedido: SS.TIPOS[k].pedido, lote: Boolean(SS.TIPOS[k].lote), area: SS.TIPOS[k].area, sla: SS.TIPOS[k].sla };
         return sendJson(res, 200, { ativos, demais, tipos, areas: SS.AREAS_ROTULO, filiais: SS.FILIAIS_ROTULO, baseEm: snap && snap.savedAt ? new Date(snap.savedAt).toISOString() : null, agora: new Date(agora).toISOString() });

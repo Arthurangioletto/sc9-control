@@ -89,6 +89,8 @@
     erro_pedido: { rotulo: 'Erro ou revisão', completo: 'Erro ou revisão do pedido', frase: 'Algo errado no pedido.', icone: 'alerta', tom: 'alta', grupo: 'pedido', pedido: true, lote: true, area: 'expedicao', sla: 120,
       campos: [{ id: 'modo', rotulo: 'É um erro ou uma revisão', tipo: 'enum', obrig: true, opcoes: ENUMS.modoErro }, { id: 'o_que', rotulo: 'O que está errado ou precisa ser revisado', tipo: 'area', obrig: true, max: 500 }] }
   });
+  // Consulta que chegou pelo bot de WhatsApp: só a equipe vê (a vendedora não escolhe este assunto no aplicativo; o servidor o recusa nas rotas dela).
+  TIPOS.consulta_pedido = { rotulo: 'Consulta de pedido (WhatsApp)', completo: 'Consulta de pedido (WhatsApp)', frase: 'Pergunta sobre pedido recebida pelo WhatsApp.', icone: 'comentario', tom: 'azul', grupo: 'whatsapp', pedido: false, lote: true, area: 'expedicao', sla: 60, interno: true, campos: [] };
   Object.setPrototypeOf(TIPOS, null);
   const ORDEM_TIPOS = Object.keys(TIPOS);
   const tipoDe = (l) => TIPOS[l && l.tipo] || { rotulo: (l && l.tipo) || 'Solicitação', completo: (l && l.tipo) || 'Solicitação', frase: '', icone: 'comentario', tom: 'neutro', grupo: 'outros', pedido: false, area: 'expedicao', sla: 240, campos: [] };
@@ -167,6 +169,7 @@
       case 'saida_especial': return [rotuloEnum(ENUMS.modoSaida, d.modo), d.quem, d.transportadora, d.filial ? nomeFilial(d.filial) : '', d.dia ? dataCurtaISO(d.dia) + (d.hora ? ' ' + d.hora : '') : ''].filter(Boolean).join(' · ');
       case 'subir_pedido': return ['PV ' + (d.pv || ''), d.onde].filter(Boolean).join(' · ');
       case 'falta_item': return [rotuloEnum(ENUMS.acaoFalta, d.acao), d.itens && d.itens.length ? plural(d.itens.length, 'produto', 'produtos') : '', d.detalhe].filter(Boolean).join(' · ');
+      case 'consulta_pedido': return l.texto || '';
       case 'erro_pedido': return [rotuloEnum(ENUMS.modoErro, d.modo), d.o_que].filter(Boolean).join(' · ');
       default: return d.texto || l.texto || '';
     }

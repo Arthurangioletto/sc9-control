@@ -1,0 +1,26 @@
+/* Bot de WhatsApp (administrador): complementos do central.css. */
+.zap .pagina { max-width: 1180px; }
+.zap-grade { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+.zap-pilha { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.zap-estado { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 10px; margin-top: 12px; }
+.zap-estado .zap-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--suave); border-radius: var(--raio-md); padding: 10px 12px; font-size: 13.5px;  min-width: 0; }
+.zap-estado .zap-item > span { min-width: 0; overflow-wrap: break-word; }
+.zap-estado .selo { flex: none; }
+.zap-estado code { font-size: 12.5px; word-break: break-all; }
+.zap-tabela { width: 100%; min-width: 480px; border-collapse: collapse; font-size: 14px; }
+.zap-tabela th { text-align: left; font-size: 12px; color: var(--mudo); font-weight: 700; padding: 8px; border-bottom: 1px solid var(--linha); white-space: nowrap; }
+.zap-tabela td { padding: 9px 8px; border-bottom: 1px solid var(--linha); vertical-align: top; }
+.zap-rolagem { overflow-x: auto; }
+.zap-form-linha { display: grid; grid-template-columns: 1fr 1fr auto; gap: 10px; align-items: end; }
+.zap-limites { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.zap-resposta { white-space: pre-wrap; word-break: break-word; background: #f3fbf6; border: 1px solid #bfe3cd; border-radius: var(--raio-md); padding: 12px 14px; font-size: 14.5px; line-height: 1.5; margin: 0; }
+.zap-modo { display: flex; flex-wrap: wrap; gap: 14px; margin: 6px 0; }
+.zap-modo label, .zap-check { display: flex; align-items: center; gap: 8px; min-height: 36px; font-weight: 600; font-size: 14px; cursor: pointer; }
+.zap-modo input, .zap-check input { width: 20px; height: 20px; flex: none; }
+.zap-nota { font-size: 12.5px; color: var(--mudo); margin: 6px 0 0; }
+.zap-pre { background: var(--suave); border-radius: var(--raio-md); padding: 10px 12px; font-size: 12.5px; overflow-x: auto; margin: 6px 0; }
+@media (max-width: 860px) {
+  .zap-grade { grid-template-columns: minmax(0, 1fr); }
+  .zap-form-linha { grid-template-columns: minmax(0, 1fr); }
+  .zap-limites { grid-template-columns: minmax(0, 1fr); }
+}

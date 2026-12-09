@@ -23,6 +23,7 @@ const MAX_REABERTURAS = 2;
 const DIAS_PARA_REABRIR = 7;
 const MAX_ANEXOS = 3; // por solicitação (o que já expirou também conta)
 const LIMITE_ANEXOS_DIA = 10; // por vendedora em 24 h
+const LIMITE_WHATSAPP_POR_DIA = 80; // itens criados pelo bot de WhatsApp por vendedora em 24 h (conta à parte: não gasta a cota de 15 do aplicativo)
 const MAX_PEDIDOS_LOTE = 20; // pedidos numa mesma solicitação (um protocolo só)
 const MAX_LISTA_BRUTA = 200; // acima disso a lista nem é lida: é recusada antes de normalizar
 const DIAS_PARA_LIMPAR = 120; // só as concluídas/negadas; as ativas nunca somem
@@ -42,7 +43,9 @@ const TIPOS = {
   saida_especial: { rotulo: 'Saída especial (retirada, Sedex, motoboy, outra transportadora, saída pela filial)', pedido: true, lote: true, area: 'expedicao', sla: 60 },
   subir_pedido: { rotulo: 'Enviar pedido novo (PV)', pedido: false, area: 'faturamento', sla: 120 },
   falta_item: { rotulo: 'Falta de item', pedido: true, lote: true, area: 'estoque', sla: 60 },
-  erro_pedido: { rotulo: 'Erro ou revisão do pedido', pedido: true, lote: true, area: 'expedicao', sla: 120 }
+  erro_pedido: { rotulo: 'Erro ou revisão do pedido', pedido: true, lote: true, area: 'expedicao', sla: 120 },
+  // Consulta que chegou pelo WhatsApp (bot): só nasce pelo servidor (acao 'whatsapp'); a vendedora não a escolhe no aplicativo (interno).
+  consulta_pedido: { rotulo: 'Consulta de pedido (WhatsApp)', pedido: false, lote: true, area: 'expedicao', sla: 60, interno: true }
 };
 Object.setPrototypeOf(TIPOS, null); // "constructor", "__proto__" etc. não contam como tipo
 const TIPOS_IDS = Object.keys(TIPOS);
@@ -111,7 +114,8 @@ const CAMPOS = {
     C.texto('detalhe', 300, false, 'o detalhe')],
   subir_pedido: [C.texto('pv', 30, true, 'o número do PV'), C.filial('filial', false, 'a filial'), C.texto('onde', 300, true, 'onde está o PV (e-mail, pasta, link...)')],
   falta_item: [C.enum('acao', ACOES_FALTA, true, 'o que fazer com o item (esperar, cortar ou substituir)'), C.texto('detalhe', 300, (d) => d.acao === 'substituir', 'por qual produto substituir')],
-  erro_pedido: [C.enum('modo', MODOS_ERRO, true, 'se é erro ou revisão'), Object.assign({}, C.oque, { nome: 'o que está errado ou precisa ser revisado' })]
+  erro_pedido: [C.enum('modo', MODOS_ERRO, true, 'se é erro ou revisão'), Object.assign({}, C.oque, { nome: 'o que está errado ou precisa ser revisado' })],
+  consulta_pedido: []
 };
 
 Object.setPrototypeOf(CAMPOS, null);
@@ -329,6 +333,14 @@ const podeAcessar = (l, ids, login) => (l.conta ? Boolean(login) && l.conta === 
 const comLogin = (l, ativos) => Boolean(l.conta) && (!(ativos instanceof Set) || ativos.has(l.conta));
 const mesmaVendedora = (a, b) => (a.conta ? a.conta === b.conta : !b.conta && a.pedidoPor.toLowerCase() === b.pedidoPor.toLowerCase());
 
+// Itens que vieram do WhatsApp (origem 'whatsapp'): { tel (MASCARADO), hora (da mensagem), fonte, simulacao, tipoMsg ('pedidos'|'midia'), fx (pedido -> o que o bot fez), repeticoes }.
+// Nunca guarda o telefone inteiro nem o texto da mensagem: só os números de pedido citados (em pedidos[]).
+const FX = ['fixou', 'ja_fixado', 'ja_hoje', 'limite', 'lista_cheia', 'falha', 'nenhuma', 'concluido', 'nao_encontrado'];
+function zapDaLinha(z) {
+  const o = z && typeof z === 'object' ? z : {}, fx = {};
+  for (const [k, v] of Object.entries(o.fx && typeof o.fx === 'object' ? o.fx : {}).slice(0, MAX_PEDIDOS_LOTE)) { const n = numeroDoPedido(k); if (n && FX.includes(v)) fx[n] = v; }
+  return { tel: texto(o.tel, 24), hora: dataHora(o.hora), fonte: ['whatsapp', 'ingest', 'colagem', 'simulador'].includes(o.fonte) ? o.fonte : 'whatsapp', simulacao: Boolean(o.simulacao), tipoMsg: o.tipoMsg === 'midia' ? 'midia' : 'pedidos', fx, repeticoes: Math.min(999, Math.max(0, Math.floor(Number(o.repeticoes) || 0))) };
+}
 function normalizarLinha(x) {
   if (!x || typeof x !== 'object') return null;
   const id = texto(x.id, 40);
@@ -343,6 +355,7 @@ function normalizarLinha(x) {
     paraQuando: PQ.normalizar(x.paraQuando), pedidos: pedidosDaLinha(x.pedidos),
     mensagens: mensagensDaLinha(x.mensagens), anexos: anexosDaLinha(x.anexos), reaberturas: Math.min(MAX_REABERTURAS, Math.max(0, Math.floor(Number(x.reaberturas) || 0))),
     voltarPara: ATIVOS.includes(x.voltarPara) && x.voltarPara !== 'aguardando_vendedora' ? x.voltarPara : '',
+    origem: x.origem === 'whatsapp' ? 'whatsapp' : '', zap: x.origem === 'whatsapp' ? zapDaLinha(x.zap) : null,
     historico: (Array.isArray(x.historico) ? x.historico : []).slice(-MAX_HISTORICO).map((h) => ({
       em: dataHora(h && h.em), acao: ACOES_HIST.includes(h && h.acao) ? h.acao : 'status', por: texto(h && h.por, 60), texto: texto(h && h.texto, 500),
       status: STATUS.includes(h && h.status) ? h.status : '', prioridade: PRIORIDADES.includes(h && h.prioridade) ? h.prioridade : '', area: AREAS.includes(h && h.area) ? h.area : ''
@@ -433,6 +446,42 @@ function slaDe(l, agora) {
 }
 const minutos = (de, ate) => { const a = Date.parse(de), b = Date.parse(ate); return Number.isNaN(a) || Number.isNaN(b) ? null : Math.max(0, Math.round((b - a) / 60000)); };
 
+// Cria (ou, se a vendedora já tem item aberto para os mesmos pedidos, acrescenta uma repetição ao histórico) o item do bot de WhatsApp, em nome da vendedora cadastrada.
+// corpo = { pedidoPor, pedidos: [..], pedidosInfo: [{ pedido, etapa, naoAchado }], zap: { tel, hora, fonte, simulacao, tipoMsg, fx }, texto, statusInicial? ('concluida' só para simulação) }.
+function criarDoWhatsapp(linhas, corpo, now, quando) {
+  const nome = texto(corpo.pedidoPor, 60);
+  if (nome.length < 2) return { linhas, erro: 'Vendedora sem nome.' };
+  const zap = zapDaLinha(Object.assign({}, corpo.zap, { hora: (corpo.zap && corpo.zap.hora) || quando }));
+  const lista = [], vistos = new Set();
+  for (const b of Array.isArray(corpo.pedidos) ? corpo.pedidos : []) { const n = numeroDoPedido(b); if (n && !vistos.has(n)) { vistos.add(n); lista.push(n); if (lista.length >= MAX_PEDIDOS_LOTE) break; } }
+  const info = new Map((Array.isArray(corpo.pedidosInfo) ? corpo.pedidosInfo : []).filter((i) => i && typeof i === 'object').map((i) => [numeroDoPedido(i.pedido), i]));
+  const mesma = (l) => l.origem === 'whatsapp' && l.pedidoPor.toLowerCase() === nome.toLowerCase();
+  if (!zap.simulacao && lista.length) { // dedupe: pergunta repetida enquanto a anterior está aberta não vira outro item
+    const aberta = linhas.find((l) => mesma(l) && ATIVOS.includes(l.status) && l.zap && !l.zap.simulacao && l.zap.tipoMsg === 'pedidos' && lista.every((p) => l.pedidos.some((x) => x.pedido === p)));
+    if (aberta) {
+      aberta.zap.repeticoes = Math.min(999, aberta.zap.repeticoes + 1); aberta.atualizadoEm = quando;
+      add(aberta, { em: quando, acao: 'interno', por: 'WhatsApp', texto: 'A vendedora perguntou de novo pelo(s) pedido(s) ' + lista.join(', ') + ' (' + aberta.zap.repeticoes + 'ª repetição).' });
+      return { linhas, resultado: { id: aberta.id, protocolo: aberta.protocolo, duplicado: true } };
+    }
+  }
+  const desde = now - 864e5;
+  if (!zap.simulacao && linhas.filter((l) => mesma(l) && Date.parse(l.criadoEm) >= desde).length >= LIMITE_WHATSAPP_POR_DIA) return { linhas, erro: 'Limite diário de itens do WhatsApp atingido para esta vendedora.', limite: true };
+  if (linhas.length >= MAX_LINHAS) return { linhas, erro: 'A lista de solicitações está cheia no momento.' };
+  const pedidos = lista.map((p) => ({ pedido: p, etapa: ETAPAS.includes((info.get(p) || {}).etapa) ? info.get(p).etapa : '', naoAchado: Boolean((info.get(p) || {}).naoAchado), concluido: false, concluidoEm: '', concluidoPor: '' }));
+  const resumo = zap.tipoMsg === 'midia' ? 'Mensagem de mídia (áudio, imagem ou outro formato) recebida pelo WhatsApp; o conteúdo não é lido. Responder pedindo o número do pedido por escrito.' : 'Consulta pelo WhatsApp sobre o(s) pedido(s) ' + lista.join(', ') + '.';
+  const status = corpo.statusInicial === 'concluida' && zap.simulacao ? 'concluida' : 'recebida';
+  const nova = {
+    id: novoId(now), protocolo: novoProtocolo(linhas, now), tipo: 'consulta_pedido', pedido: lista[0] || '', dados: {}, texto: resumo, prioridade: 'normal', etapa: '', aTempo: false,
+    pedidoPor: nome, conta: '', filial: '', area: TIPOS.consulta_pedido.area, status, resposta: status === 'concluida' ? 'Simulação (teste): nenhuma ação necessária.' : '', responsavel: '', respondidoPor: '', naoAchado: pedidos.some((x) => x.naoAchado),
+    criadoEm: quando, primeiraRespostaEm: status === 'concluida' ? quando : '', concluidaEm: status === 'concluida' ? quando : '', atualizadoEm: quando, paraQuando: PQ.normalizar(null), pedidos, historico: [],
+    mensagens: [], anexos: [], reaberturas: 0, voltarPara: '', origem: 'whatsapp', zap
+  };
+  add(nova, { em: quando, acao: 'criado', por: nome, texto: resumo, status });
+  if (zap.simulacao) add(nova, { em: quando, acao: 'interno', por: 'WhatsApp', texto: 'Item de teste (simulação): não representa uma mensagem real.' });
+  linhas.unshift(nova);
+  return { linhas, resultado: { id: nova.id, protocolo: nova.protocolo, duplicado: false } };
+}
+
 // ---- ações -----------------------------------------------------------------------------------------------------------------------------
 // criar      { tipo, pedido?, texto?, dados?, pedidoPor, conta?, filial?, etapa?, naoAchado? }   (a vendedora; ctx.produto(codigo, {filial, armazem, lote}) completa a transferência)
 // status     { id, status, resposta }     (a equipe; negada exige resposta)
@@ -443,8 +492,10 @@ const minutos = (de, ate) => { const a = Date.parse(de), b = Date.parse(ate); re
 function aplicar(linhasAtuais, corpo, quem, agora, ctx) {
   const linhas = limpar(normalizarLista({ linhas: linhasAtuais }), agora);
   const acao = corpo && corpo.acao, now = agora || Date.now(), quando = new Date(now).toISOString(), por = texto(quem, 60);
+  if (acao === 'whatsapp') return criarDoWhatsapp(linhas, corpo, now, quando);
   if (acao === 'criar') {
     const tipo = corpo.tipo, def = TIPOS[tipo];
+    if (def && def.interno) return { linhas, erro: 'Este tipo de solicitação não pode ser criado por aqui.' };
     if (!def) return { linhas, erro: 'Escolha o tipo de solicitação.' };
     const pedidoInformado = corpo.pedido != null && String(corpo.pedido).trim() !== '';
     const listaP = listaDePedidos(corpo, def);
@@ -466,7 +517,7 @@ function aplicar(linhasAtuais, corpo, quem, agora, ctx) {
     const recusa = ETAPAS_RECUSADAS[tipo];
     if (recusa) for (const p of listaP.lista) if (recusa.includes(infoDe(p).etapa)) return { linhas, erro: 'O pedido ' + p + ' já foi despachado: não dá mais para pedir isso por aqui. Se precisar, use "Outro assunto".' };
     const conta = texto(corpo.conta, 24), nome = pedidoPor.toLowerCase(), desde = now - 864e5;
-    const dela = (l) => (conta && l.conta === conta) || l.pedidoPor.toLowerCase() === nome;
+    const dela = (l) => l.origem !== 'whatsapp' && ((conta && l.conta === conta) || l.pedidoPor.toLowerCase() === nome); // os itens do bot de WhatsApp têm cota própria
     if (linhas.filter((l) => dela(l) && Date.parse(l.criadoEm) >= desde).length >= LIMITE_POR_DIA) return { linhas, erro: 'Você já enviou ' + LIMITE_POR_DIA + ' solicitações hoje. Fale direto com a logística.' };
     if ((tipo === 'cancelar_pedido' || tipo === 'segurar_pedido')) {
       for (const p of listaP.lista) {
@@ -698,6 +749,9 @@ function filtrar(linhas, f) {
     if (STATUS.includes(p.status) && l.status !== p.status) return false;
     if (TIPOS[p.tipo] && l.tipo !== p.tipo) return false;
     if (AREAS.includes(p.area) && l.area !== p.area) return false;
+    if (p.origem === 'whatsapp' && !(l.origem === 'whatsapp' && !(l.zap && l.zap.simulacao))) return false;
+    if (p.origem === 'simulacao' && !(l.origem === 'whatsapp' && l.zap && l.zap.simulacao)) return false;
+    if (p.origem === 'app' && l.origem === 'whatsapp') return false;
     if (de || ate) { const dia = l.criadoEm ? diaSP(Date.parse(l.criadoEm)) : ''; if (!dia || (de && dia < de) || (ate && dia > ate)) return false; }
     if (palavras.length) { const feno = semAcento([l.protocolo, l.pedido, (l.pedidos || []).map((x) => x.pedido).join(' '), l.pedidoPor, l.texto, l.filial, (TIPOS[l.tipo] || {}).rotulo, textoBusca(l.dados)].join(' ')); if (!palavras.every((w) => feno.includes(w))) return false; }
     return true;
