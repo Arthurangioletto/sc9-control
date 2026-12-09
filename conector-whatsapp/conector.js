@@ -119,17 +119,19 @@ async function conectar() {
     const { state, saveCreds } = await useMultiFileAuthState(path.join(DIR, 'auth'));
     const { version } = await fetchLatestBaileysVersion();
     sock = makeWASocket({
-      version, logger: pino, browser: Browsers.macOS('Desktop'),
+      version, logger: pino, browser: telefonePareamento ? Browsers.macOS('Chrome') : Browsers.macOS('Desktop'), // o código de pareamento só funciona se o aparelho se identificar como um navegador conhecido
       auth: { creds: state.creds, keys: makeCacheableSignalKeyStore(state.keys, pino) },
       markOnlineOnConnect: false, syncFullHistory: false, // (não desligar a sincronização inicial: o Baileys precisa dela para mapear contatos LID; o histórico chega por outro evento e nunca é respondido)
       generateHighQualityLinkPreview: false, getMessage: async () => undefined,
     });
     sock.ev.on('creds.update', saveCreds);
     sock.ev.on('messages.upsert', aoReceber);
-    if (!state.creds.registered && telefonePareamento) {
-      setTimeout(async () => { try { const codigo = await sock.requestPairingCode(telefonePareamento); log('info', 'CÓDIGO DE PAREAMENTO: ' + codigo + '  (no celular: WhatsApp Business > Configurações > Aparelhos conectados > Conectar um aparelho > Conectar com número de telefone)'); } catch (e) { log('erro', 'Não consegui gerar o código de pareamento: ' + e.message); } }, 4000);
-    }
+    let pediuCodigo = false;
     sock.ev.on('connection.update', (u) => {
+      if (u.qr && telefonePareamento && !state.creds.registered && !pediuCodigo) {
+        pediuCodigo = true;
+        sock.requestPairingCode(telefonePareamento).then((codigo) => log('info', 'CÓDIGO DE PAREAMENTO: ' + codigo + '  (no celular: WhatsApp Business > Configurações > Aparelhos conectados > Conectar um aparelho > Conectar com número de telefone)')).catch((e) => log('erro', 'Não consegui gerar o código de pareamento: ' + e.message));
+      }
       if (u.qr && !telefonePareamento) { log('info', 'Escaneie este QR no celular (WhatsApp Business > Configurações > Aparelhos conectados > Conectar um aparelho):'); require('qrcode-terminal').generate(u.qr, { small: true }); }
       if (u.connection === 'open') { tentativas = 0; log('info', 'Conectado ao WhatsApp. Modo: ' + modo.toUpperCase() + (modo === 'sombra' ? ' (não envia nada).' : ' (responde).')); }
       if (u.connection === 'close') {
