@@ -204,3 +204,21 @@ test('montarResposta aceita saudação e abertura sem ecoar o texto da vendedora
   const t = B.montarResposta({ blocos: ['*Pedido 1234*\nx'], saudacao: 'Bom dia', abertura: B.TEXTOS.abertura, agora: Date.now() });
   assert.ok(t.startsWith('Bom dia! Sobre o pedido que você consultou antes:'));
 });
+
+test('cadastro automático: só com a chave ligada, uma vez por telefone, com trava diária e nome provisório', () => {
+  const quando = Date.UTC(2026, 11, 9, 15);
+  assert.equal(B.cadastrarAutomatico(B.novaConfig(), { telefone: '+5511966660001', nome: 'Ana' }, { em: quando }), null, 'desligado');
+  const ligada = B.aplicarAcao(B.novaConfig(), { acao: 'autocadastro', ativo: true }, { por: 'adm', em: quando });
+  assert.equal(ligada.autoCadastro, true);
+  const r = B.cadastrarAutomatico(ligada, { telefone: '+5511966660001', nome: 'Ana Souza' }, { em: quando });
+  assert.equal(r.vendedora.nome, 'Ana Souza'); assert.equal(r.vendedora.auto, true); assert.equal(r.cfg.versao, ligada.versao + 1);
+  assert.equal(B.cadastrarAutomatico(r.cfg, { telefone: '+5511966660001', nome: 'Outra' }, { em: quando }), null, 'já cadastrada');
+  assert.equal(B.cadastrarAutomatico(ligada, { telefone: '123', nome: 'x' }, { em: quando }), null, 'telefone inválido');
+  assert.equal(B.cadastrarAutomatico(ligada, { telefone: '+5511966660003', nome: '' }, { em: quando }).vendedora.nome, 'Vendedora 0003');
+  let cfg = ligada;
+  for (let i = 0; i < B.MAX_AUTO_DIA; i++) cfg = B.cadastrarAutomatico(cfg, { telefone: '+55119555500' + String(10 + i), nome: 'P' + i }, { em: quando }).cfg;
+  assert.equal(B.cadastrarAutomatico(cfg, { telefone: '+5511944440000', nome: 'Excesso' }, { em: quando }), null, 'trava de ' + B.MAX_AUTO_DIA + ' por dia');
+  assert.ok(B.cadastrarAutomatico(cfg, { telefone: '+5511944440000', nome: 'No dia seguinte' }, { em: quando + 25 * 36e5 }), 'a trava é de 24 h');
+  assert.equal(B.normalizarConfig(cfg).vendedoras[0].auto, true); assert.equal(B.normalizarConfig(cfg).autoCadastro, true);
+  assert.throws(() => B.aplicarAcao(ligada, { acao: 'autocadastro', ativo: 'sim' }, { por: 'adm', em: quando }), /ligado ou desligado/);
+});

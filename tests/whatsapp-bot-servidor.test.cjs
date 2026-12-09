@@ -46,9 +46,9 @@ async function subir() {
   return { server, call, admin, login, dir };
 }
 const assina = (corpo) => 'sha256=' + crypto.createHmac('sha256', SEGREDO).update(corpo).digest('hex');
-const payloadMsg = (de, id, texto, tipo) => ({ object: 'whatsapp_business_account', entry: [{ id: 'WABA', changes: [{ field: 'messages', value: { messaging_product: 'whatsapp', metadata: { display_phone_number: '551100000000', phone_number_id: PHONE_ID }, contacts: [{ profile: { name: 'x' }, wa_id: de.slice(1) }], messages: [Object.assign({ from: de.slice(1), id, timestamp: String(Math.floor(Date.now() / 1000)), type: tipo || 'text' }, (tipo || 'text') === 'text' ? { text: { body: texto } } : { [tipo]: { id: 'midia-1' } })] } }] }] });
+const payloadMsg = (de, id, texto, tipo, nome) => ({ object: 'whatsapp_business_account', entry: [{ id: 'WABA', changes: [{ field: 'messages', value: { messaging_product: 'whatsapp', metadata: { display_phone_number: '551100000000', phone_number_id: PHONE_ID }, contacts: [{ profile: { name: nome || 'x' }, wa_id: de.slice(1) }], messages: [Object.assign({ from: de.slice(1), id, timestamp: String(Math.floor(Date.now() / 1000)), type: tipo || 'text' }, (tipo || 'text') === 'text' ? { text: { body: texto } } : { [tipo]: { id: 'midia-1' } })] } }] }] });
 const webhook = (corpoObj, { assinatura, semAssinatura } = {}) => { const corpo = JSON.stringify(corpoObj); return S.call('/api/whatsapp/webhook', corpo, { cru: true, headers: semAssinatura ? {} : { 'X-Hub-Signature-256': assinatura || assina(corpo) } }); };
-const msg = async (de, texto, tipo) => { const id = 'wamid.T' + (++contador); const r = await webhook(payloadMsg(de, id, texto, tipo)); assert.equal(r.status, 200); await espera(); return id; };
+const msg = async (de, texto, tipo, nome) => { const id = 'wamid.T' + (++contador); const r = await webhook(payloadMsg(de, id, texto, tipo, nome)); assert.equal(r.status, 200); await espera(); return id; };
 const espera = async () => { for (let i = 0; i < 80; i++) { await new Promise((r) => setTimeout(r, 25)); if (!(await pendentesDoBot())) return; } };
 // o módulo guarda os trabalhos em segundo plano; a espera usa o log do dia (estável) e uma pequena folga
 let ultimoTotal = -1;
@@ -247,6 +247,36 @@ test('urgência e cobrança sem número: item urgente na Central, nota URGENTE n
   saidas.length = 0;
   await msg(TEL_ANA, 'consegue enviar para outro endereço?'); await new Promise((r) => setTimeout(r, 200));
   assert.match(saidas[0].corpo.text.body, /Troca de endereço ou retirada precisa ser confirmada pela equipe/);
+  delete process.env.BOT_WHATSAPP_RESPONDE;
+});
+
+test('cadastro automático: desligado não cadastra; ligado cadastra com o nome do perfil, uma vez só, e dá para inativar', async () => {
+  const TEL_NOVA = '+5511966660001', NOME = 'Marina Nova - Consultora de Vendas';
+  process.env.BOT_WHATSAPP_RESPONDE = '1'; saidas.length = 0;
+  const antes = (await cfgAtual()).data.vendedoras.length;
+  await msg(TEL_NOVA, 'pedido 400005', 'text', NOME); await new Promise((r) => setTimeout(r, 150));
+  assert.equal((await cfgAtual()).data.vendedoras.length, antes, 'desligado: ninguém é cadastrado');
+  assert.equal(saidas[0].corpo.text.body, 'Este canal é exclusivo para vendedoras cadastradas. Fale com o responsável.');
+  assert.equal((await salvar({ acao: 'autocadastro', ativo: true })).status, 200);
+  assert.equal((await cfgAtual()).data.autoCadastro, true);
+  saidas.length = 0;
+  await msg(TEL_NOVA, 'bom dia, pedido 400005 urgente', 'text', NOME); await new Promise((r) => setTimeout(r, 200));
+  assert.match(saidas[0].corpo.text.body, /\*Pedido 400005\*/);
+  let c = (await cfgAtual()).data; const nova = c.vendedoras.find((x) => x.telefone === TEL_NOVA);
+  assert.ok(nova); assert.equal(nova.nome, NOME); assert.equal(nova.auto, true); assert.equal(nova.ativo, true); assert.equal(c.vendedoras.length, antes + 1);
+  assert.ok(c.alteracoes.some((a) => /cadastrada automaticamente: Marina Nova/.test(a.texto) && !a.texto.includes(TEL_NOVA)), 'auditoria sem telefone inteiro');
+  const it = (await todasZap()).find((l) => l.pedidoPor === NOME); assert.ok(it, 'item na Central em nome da pessoa do perfil');
+  await msg(TEL_NOVA, 'pedido 400006', 'text', 'Outro Nome'); assert.equal((await cfgAtual()).data.vendedoras.length, antes + 1, 'não duplica'); assert.equal((await cfgAtual()).data.vendedoras.find((x) => x.telefone === TEL_NOVA).nome, NOME);
+  // sem nome no perfil: nome provisório pelos 4 últimos dígitos (o administrador pode editar)
+  await msg('+5511966660002', 'pedido 400007', 'text', ''); const semNome = (await cfgAtual()).data.vendedoras.find((x) => x.telefone === '+5511966660002'); assert.equal(semNome.nome, 'Vendedora 0002');
+  // inativada pelo administrador: não volta sozinha
+  assert.equal((await salvar({ acao: 'vendedora', id: nova.id, nome: nova.nome, telefone: nova.telefone, ativo: false })).status, 200);
+  saidas.length = 0; await msg(TEL_NOVA, 'pedido 400005', 'text', NOME); await new Promise((r) => setTimeout(r, 150));
+  assert.equal((await cfgAtual()).data.vendedoras.find((x) => x.telefone === TEL_NOVA).ativo, false);
+  // inativa a outra e desliga
+  const o = (await cfgAtual()).data.vendedoras.find((x) => x.telefone === '+5511966660002'); await salvar({ acao: 'vendedora', id: o.id, nome: o.nome, telefone: o.telefone, ativo: false });
+  assert.equal((await salvar({ acao: 'autocadastro', ativo: false })).status, 200);
+  assert.equal((await salvar({ acao: 'autocadastro', ativo: 'sim' })).status, 400);
   delete process.env.BOT_WHATSAPP_RESPONDE;
 });
 

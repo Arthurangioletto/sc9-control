@@ -248,7 +248,7 @@ function decidirFixacao({ resumo, pedido, itensFixados, dia, vid, limites, maxLi
 }
 
 /* ---------------------------------------------------------------- cadastro das vendedoras (objeto próprio, com ETag) */
-const novaConfig = () => ({ v: VERSAO_FORMATO, versao: 0, vendedoras: [], limites: Object.assign({}, LIMITES_PADRAO), alteracoes: [] });
+const novaConfig = () => ({ v: VERSAO_FORMATO, versao: 0, autoCadastro: false, vendedoras: [], limites: Object.assign({}, LIMITES_PADRAO), alteracoes: [] });
 function limitesValidos(x) {
   const r = {};
   for (const k of Object.keys(LIMITES_PADRAO)) {
@@ -264,9 +264,9 @@ function normalizarConfig(b) {
     const tel = telefoneE164(x && x.telefone), id = texto(x && x.id, 30), nome = texto(x && x.nome, 60);
     if (!id || !nome || !tel || vistas.has(id)) continue;
     vistas.add(id);
-    vendedoras.push({ id, nome, telefone: tel, ativo: x.ativo !== false, criadoEm: iso(x.criadoEm), atualizadoEm: iso(x.atualizadoEm), telefonesAnteriores: (Array.isArray(x.telefonesAnteriores) ? x.telefonesAnteriores : []).map((t) => ({ telefone: telefoneE164(t && t.telefone), ate: iso(t && t.ate) })).filter((t) => t.telefone) });
+    vendedoras.push({ id, nome, telefone: tel, auto: x.auto === true, ativo: x.ativo !== false, criadoEm: iso(x.criadoEm), atualizadoEm: iso(x.atualizadoEm), telefonesAnteriores: (Array.isArray(x.telefonesAnteriores) ? x.telefonesAnteriores : []).map((t) => ({ telefone: telefoneE164(t && t.telefone), ate: iso(t && t.ate) })).filter((t) => t.telefone) });
   }
-  return { v: VERSAO_FORMATO, versao: Math.max(0, Math.floor(Number(c.versao) || 0)), vendedoras, limites: limitesValidos(c.limites), alteracoes: (Array.isArray(c.alteracoes) ? c.alteracoes : []).map((a) => ({ em: iso(a && a.em), por: texto(a && a.por, 60), texto: texto(a && a.texto, 300) })).filter((a) => a.em) };
+  return { v: VERSAO_FORMATO, versao: Math.max(0, Math.floor(Number(c.versao) || 0)), autoCadastro: c.autoCadastro === true, vendedoras, limites: limitesValidos(c.limites), alteracoes: (Array.isArray(c.alteracoes) ? c.alteracoes : []).map((a) => ({ em: iso(a && a.em), por: texto(a && a.por, 60), texto: texto(a && a.texto, 300) })).filter((a) => a.em) };
 }
 const etagDe = (obj) => '"' + crypto.createHash('sha256').update(JSON.stringify(obj)).digest('hex').slice(0, 32) + '"';
 const novoId = () => 'v' + crypto.randomBytes(6).toString('hex');
@@ -293,6 +293,10 @@ function aplicarAcao(cfgAntiga, corpo, { por, em }) {
       cfg.vendedoras.push({ id: novoId(), nome, telefone: tel, ativo, criadoEm: quando, atualizadoEm: quando, telefonesAnteriores: [] });
       descricao = 'Vendedora cadastrada: ' + nome + ' (' + mascararTelefone(tel) + ')';
     }
+  } else if (acao === 'autocadastro') {
+    if (typeof corpo.ativo !== 'boolean') throw new ErroBot(400, 'Informe se o cadastro automático fica ligado ou desligado.');
+    cfg.autoCadastro = corpo.ativo;
+    descricao = corpo.ativo ? 'Cadastro automático LIGADO: quem escrever pelo WhatsApp é cadastrado com o nome do perfil.' : 'Cadastro automático desligado.';
   } else if (acao === 'limites') {
     const novo = {};
     for (const k of Object.keys(LIMITES_PADRAO)) {
@@ -307,12 +311,28 @@ function aplicarAcao(cfgAntiga, corpo, { por, em }) {
   cfg.alteracoes.push({ em: quando, por: quem, texto: descricao });
   return cfg;
 }
+/* Cadastro automático (só quando o administrador ligou): a pessoa que escreve pela primeira vez entra com o nome do perfil do WhatsApp e o telefone de quem escreveu.
+ * Trava de segurança: no máximo MAX_AUTO_DIA novos cadastros por dia (evita lotar a lista se alguém espalhar o número). Devolve { cfg, vendedora } ou null. */
+const MAX_AUTO_DIA = 20;
+function cadastrarAutomatico(cfgAntiga, { telefone, nome }, { em }) {
+  const cfg = normalizarConfig(cfgAntiga), quando = iso(em) || new Date().toISOString(), tel = telefoneE164(telefone);
+  if (!cfg.autoCadastro || !tel || !/^\+[1-9]\d{9,14}$/.test(tel)) return null;
+  if (acharVendedora(cfg, tel)) return null;
+  if (cfg.vendedoras.length >= MAX_VENDEDORAS || cfg.alteracoes.length >= MAX_ALTERACOES) return null;
+  const desde = Date.parse(quando) - 864e5;
+  if (cfg.vendedoras.filter((x) => x.auto && Date.parse(x.criadoEm) >= desde).length >= MAX_AUTO_DIA) return null;
+  let n = texto(nome, 60); if (n.length < 2) n = 'Vendedora ' + soDigitos(tel).slice(-4);
+  const v = { id: novoId(), nome: n, telefone: tel, auto: true, ativo: true, criadoEm: quando, atualizadoEm: quando, telefonesAnteriores: [] };
+  cfg.vendedoras.push(v); cfg.versao += 1;
+  cfg.alteracoes.push({ em: quando, por: 'cadastro automático', texto: 'Vendedora cadastrada automaticamente: ' + n + ' (' + mascararTelefone(tel) + ')' });
+  return { cfg, vendedora: v };
+}
 const acharVendedora = (cfg, telefone) => {
   const chave = chaveTelefone(telefone);
   return chave ? (cfg.vendedoras.find((x) => chaveTelefone(x.telefone) === chave) || null) : null;
 };
 // Visão para a tela: o administrador vê o telefone inteiro no cadastro; o restante (log, estado) sempre mascarado.
-const visaoVendedora = (x) => ({ id: x.id, nome: x.nome, telefone: x.telefone, mascarado: mascararTelefone(x.telefone), ativo: x.ativo, criadoEm: x.criadoEm, atualizadoEm: x.atualizadoEm, telefonesAnteriores: x.telefonesAnteriores.length });
+const visaoVendedora = (x) => ({ id: x.id, auto: x.auto === true, nome: x.nome, telefone: x.telefone, mascarado: mascararTelefone(x.telefone), ativo: x.ativo, criadoEm: x.criadoEm, atualizadoEm: x.atualizadoEm, telefonesAnteriores: x.telefonesAnteriores.length });
 
 /* ---------------------------------------------------------------- registro diário (auditoria: só acrescenta) */
 const novoDia = (dia) => ({ v: VERSAO_FORMATO, dia, versao: 0, interacoes: [], fixacoes: [], ids: [] });
@@ -337,6 +357,6 @@ module.exports = {
   detectarIntencoes, saudacaoDoDia, saudacaoDaMensagem,
   telefoneE164, chaveTelefone, mascararTelefone, horaDaMensagem, numeroDoPedido, extrairPedidos, tipoSemPedido,
   resumoDoPedido, blocoPedido, montarResposta, textoLimiteDia, decidirFixacao,
-  novaConfig, normalizarConfig, limitesValidos, etagDe, aplicarAcao, acharVendedora, visaoVendedora,
+  novaConfig, normalizarConfig, limitesValidos, etagDe, aplicarAcao, cadastrarAutomatico, MAX_AUTO_DIA, acharVendedora, visaoVendedora,
   novoDia, normalizarDia, registrarInteracao, diaSP, ddmmhhmm, ddmm
 };

@@ -64,6 +64,13 @@
     } catch (e) { est.erro = e.message; if (e.status === 412 && e.dados) { est.cfg = e.dados; est.etag = e.etag; } }
     desenhar();
   }
+  async function alternarAuto() {
+    try {
+      const r = await api('/api/whatsapp/config', { corpo: { acao: 'autocadastro', ativo: !est.cfg.autoCadastro }, ifMatch: est.etag });
+      est.cfg = r.dados; est.etag = r.etag; C.toast(est.cfg.autoCadastro ? 'Cadastro automático ligado.' : 'Cadastro automático desligado.');
+    } catch (e) { est.erro = e.message; if (e.status === 412 && e.dados) { est.cfg = e.dados; est.etag = e.etag; } }
+    desenhar();
+  }
   async function salvarLimites() {
     est.limErro = ''; est.limSalvando = true; desenhar();
     try {
@@ -113,9 +120,10 @@
     const f = est.form, lista = est.cfg.vendedoras;
     return h('section', { class: 'card', 'aria-labelledby': 'h-vend' },
       h('div', { class: 'card-titulo' }, h('h2', { id: 'h-vend', text: 'Vendedoras autorizadas' })),
-      h('p', { class: 'mudo peq', style: 'margin:0 0 10px', text: 'Só números desta lista são atendidos. Quem não está aqui recebe uma única resposta padrão e nenhum pedido é consultado. Ninguém é apagado: use "Inativar".' }),
+      h('p', { class: 'mudo peq', style: 'margin:0 0 10px', text: est.cfg.autoCadastro ? 'Cadastro automático LIGADO: quem escrever pelo WhatsApp entra aqui sozinha, com o nome do perfil e o telefone de quem escreveu. Se alguém não deve ter acesso, use "Inativar". Ninguém é apagado.' : 'Só números desta lista são atendidos. Quem não está aqui recebe uma única resposta padrão e nenhum pedido é consultado. Ninguém é apagado: use "Inativar".' }),
+      h('label', { class: 'zap-check', for: 'v-auto', style: 'margin:0 0 10px' }, h('input', { id: 'v-auto', type: 'checkbox', checked: Boolean(est.cfg.autoCadastro), onchange: alternarAuto }), h('span', { text: 'Cadastrar automaticamente quem escrever (usa o nome do perfil do WhatsApp; máximo de ' + (est.cfg.maxAutoDia || 20) + ' novas por dia)' })),
       lista.length ? h('div', { class: 'zap-rolagem' }, h('table', { class: 'zap-tabela' }, h('thead', null, h('tr', null, ['Nome', 'Telefone', 'Situação', ''].map((t) => h('th', { scope: 'col', text: t })))),
-        h('tbody', null, lista.map((v) => h('tr', null, h('td', { text: v.nome }), h('td', { class: 'num', text: v.telefone }), h('td', null, v.ativo ? C.selo('Ativa', 'verde', true) : C.selo('Inativa', 'normal', true)),
+        h('tbody', null, lista.map((v) => h('tr', null, h('td', { text: v.nome + (v.auto ? ' (automática)' : '') }), h('td', { class: 'num', text: v.telefone }), h('td', null, v.ativo ? C.selo('Ativa', 'verde', true) : C.selo('Inativa', 'normal', true)),
           h('td', null, h('div', { class: 'acoes', style: 'margin:0;gap:6px' }, h('button', { class: 'btn peq', type: 'button', 'aria-label': 'Editar ' + v.nome, onclick: () => { est.form = { id: v.id, nome: v.nome, telefone: v.telefone, ativo: v.ativo, erro: '', salvando: false }; desenhar(); root.document.getElementById('v-nome') && root.document.getElementById('v-nome').focus(); } }, 'Editar'),
             h('button', { class: 'btn peq', type: 'button', 'aria-label': (v.ativo ? 'Inativar ' : 'Reativar ') + v.nome, onclick: () => alternar(v) }, v.ativo ? 'Inativar' : 'Reativar')))))))) : C.vazio('caixa', 'Nenhuma vendedora cadastrada', 'Cadastre abaixo o nome e o telefone (com DDD) de quem vai usar o canal.'),
       h('form', { class: 'form', style: 'margin-top:14px', onsubmit: (ev) => { ev.preventDefault(); salvarVendedora(); } },
