@@ -294,3 +294,7 @@ button.blq-num { cursor: pointer; } button.blq-num:hover { border-color: var(--a
 .vid-aviso { align-items: center; flex-wrap: wrap; } .vid-aviso[hidden] { display: none; }
 .vid-texto summary { cursor: pointer; font-weight: 800; color: var(--azul); min-height: 44px; display: flex; align-items: center; }
 .vid-texto h3 { font-size: 14px; margin: 10px 0 4px; } .vid-texto ul { margin: 0; padding-left: 20px; font-size: 14px; line-height: 1.5; }
+
+/* Itens vindos do WhatsApp (bot): bloco do painel lateral com a resposta sugerida */
+.sol-zap { display: flex; flex-direction: column; gap: 10px; }
+.sol-zap-resp textarea { font-size: 14px; line-height: 1.45; min-height: 190px; resize: vertical; background: #f3fbf6; border-color: #bfe3cd; }

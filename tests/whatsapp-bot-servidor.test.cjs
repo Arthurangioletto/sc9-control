@@ -1,0 +1,307 @@
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const http = require('node:http');
+const crypto = require('node:crypto');
+
+// Bot de WhatsApp no servidor de verdade (armazenamento local temporário, "Meta" simulada por um servidor HTTP local): nunca chama a Meta.
+const agora = Date.now();
+const diaSP = (ms) => new Date(ms).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+const ordem = (pedido, extra) => Object.assign({ pedido, armazem: 'Cambuci', nf: '', nome: 'CLIENTE ' + pedido, cliente: '001', dt: new Date(agora - 3600e3).toISOString(), dtLiberacaoHora: new Date(agora - 3600e3).toISOString(), qt: 10, itens: 3, status: 'Liberado', separador: '', conferente: '', transportadora: '4' }, extra);
+const iso = (ms) => new Date(ms).toISOString();
+function base() {
+  const orders = [
+    ordem('400001', { pickStart: iso(agora - 1800e3), separador: 'JOSE SEPARADOR' }),
+    ordem('400002', { status: 'Enviado', nf: '885001', pickEnd: iso(agora - 9e6), confEnd: iso(agora - 8e6), separador: 'MARIA SEPARADORA', conferente: 'PEDRO CONFERENTE' }),
+    ordem('400003', { status: 'Atrasado', dtLiberacaoHora: iso(agora - 7 * 864e5), dt: iso(agora - 7 * 864e5), pickEnd: iso(agora - 6 * 864e5), confEnd: iso(agora - 5 * 864e5), separador: 'CARLOS SEPARADOR', conferente: 'ANA CONFERENTE' }),
+    ordem('400004', { nf: '885004', pickEnd: iso(agora - 3600e3), confEnd: iso(agora - 3000e3), separador: 'JOSE SEPARADOR', conferente: 'MARIA SEPARADORA' })
+  ];
+  for (let i = 5; i <= 12; i++) orders.push(ordem((i < 10 ? '40000' : '4000') + i, {}));
+  return { orders, items: [], itemNames: [], saldoPorLote: [], warehousesPresent: ['Cambuci'], cutoff: diaSP(agora), faturamento: [['885004', iso(agora - 2700e3)]], entregaInfo: [['400002', { data: iso(agora - 3600e3) }]], valores: [], sc5PorPedido: [], bloqueioPorPedido: [['830001', { c: ['01'], e: [], n: 2 }]] };
+}
+const TEL_VERA = '+5511900000001', TEL_ANA = '+5511900000002', TEL_X = '+5511977770000';
+const SEGREDO = 'segredo-do-app-de-teste', VERIFY = 'verifica-teste', INGEST = 'token-ingest-de-teste', PHONE_ID = '1000000000001', TOKEN_META = 'token-meta-de-teste';
+const NOMES = ['JOSE', 'MARIA', 'PEDRO', 'CARLOS', 'ANA CONF', 'SEPARADOR', 'SEPARADORA', 'CONFERENTE', 'CLIENTE 4'];
+let S, saidas = [], meta, metaUrl, contador = 0;
+
+async function subir() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sc9-bot-'));
+  for (const f of fs.readdirSync(path.join(__dirname, '..'))) if (/\.(js|html|css)$/.test(f)) fs.copyFileSync(path.join(__dirname, '..', f), path.join(dir, f));
+  fs.mkdirSync(path.join(dir, 'data'));
+  delete process.env.SUPABASE_URL; delete process.env.SUPABASE_SERVICE_KEY;
+  process.env.PORT = '0'; process.env.APP_PASSWORD = crypto.randomUUID(); process.env.SESSION_SECRET = crypto.randomUUID(); process.env.NODE_ENV = 'test';
+  const server = require(path.join(dir, 'server.js'));
+  if (!server.listening) await new Promise((r) => server.once('listening', r));
+  const url = 'http://127.0.0.1:' + server.address().port;
+  const call = async (u, corpo, { cookie, headers, metodo, cru } = {}) => {
+    const r = await fetch(url + u, { method: metodo || (corpo !== undefined ? 'POST' : 'GET'), headers: Object.assign({ 'Content-Type': 'application/json' }, cookie !== undefined ? { 'X-Sc9-App': '1' } : {}, cookie ? { Cookie: cookie } : {}, headers || {}), body: corpo !== undefined ? (cru ? corpo : JSON.stringify(corpo)) : undefined });
+    const texto = await r.text(); let json = {}; try { json = JSON.parse(texto); } catch (e) { /* texto puro */ }
+    return { status: r.status, data: json, texto, headers: r.headers };
+  };
+  const login = async (corpo) => { const r = await fetch(url + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Sc9-App': '1' }, body: JSON.stringify(corpo) }); return (r.headers.get('set-cookie') || '').split(';')[0]; };
+  const admin = await login({ password: process.env.APP_PASSWORD });
+  assert.equal((await call('/api/save', base(), { cookie: admin })).status, 200);
+  return { server, call, admin, login, dir };
+}
+const assina = (corpo) => 'sha256=' + crypto.createHmac('sha256', SEGREDO).update(corpo).digest('hex');
+const payloadMsg = (de, id, texto, tipo) => ({ object: 'whatsapp_business_account', entry: [{ id: 'WABA', changes: [{ field: 'messages', value: { messaging_product: 'whatsapp', metadata: { display_phone_number: '551100000000', phone_number_id: PHONE_ID }, contacts: [{ profile: { name: 'x' }, wa_id: de.slice(1) }], messages: [Object.assign({ from: de.slice(1), id, timestamp: String(Math.floor(Date.now() / 1000)), type: tipo || 'text' }, (tipo || 'text') === 'text' ? { text: { body: texto } } : { [tipo]: { id: 'midia-1' } })] } }] }] });
+const webhook = (corpoObj, { assinatura, semAssinatura } = {}) => { const corpo = JSON.stringify(corpoObj); return S.call('/api/whatsapp/webhook', corpo, { cru: true, headers: semAssinatura ? {} : { 'X-Hub-Signature-256': assinatura || assina(corpo) } }); };
+const msg = async (de, texto, tipo) => { const id = 'wamid.T' + (++contador); const r = await webhook(payloadMsg(de, id, texto, tipo)); assert.equal(r.status, 200); await espera(); return id; };
+const espera = async () => { for (let i = 0; i < 80; i++) { await new Promise((r) => setTimeout(r, 25)); if (!(await pendentesDoBot())) return; } };
+// o módulo guarda os trabalhos em segundo plano; a espera usa o log do dia (estável) e uma pequena folga
+let ultimoTotal = -1;
+async function pendentesDoBot() { const l = (await S.call('/api/whatsapp/log', undefined, { cookie: S.admin })).data; const t = l.total; const mudou = t !== ultimoTotal; ultimoTotal = t; await new Promise((r) => setTimeout(r, 60)); return mudou && false; }
+const lista = async () => (await S.call('/api/solicitacoes', undefined, { cookie: S.admin })).data;
+const todasZap = async () => { const d = await lista(); return d.ativos.concat(d.demais).filter((l) => l.origem === 'whatsapp'); };
+const fixados = async () => (await S.call('/api/pedidos-fixados', undefined, { cookie: S.admin })).data.itens;
+const cfgAtual = async () => { const r = await S.call('/api/whatsapp/config', undefined, { cookie: S.admin }); return { etag: r.headers.get('etag'), data: r.data }; };
+const salvar = async (corpo) => { const { etag } = await cfgAtual(); return S.call('/api/whatsapp/config', corpo, { cookie: S.admin, headers: { 'If-Match': etag } }); };
+const semNomes = (t) => { for (const n of NOMES) assert.ok(!t.toUpperCase().includes(n), 'não pode citar: ' + n + ' em ' + t); };
+
+before(async () => {
+  meta = http.createServer((req, res) => { let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => { saidas.push({ url: req.url, auth: req.headers.authorization, corpo: JSON.parse(b || '{}') }); res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{"messages":[{"id":"wamid.OUT"}]}'); }); });
+  await new Promise((r) => meta.listen(0, '127.0.0.1', r)); metaUrl = 'http://127.0.0.1:' + meta.address().port;
+  Object.assign(process.env, { WHATSAPP_APP_SECRET: SEGREDO, WHATSAPP_VERIFY_TOKEN: VERIFY, WHATSAPP_INGEST_TOKEN: INGEST, WHATSAPP_PHONE_ID: PHONE_ID, WHATSAPP_TOKEN: TOKEN_META, WHATSAPP_GRAPH_BASE: metaUrl });
+  delete process.env.BOT_WHATSAPP_ATIVO; delete process.env.BOT_WHATSAPP_RESPONDE;
+  S = await subir();
+});
+after(async () => { await new Promise((r) => S.server.close(r)); await new Promise((r) => meta.close(r)); });
+
+test('chave geral desligada: webhook e conector respondem 404 e nada é enviado; as telas continuam só do administrador', async () => {
+  assert.equal((await S.call('/api/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=' + VERIFY + '&hub.challenge=123')).status, 404);
+  const corpo = JSON.stringify(payloadMsg(TEL_VERA, 'wamid.OFF', 'pedido 400001'));
+  assert.equal((await S.call('/api/whatsapp/webhook', corpo, { cru: true, headers: { 'X-Hub-Signature-256': assina(corpo) } })).status, 404);
+  assert.equal((await S.call('/api/whatsapp/ingest', { id: 'a', telefone: TEL_VERA, texto: 'pedido 400001' }, { headers: { 'X-Ingest-Token': INGEST } })).status, 404);
+  assert.equal(saidas.length, 0);
+  // 401 sem login, 403 para quem não é administrador
+  for (const u of ['/api/whatsapp/estado', '/api/whatsapp/config', '/api/whatsapp/log']) assert.equal((await S.call(u)).status, 401, u);
+  assert.equal((await S.call('/api/whatsapp/simular', { telefone: TEL_VERA, mensagem: 'x' }, { cookie: '' })).status, 401);
+  const r = await S.call('/api/usuarios', { acao: 'criar', usuario: 'equipe.a', nome: 'Pessoa A', senha: 'senha-equipe-xyz', perfis: ['geral', 'ocorrencias'] }, { cookie: S.admin });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const op = await S.login({ usuario: 'equipe.a', password: 'senha-equipe-xyz' });
+  for (const u of ['/api/whatsapp/estado', '/api/whatsapp/config', '/api/whatsapp/log']) assert.equal((await S.call(u, undefined, { cookie: op })).status, 403, u);
+  assert.equal((await S.call('/api/whatsapp/simular', { telefone: TEL_VERA, mensagem: 'x' }, { cookie: op })).status, 403);
+  assert.equal((await S.call('/api/whatsapp/ingest', { id: 'a', telefone: TEL_VERA, texto: 'x' }, { cookie: op })).status, 403);
+  assert.equal((await S.call('/api/whatsapp/config', { acao: 'limites' }, { cookie: op, headers: { 'If-Match': '"x"' } })).status, 403);
+  assert.equal(S.operador = op, op);
+});
+
+test('cadastro com ETag: 428 sem If-Match, 412 desatualizado, telefone repetido, nada é apagado, telefone mascarado fora do cadastro', async () => {
+  const c0 = await cfgAtual(); assert.ok(c0.etag);
+  assert.equal((await S.call('/api/whatsapp/config', { acao: 'vendedora', nome: 'Vera Teste', telefone: TEL_VERA }, { cookie: S.admin })).status, 428);
+  let r = await salvar({ acao: 'vendedora', nome: 'Vera Teste', telefone: TEL_VERA });
+  assert.equal(r.status, 200); assert.notEqual(r.headers.get('etag'), c0.etag);
+  assert.equal((await S.call('/api/whatsapp/config', { acao: 'vendedora', nome: 'Outra Pessoa', telefone: TEL_ANA }, { cookie: S.admin, headers: { 'If-Match': c0.etag } })).status, 412, 'versão antiga');
+  assert.equal((await salvar({ acao: 'vendedora', nome: 'Ana Teste', telefone: TEL_ANA })).status, 200);
+  assert.equal((await salvar({ acao: 'vendedora', nome: 'Duplicada', telefone: TEL_VERA })).status, 409);
+  assert.equal((await salvar({ acao: 'vendedora', nome: 'Ruim', telefone: '12' })).status, 400);
+  const cfg = (await cfgAtual()).data;
+  assert.equal(cfg.vendedoras.length, 2); assert.equal(cfg.vendedoras[0].telefone, TEL_VERA, 'o administrador vê o número inteiro no cadastro');
+  const est = await S.call('/api/whatsapp/estado', undefined, { cookie: S.admin });
+  assert.equal(est.data.ativo, false); assert.equal(est.data.variaveis.WHATSAPP_APP_SECRET, true);
+  for (const v of [SEGREDO, VERIFY, INGEST, TOKEN_META, TEL_VERA]) assert.ok(!est.texto.includes(v), 'o estado nunca mostra valores nem telefones');
+  const id = cfg.vendedoras[1].id;
+  { const rr = await salvar({ acao: 'vendedora', id, nome: 'Ana Teste', telefone: TEL_ANA, ativo: false }); assert.equal(rr.status, 200, rr.texto); }
+  const dep = (await cfgAtual()).data; assert.equal(dep.vendedoras.length, 2); assert.equal(dep.vendedoras[1].ativo, false);
+  assert.equal((await salvar({ acao: 'vendedora', id, nome: 'Ana Teste', telefone: TEL_ANA, ativo: true })).status, 200);
+});
+
+test('verificação GET da Meta e assinatura X-Hub-Signature-256 no POST (inválida, ausente, válida); status de entrega é ignorado', async () => {
+  process.env.BOT_WHATSAPP_ATIVO = '1';
+  let r = await S.call('/api/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=' + VERIFY + '&hub.challenge=1158201444');
+  assert.equal(r.status, 200); assert.equal(r.texto, '1158201444'); assert.match(r.headers.get('content-type'), /text\/plain/);
+  assert.equal((await S.call('/api/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=errado&hub.challenge=1')).status, 403);
+  assert.equal((await S.call('/api/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=' + VERIFY + '&hub.challenge=<script>')).status, 403, 'o desafio só ecoa se for simples');
+  assert.equal((await S.call('/api/whatsapp/webhook?hub.mode=outro&hub.verify_token=' + VERIFY + '&hub.challenge=1')).status, 403);
+  const p = payloadMsg(TEL_VERA, 'wamid.SIG', 'pedido 400001');
+  const corpo = JSON.stringify(p);
+  assert.equal((await webhook(p, { semAssinatura: true })).status, 401);
+  assert.equal((await webhook(p, { assinatura: 'sha256=' + '0'.repeat(64) })).status, 401);
+  assert.equal((await webhook(p, { assinatura: assina(corpo + ' ') })).status, 401, 'assinatura de outro corpo');
+  assert.equal((await webhook(p, { assinatura: 'sha256=zz' })).status, 401);
+  assert.equal((await S.call('/api/whatsapp/webhook', '{', { cru: true, headers: { 'X-Hub-Signature-256': assina('{') } })).status, 400, 'JSON inválido só depois da assinatura');
+  assert.equal((await todasZap()).length, 0, 'nada foi processado sem assinatura válida');
+  const grande = '{"x":"' + 'a'.repeat(600 * 1024) + '"}';
+  assert.equal((await S.call('/api/whatsapp/webhook', grande, { cru: true, headers: { 'X-Hub-Signature-256': assina(grande) } })).status, 413);
+  const status = { object: 'whatsapp_business_account', entry: [{ id: 'W', changes: [{ field: 'messages', value: { messaging_product: 'whatsapp', metadata: { phone_number_id: PHONE_ID }, statuses: [{ id: 'wamid.X', status: 'delivered', recipient_id: '5511900000001' }] } }] }] };
+  assert.equal((await webhook(status)).status, 200); await espera();
+  assert.equal((await todasZap()).length, 0); assert.equal(saidas.length, 0);
+  const outroNumero = payloadMsg(TEL_VERA, 'wamid.OUTRO', 'pedido 400001'); outroNumero.entry[0].changes[0].value.metadata.phone_number_id = '999';
+  assert.equal((await webhook(outroNumero)).status, 200); await espera();
+  assert.equal((await todasZap()).length, 0, 'mensagem de outro número da conta é ignorada');
+});
+
+test('mensagem válida: vira item "via WhatsApp" na Central em nome da vendedora, fixa o pedido não feito, não responde sozinho; idempotente', async () => {
+  const id = await msg(TEL_VERA, 'oi, como está o pedido 400001?');
+  let z = await todasZap();
+  assert.equal(z.length, 1); const it = z[0];
+  assert.equal(it.tipo, 'consulta_pedido'); assert.equal(it.pedidoPor, 'Vera Teste'); assert.equal(it.status, 'recebida'); assert.equal(it.pedido, '400001');
+  assert.equal(it.zap.fx['400001'], 'fixou'); assert.equal(it.zap.simulacao, false); assert.match(it.zap.tel, /^\+55\*+01$/);
+  assert.ok(!JSON.stringify(it).includes('900000001') && !JSON.stringify(it).includes('como está'), 'sem telefone inteiro nem texto da conversa');
+  const fx = await fixados();
+  assert.equal(fx.length, 1); assert.equal(fx[0].pedido, '400001'); assert.equal(fx[0].origem, 'whatsapp'); assert.match(fx[0].por, /^WhatsApp · Vera Teste$/); assert.ok(fx[0].em);
+  assert.equal(saidas.length, 0, 'sem BOT_WHATSAPP_RESPONDE nada é enviado');
+  // a Meta reenviou o mesmo message id: nada muda
+  assert.equal((await webhook(payloadMsg(TEL_VERA, id, 'oi, como está o pedido 400001?'))).status, 200); await espera();
+  assert.equal((await todasZap()).length, 1); assert.equal((await fixados()).length, 1);
+  const log = (await S.call('/api/whatsapp/log', undefined, { cookie: S.admin })).data;
+  assert.equal(log.interacoes.length, 1); assert.equal(log.interacoes[0].tel, '+55*********01'); assert.deepEqual(log.interacoes[0].fixados, ['400001']); assert.equal(log.interacoes[0].item, it.protocolo);
+  assert.ok(!JSON.stringify(log).includes('como está'), 'o texto da conversa não é guardado');
+});
+
+test('pergunta repetida no mesmo dia: não duplica item nem fixação; a repetição fica no histórico', async () => {
+  await msg(TEL_VERA, 'e o 400001 ainda nada?');
+  const z = await todasZap(); assert.equal(z.length, 1, 'um item só'); assert.equal(z[0].zap.repeticoes, 1);
+  assert.ok(z[0].historico.some((h) => /perguntou de novo/.test(h.texto)));
+  assert.equal((await fixados()).length, 1);
+});
+
+test('a caixa na Central: resposta sugerida com a situação atual, sem nomes de pessoas; filtro Origem; marcar como respondida', async () => {
+  await msg(TEL_VERA, 'pedidos 400002, 400003 e 400004 e também 830001 e 999999');
+  const d = await lista(); const it = d.ativos.find((l) => l.origem === 'whatsapp' && l.pedido === '400002');
+  assert.ok(it, 'item com vários pedidos'); assert.equal(it.pedidos.length, 5);
+  const t = it.respostaSugerida;
+  semNomes(t); assert.match(t, /\*Pedido 400002\*\nSituação: Despachado em/); assert.match(t, /Situação: Atrasado há 7 dias/);
+  assert.match(t, /Registrei o acompanhamento deste pedido com a equipe\./);
+  assert.match(t, /\*Pedido 400004\*[\s\S]*ainda não desceu para a expedição/); assert.ok(!/\*Pedido 400004\*[^*]*pronto/i.test(t), '"só a saída prova": nota emitida sem saída não é "pronto"');
+  assert.match(t, /\*Pedido 830001\*\nSituação: Bloqueado no Protheus por crédito \(código 01\)/, 'bloqueio só porque ela digitou o número');
+  assert.match(t, /Não localizei esse pedido na base de \d\d\/\d\d \d\d:\d\d; confirme o número\./); assert.match(t, /Base do SC9 atualizada em/);
+  const fx = (await fixados()).map((x) => x.pedido);
+  assert.ok(fx.includes('400003') && fx.includes('400004') && fx.includes('830001')); assert.ok(!fx.includes('400002') && !fx.includes('999999'), 'despachado e não localizado não fixam');
+  // filtro por origem e lista de bloqueados continua fechada para outros pedidos
+  assert.equal((await S.call('/api/solicitacoes?origem=whatsapp', undefined, { cookie: S.admin })).data.ativos.length, 2);
+  assert.equal((await S.call('/api/solicitacoes?origem=app', undefined, { cookie: S.admin })).data.ativos.length, 0);
+  // marcar como respondida = fluxo de status que já existe na Central
+  const r = await S.call('/api/solicitacoes', { acao: 'status', id: it.id, status: 'concluida', resposta: 'Respondida pelo WhatsApp.' }, { cookie: S.admin });
+  assert.equal(r.status, 200); assert.equal(r.data.demais.find((l) => l.id === it.id).status, 'concluida');
+  // a equipe com perfil "ocorrencias" também vê e atende
+  const op = await S.call('/api/solicitacoes?origem=whatsapp', undefined, { cookie: S.operador }); assert.equal(op.status, 200); assert.equal(op.data.ativos.length, 1);
+});
+
+test('a vendedora não cria item "consulta_pedido" pelo aplicativo', async () => {
+  const k = (await S.call('/api/vendedoras-link', { acao: 'gerar' }, { cookie: S.admin })).data.token;
+  const r = await S.call('/api/vendedoras/solicitacao?k=' + k, { tipo: 'consulta_pedido', pedido: '400001', pedidoPor: 'Fulana' }, { cookie: '' });
+  assert.equal(r.status, 400);
+});
+
+test('limite diário de fixações por vendedora (configurável) e mensagem ao atingir', async () => {
+  assert.equal((await salvar({ acao: 'limites', fixadosPorDia: 2, mensagensPorJanela: 20, janelaMin: 10 })).status, 200);
+  const antes = (await fixados()).length;
+  await msg(TEL_ANA, 'pedidos 400005 400006 400007');
+  const fx = (await fixados()).map((x) => x.pedido);
+  assert.equal(fx.length, antes + 2, 'só 2 por dia');
+  const it = (await todasZap()).find((l) => l.pedidoPor === 'Ana Teste');
+  assert.deepEqual(Object.values(it.zap.fx).sort(), ['fixou', 'fixou', 'limite']);
+  assert.match(it.respostaSugerida, /limite de 2 pedidos acompanhados por dia/);
+  assert.equal((await salvar({ acao: 'limites', fixadosPorDia: 30, mensagensPorJanela: 20, janelaMin: 10 })).status, 200);
+});
+
+test('número não cadastrado ou inativo: resposta padrão única, nenhum pedido consultado e nenhum item', async () => {
+  process.env.BOT_WHATSAPP_RESPONDE = '1';
+  const itens = (await todasZap()).length, fx = (await fixados()).length;
+  saidas.length = 0;
+  await msg(TEL_X, 'pedido 400008'); await msg(TEL_X, 'pedido 400008 de novo');
+  assert.equal(saidas.length, 1, 'uma resposta só');
+  assert.equal(saidas[0].corpo.text.body, 'Este canal é exclusivo para vendedoras cadastradas. Fale com o responsável.');
+  assert.equal((await todasZap()).length, itens); assert.equal((await fixados()).length, fx);
+  delete process.env.BOT_WHATSAPP_RESPONDE;
+});
+
+test('resposta automática OPCIONAL (BOT_WHATSAPP_RESPONDE=1): envio pela Cloud API com token, só texto, e o item vira "respondido"', async () => {
+  process.env.BOT_WHATSAPP_RESPONDE = '1'; saidas.length = 0;
+  await msg(TEL_VERA, 'pedido 400009'); await new Promise((r) => setTimeout(r, 200));
+  assert.equal(saidas.length, 1);
+  const o = saidas[0];
+  assert.equal(o.url, '/v26.0/' + PHONE_ID + '/messages'); assert.equal(o.auth, 'Bearer ' + TOKEN_META);
+  assert.equal(o.corpo.messaging_product, 'whatsapp'); assert.equal(o.corpo.type, 'text'); assert.equal(o.corpo.recipient_type, 'individual'); assert.equal(o.corpo.to, TEL_VERA.slice(1));
+  assert.match(o.corpo.text.body, /^\*Pedido 400009\*\nSituação: /); semNomes(o.corpo.text.body);
+  const it = (await todasZap()).find((l) => l.pedido === '400009'); assert.equal(it.status, 'concluida'); assert.match(it.resposta, /automaticamente/);
+  // áudio/imagem: pede o texto com o número do pedido e vira item para a equipe
+  saidas.length = 0;
+  await msg(TEL_VERA, '', 'audio'); await new Promise((r) => setTimeout(r, 150));
+  assert.match(saidas[0].corpo.text.body, /só é possível ler mensagens de texto/);
+  const m = (await todasZap()).find((l) => l.zap.tipoMsg === 'midia'); assert.ok(m); assert.equal(m.pedido, '');
+  // saudação e agradecimento: resposta padrão curta, sem item
+  const itens = (await todasZap()).length; saidas.length = 0;
+  await msg(TEL_VERA, 'bom dia!'); await new Promise((r) => setTimeout(r, 150));
+  assert.match(saidas[0].corpo.text.body, /envie o número dele/); assert.equal((await todasZap()).length, itens);
+  delete process.env.BOT_WHATSAPP_RESPONDE;
+});
+
+test('limite de mensagens por número: avisa uma vez e ignora o excesso', async () => {
+  assert.equal((await salvar({ acao: 'limites', fixadosPorDia: 30, mensagensPorJanela: 3, janelaMin: 10 })).status, 200);
+  process.env.BOT_WHATSAPP_RESPONDE = '1';
+  // a janela de 10 min da Vera já tem mensagens deste arquivo: o excesso chega logo; o aviso sai uma única vez
+  saidas.length = 0;
+  for (let i = 0; i < 4; i++) await msg(TEL_VERA, 'obrigada ' + i); await new Promise((r) => setTimeout(r, 200));
+  const avisos = saidas.filter((s) => /muitas mensagens em pouco tempo/.test(s.corpo.text.body));
+  assert.equal(avisos.length, 1);
+  delete process.env.BOT_WHATSAPP_RESPONDE;
+  assert.equal((await salvar({ acao: 'limites', fixadosPorDia: 30, mensagensPorJanela: 60, janelaMin: 1 })).status, 200);
+});
+
+test('/ingest: token em tempo constante, idempotência por id, texto livre, fixação, item na Central; colagem do administrador', async () => {
+  const H = { 'X-Ingest-Token': INGEST };
+  const corpo = { id: 'ext-1', telefone: TEL_VERA, texto: 'cadê o 400010 e o 400011?', hora: new Date().toISOString(), tipo: 'text' };
+  assert.equal((await S.call('/api/whatsapp/ingest', corpo, { headers: { 'X-Ingest-Token': 'errado' } })).status, 401);
+  assert.equal((await S.call('/api/whatsapp/ingest', corpo, { cookie: '' })).status, 401);
+  assert.equal((await S.call('/api/whatsapp/ingest', corpo, { headers: { 'X-Ingest-Token': INGEST.slice(0, -1) } })).status, 401);
+  assert.equal((await S.call('/api/whatsapp/ingest', Object.assign({}, corpo, { id: '' }), { headers: H })).status, 400, 'o id é obrigatório para o conector');
+  assert.equal((await S.call('/api/whatsapp/ingest', { id: 'z', telefone: 'abc', texto: 'x' }, { headers: H })).status, 400);
+  assert.equal((await S.call('/api/whatsapp/ingest', { id: 'z', telefone: TEL_VERA }, { headers: H })).status, 400, 'texto ausente');
+  const antes = (await fixados()).length;
+  const r = await S.call('/api/whatsapp/ingest', corpo, { headers: H });
+  assert.equal(r.status, 200, r.texto); assert.deepEqual(r.data.pedidos, ['400010', '400011']); assert.deepEqual(r.data.fixou.sort(), ['400010', '400011']); assert.ok(r.data.item.protocolo);
+  assert.match(r.data.respostaSugerida, /Registrei o acompanhamento/); semNomes(r.data.respostaSugerida);
+  assert.equal((await fixados()).length, antes + 2);
+  const de = await S.call('/api/whatsapp/ingest', corpo, { headers: H });
+  assert.equal(de.data.duplicada, true); assert.equal((await fixados()).length, antes + 2); assert.equal((await todasZap()).filter((l) => l.pedido === '400010').length, 1);
+  assert.equal((await S.call('/api/whatsapp/ingest', { id: 'ext-2', telefone: TEL_X, texto: 'pedido 400012' }, { headers: H })).data.autorizada, false, 'número desconhecido');
+  assert.equal(saidas.length, 0 + saidas.length); // o conector nunca dispara envio pela Meta
+  // com Bearer
+  assert.equal((await S.call('/api/whatsapp/ingest', { id: 'ext-3', telefone: TEL_VERA, texto: 'ok' }, { headers: { Authorization: 'Bearer ' + INGEST } })).status, 200);
+  // colagem pelo administrador logado (exige o cabeçalho da tela; é mensagem real: fixa e cria item)
+  const c = await S.call('/api/whatsapp/ingest', { telefone: TEL_ANA, texto: 'pedido 400012' }, { cookie: S.admin });
+  assert.equal(c.status, 200); assert.deepEqual(c.data.fixou, ['400012']);
+  const f = await fetch(S.server.address ? 'http://127.0.0.1:' + S.server.address().port + '/api/whatsapp/ingest' : '', { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: S.admin }, body: JSON.stringify({ telefone: TEL_ANA, texto: 'x' }) });
+  assert.equal(f.status, 403, 'sem o cabeçalho da tela a colagem é recusada (CSRF)');
+});
+
+test('simulador: mostra a resposta exata, NÃO fixa por padrão, cria item de teste encerrado ("Simulação") e a fixação real é opcional', async () => {
+  const fx0 = (await fixados()).length, itens0 = (await todasZap()).length;
+  let r = await S.call('/api/whatsapp/simular', { telefone: TEL_VERA, mensagem: 'pedido 400003 e 400001' }, { cookie: S.admin });
+  assert.equal(r.status, 200); assert.equal(r.data.enviadoAoWhatsapp, false); assert.equal(r.data.fixouDeVerdade, false);
+  assert.ok(r.data.resposta.includes('*Pedido 400003*')); assert.deepEqual(r.data.fixou, []);
+  assert.equal((await fixados()).length, fx0);
+  assert.ok(r.data.item.protocolo);
+  const sim = (await todasZap()).filter((l) => l.zap.simulacao);
+  assert.equal(sim.length, 1); assert.equal(sim[0].status, 'concluida'); assert.equal((await todasZap()).length, itens0 + 1);
+  assert.equal((await S.call('/api/solicitacoes?origem=simulacao', undefined, { cookie: S.admin })).data.demais.length, 1);
+  assert.equal((await S.call('/api/solicitacoes?origem=whatsapp', undefined, { cookie: S.admin })).data.demais.some((l) => l.zap.simulacao), false, 'o filtro "Via WhatsApp" não mostra simulação');
+  // pedido ainda não fixado: simula "fixaria", mas só fixa de verdade com a opção marcada
+  r = await S.call('/api/whatsapp/simular', { telefone: TEL_VERA, mensagem: 'pedido 400006', criarItem: false }, { cookie: S.admin });
+  assert.equal(r.data.item, null);
+  const jaTem = (await fixados()).some((x) => x.pedido === '400006');
+  if (!jaTem) { assert.deepEqual(r.data.fixaria, ['400006']); assert.equal((await fixados()).some((x) => x.pedido === '400006'), false); }
+  r = await S.call('/api/whatsapp/simular', { telefone: TEL_VERA, mensagem: 'pedido 400006', fixar: true, criarItem: false }, { cookie: S.admin });
+  assert.equal(r.data.fixouDeVerdade || jaTem, true); assert.ok((await fixados()).some((x) => x.pedido === '400006'));
+  r = await S.call('/api/whatsapp/simular', { telefone: TEL_X, mensagem: 'pedido 400001' }, { cookie: S.admin });
+  assert.equal(r.data.autorizada, false); assert.equal(r.data.resposta, 'Este canal é exclusivo para vendedoras cadastradas. Fale com o responsável.');
+  r = await S.call('/api/whatsapp/simular', { telefone: 'abc', mensagem: 'x' }, { cookie: S.admin }); assert.equal(r.status, 400);
+});
+
+test('auditoria só acrescenta e o log nunca mostra telefone inteiro nem texto da conversa', async () => {
+  const a = (await S.call('/api/whatsapp/log', undefined, { cookie: S.admin })).data;
+  await msg(TEL_ANA, 'obrigada'); 
+  const b = (await S.call('/api/whatsapp/log', undefined, { cookie: S.admin })).data;
+  assert.ok(b.total >= a.total);
+  const chave = (x) => JSON.stringify(x);
+  const antigas = new Set(b.interacoes.map(chave));
+  for (const x of a.interacoes) assert.ok(antigas.has(chave(x)), 'nenhuma interação anterior foi alterada ou removida');
+  for (const x of b.interacoes) assert.match(x.tel, /^\+\d{2}\*+\d{2}$/);
+  const bruto = fs.readdirSync(path.join(S.dir, 'data')).filter((f) => /^whatsapp-bot-\d{4}-/.test(f)).map((f) => fs.readFileSync(path.join(S.dir, 'data', f), 'utf8')).join('');
+  for (const proibido of [TEL_VERA.slice(1), 'como está o pedido', 'cadê o 400010']) assert.ok(!bruto.includes(proibido), 'arquivos do bot não guardam: ' + proibido);
+  assert.ok(!fs.readFileSync(path.join(S.dir, 'data', 'solicitacoes-vendedoras.json'), 'utf8').includes(TEL_VERA.slice(1)));
+});

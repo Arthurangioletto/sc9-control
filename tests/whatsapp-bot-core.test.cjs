@@ -1,0 +1,155 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const B = require('../whatsapp-bot-core.js');
+const R = require('../rastreio.js');
+const SS = require('../solicitacoes-store.js');
+const Fix = require('../pedidos-fixados-store.js');
+
+// Regras puras do bot de WhatsApp: pedido no texto livre, telefone, resposta por etapa, fixação, cadastro e auditoria. Dados fictícios.
+const AGORA = new Date('2026-11-24T15:00:00.000Z');
+const linha = (o) => Object.assign({ pedido: '0355386', armazem: 'Cambuci', nf: '', nome: 'CLIENTE ALFA', cliente: '001', dt: '2026-11-18', dtLiberacaoHora: '2026-11-24T12:10:00.000Z', qt: 5, itens: 2, status: 'Pendente', transportadora: '4', separador: 'JOSE SEPARADOR', conferente: 'MARIA CONFERENTE' }, o || {});
+const snap = (orders, extra) => Object.assign({ savedAt: '2026-11-24T14:00:00.000Z', orders, faturamento: [], entregaInfo: [], valores: [] }, extra || {});
+const rastro = (s, p, opc) => { const r = R.montarRastreio(s, p, Object.assign({ agora: AGORA }, opc || {})); return Object.assign({}, r, { etapa: SS.etapaDoRastreio(r) }); };
+const bloco = (s, p, opc, extra) => B.blocoPedido(rastro(s, p, opc), p, Object.assign({ baseEm: s.savedAt }, extra || {}));
+const NOMES = ['JOSE', 'MARIA', 'SEPARADOR', 'CONFERENTE', 'CLIENTE'];
+const semNomes = (t) => { for (const n of NOMES) assert.ok(!t.includes(n), 'não pode citar: ' + n + '\n' + t); };
+
+test('extração: variações de texto livre, zeros, pontos, hífens e até 5 pedidos', () => {
+  const ex = (t) => B.extrairPedidos(t).pedidos;
+  assert.deepEqual(ex('pedido 369026?'), ['369026']);
+  assert.deepEqual(ex('como está o 369026'), ['369026']);
+  assert.deepEqual(ex('cadê 369026 e 369277'), ['369026', '369277']);
+  assert.deepEqual(ex('pedidos 369026, 0369277 e 369.278'), ['369026', '369277', '369278']);
+  assert.deepEqual(ex('ped 369-026 por favor'), ['369026']);
+  assert.deepEqual(ex('Preciso do pedido número 355386 urgente'), ['355386']);
+  assert.deepEqual(ex('status 355386 e 355386'), ['355386'], 'sem repetir');
+  const muitos = B.extrairPedidos('111111 222222 333333 444444 555555 666666');
+  assert.equal(muitos.pedidos.length, 5); assert.equal(muitos.excedeu, true);
+  assert.deepEqual(B.extrairPedidos('pedido 1234').pedidos, ['1234'], 'com a palavra "pedido" aceita 4 dígitos');
+});
+
+test('extração: ignora o que não parece pedido (nota, CEP, telefone, data, valor, quantidade, ano)', () => {
+  const ex = (t) => B.extrairPedidos(t).pedidos;
+  assert.deepEqual(ex('NF 885234 do pedido 369026'), ['369026']);
+  assert.deepEqual(ex('nota fiscal 885234'), []);
+  assert.deepEqual(ex('meu cep é 08000-000'), []);
+  assert.deepEqual(ex('liga (11) 91234-5678 ou 11 91234-5678'), []);
+  assert.deepEqual(ex('5511912345678'), [], 'número com país e DDD tem mais de 10 dígitos');
+  assert.deepEqual(ex('dia 12-05-2026 ou 12/05/2026'), []);
+  assert.deepEqual(ex('R$ 1.500,00 de total'), []);
+  assert.deepEqual(ex('mandei 200 peças e 12345 unidades'), []);
+  assert.deepEqual(ex('em 2026 foi'), []);
+  assert.deepEqual(ex('oi, bom dia!'), []);
+  assert.deepEqual(ex(''), []); assert.deepEqual(ex(null), []);
+  assert.equal(B.tipoSemPedido('oi, bom dia'), 'saudacao'); assert.equal(B.tipoSemPedido('obrigada!'), 'agradecimento'); assert.equal(B.tipoSemPedido('como funciona?'), 'sem_pedido');
+});
+
+test('telefone: E.164, 9º dígito do Brasil, máscara', () => {
+  assert.equal(B.telefoneE164('+5511900000000'), '+5511900000000');
+  assert.equal(B.telefoneE164('(11) 90000-0000'), '+5511900000000');
+  assert.equal(B.telefoneE164('abc'), ''); assert.equal(B.telefoneE164('123'), '');
+  assert.equal(B.chaveTelefone('+5511900000000'), B.chaveTelefone('551100000000'), 'com e sem o 9º dígito é a mesma pessoa');
+  assert.notEqual(B.chaveTelefone('+5511900000000'), B.chaveTelefone('+5511900000001'));
+  const m = B.mascararTelefone('+5511900000078');
+  assert.equal(m, '+55*********78'); assert.ok(!m.includes('9000'));
+});
+
+test('resposta: situação, etapa atual, o que falta e base; nunca cita separador, conferente nem cliente', () => {
+  const s = snap([linha({ pickStart: '2026-11-24T13:00:00.000Z', separador: '', conferente: '' })]);
+  const t = bloco(s, '355386');
+  assert.match(t, /^\*Pedido 355386\*\nSituação: /); assert.match(t, /Etapa atual: em separação\./); assert.match(t, /O que falta: .*conferência.*despacho pela transportadora\./);
+  semNomes(t);
+  const r = B.montarResposta({ blocos: [t], baseEm: s.savedAt, agora: AGORA.getTime(), algumEncontrado: true });
+  assert.match(r, /Base do SC9 atualizada em 24\/11 11:00\./);
+  assert.ok(!/mais de 10 horas/.test(r));
+  assert.match(B.montarResposta({ blocos: [t], baseEm: '2026-11-23T01:00:00.000Z', agora: AGORA.getTime(), algumEncontrado: true }), /mais de 10 horas/);
+});
+
+test('resposta: "só a saída prova" - nota emitida sem saída registrada não vira "pronto" nem "separado e conferido"', () => {
+  const s = snap([linha({ nf: '885234', status: 'Liberado', pickEnd: '2026-11-24T12:30:00.000Z', confEnd: '2026-11-24T13:00:00.000Z' })], { faturamento: [['885234', '2026-11-24T13:30:00.000Z']] });
+  const t = bloco(s, '355386');
+  assert.match(t, /ainda não desceu para a expedição/i); assert.ok(!/pronto/i.test(t), t); assert.ok(!/separado, conferido/i.test(t)); assert.match(t, /saída para a expedição/);
+  semNomes(t);
+  // com a saída registrada e a nota, aí sim: pronto para despacho, com a previsão da coleta
+  const comSaida = bloco(s, '355386', { saidaIso: '2026-11-24T14:00:00.000Z' });
+  assert.match(comSaida, /Pronto para despacho|pronto para despacho/); assert.match(comSaida, /Previsão: .*coleta/);
+});
+
+test('resposta: atrasado, despachado, não localizado e bloqueado só por digitação', () => {
+  const atras = bloco(snap([linha({ status: 'Atrasado', dtLiberacaoHora: '2026-11-17T12:00:00.000Z' })]), '355386');
+  assert.match(atras, /Situação: Atrasado há 7 dias\./); semNomes(atras);
+  const desp = bloco(snap([linha({ status: 'Enviado', nf: '885234', pickEnd: '2026-11-18T15:00:00.000Z', confEnd: '2026-11-19T11:00:00.000Z' })], { entregaInfo: [['0355386', { data: '2026-11-22T03:00:00.000Z' }]] }), '355386');
+  assert.match(desp, /Situação: Despachado em 22\/11\./); assert.match(desp, /O que falta: nada/); semNomes(desp);
+  const nao = bloco(snap([linha()]), '999999');
+  assert.match(nao, /Não localizei esse pedido na base de 24\/11 11:00; confirme o número\./);
+  const bq = bloco(snap([linha()], { bloqueioPorPedido: [['830001', { c: ['01'], e: [], n: 2 }]] }), '830001');
+  assert.match(bq, /Bloqueado no Protheus por crédito \(código 01\)\./); assert.match(bq, /Crédito: fale com o financeiro\./); assert.match(bq, /Etapa atual: bloqueado\./);
+  // o bloqueio de OUTRO pedido nunca aparece na resposta de um pedido consultado
+  assert.ok(!/830001|bloqueado/i.test(bloco(snap([linha()], { bloqueioPorPedido: [['830001', { c: ['01'], e: [], n: 2 }]] }), '355386')));
+});
+
+test('resposta: linha de acompanhamento (registrou, já acompanhado, limite, lista cheia) e nada de eco da mensagem', () => {
+  const s = snap([linha()]);
+  assert.match(bloco(s, '355386', {}, { fixacao: 'fixou' }), /Registrei o acompanhamento deste pedido com a equipe\.$/);
+  assert.match(bloco(s, '355386', {}, { fixacao: 'ja_fixado' }), /já está em acompanhamento/);
+  assert.match(bloco(s, '355386', {}, { fixacao: 'ja_hoje' }), /já foi registrado hoje/);
+  assert.match(bloco(s, '355386', {}, { fixacao: 'limite', limiteDia: 30 }), /limite de 30 pedidos acompanhados por dia/);
+  assert.match(bloco(s, '355386', {}, { fixacao: 'lista_cheia' }), /lista completa/);
+  assert.ok(B.TEXTOS.naoAutorizado === 'Este canal é exclusivo para vendedoras cadastradas. Fale com o responsável.');
+});
+
+test('fixar: só o que não está feito, uma vez, com limite diário e sem duplicar', () => {
+  const s = snap([linha(), linha({ pedido: '0400002', status: 'Enviado' })], { entregaInfo: [['0400002', { data: '2026-11-22T03:00:00.000Z' }]] });
+  const res = (p) => B.resumoDoPedido(rastro(s, p), p);
+  const dia = B.novoDia('2026-11-24');
+  const base = { itensFixados: [], dia, vid: 'v1', limites: B.LIMITES_PADRAO };
+  assert.equal(B.decidirFixacao(Object.assign({ resumo: res('355386'), pedido: '355386' }, base)).motivo, 'fixou');
+  assert.equal(B.decidirFixacao(Object.assign({ resumo: res('400002'), pedido: '400002' }, base)).motivo, 'concluido');
+  assert.equal(B.decidirFixacao(Object.assign({ resumo: res('999999'), pedido: '999999' }, base)).motivo, 'nao_encontrado');
+  assert.equal(B.decidirFixacao(Object.assign({}, base, { resumo: res('355386'), pedido: '355386', itensFixados: [{ pedido: '355386' }] })).motivo, 'ja_fixado');
+  const comHoje = Object.assign({}, dia, { fixacoes: [{ vid: 'v1', pedido: '355386' }] });
+  assert.equal(B.decidirFixacao(Object.assign({}, base, { resumo: res('355386'), pedido: '355386', dia: comHoje })).motivo, 'ja_hoje');
+  const cheia = Object.assign({}, dia, { fixacoes: Array.from({ length: 30 }, (_, i) => ({ vid: 'v1', pedido: String(500000 + i) })) });
+  assert.equal(B.decidirFixacao(Object.assign({}, base, { resumo: res('355386'), pedido: '355386', dia: cheia })).motivo, 'limite');
+  assert.equal(B.decidirFixacao(Object.assign({}, base, { resumo: res('355386'), pedido: '355386', dia: cheia, vid: 'v2' })).motivo, 'fixou', 'o limite é por vendedora');
+  assert.equal(B.decidirFixacao(Object.assign({}, base, { resumo: res('355386'), pedido: '355386', itensFixados: Array.from({ length: 120 }, (_, i) => ({ pedido: String(600000 + i) })) })).motivo, 'lista_cheia');
+});
+
+test('fixados: fixarDeOrigem acrescenta com origem e quem pediu, sem duplicar e sem mexer no que já existe', () => {
+  const antes = [{ pedido: '111111', nota: 'manual', por: 'ana', em: '2026-11-20T10:00:00.000Z' }];
+  const r = Fix.fixarDeOrigem(antes, { pedido: '355386', nota: 'Via WhatsApp: Vera', por: 'WhatsApp · Vera', origem: 'whatsapp', vid: 'v1' }, Date.parse('2026-11-24T15:00:00Z'), 120);
+  assert.equal(r.fixou, true); assert.equal(r.itens.length, 2); assert.equal(r.itens[0].origem, 'whatsapp'); assert.equal(r.itens[0].vid, 'v1'); assert.equal(r.itens[0].em, '2026-11-24T15:00:00.000Z');
+  assert.deepEqual(r.itens[1], antes[0], 'o item antigo continua igual (sem campos novos)');
+  assert.equal(Fix.fixarDeOrigem(r.itens, { pedido: '355386', origem: 'whatsapp' }, 1, 120).fixou, false);
+  assert.equal(Fix.normalizarLista({ itens: r.itens })[0].origem, 'whatsapp', 'as ações manuais não perdem a origem');
+  assert.equal(Fix.aplicar(r.itens, { acao: 'nota', pedido: '355386', nota: 'x' }, 'ana', 1).itens[0].origem, 'whatsapp');
+});
+
+test('cadastro: só acrescenta/atualiza, valida telefone, não repete número, guarda histórico e ETag muda', () => {
+  let c = B.novaConfig(); const e0 = B.etagDe(c);
+  c = B.aplicarAcao(c, { acao: 'vendedora', nome: 'Vera Teste', telefone: '+5511900000001' }, { por: 'adm', em: 1 });
+  assert.equal(c.vendedoras.length, 1); assert.equal(c.vendedoras[0].ativo, true); assert.notEqual(B.etagDe(c), e0);
+  assert.throws(() => B.aplicarAcao(c, { acao: 'vendedora', nome: 'Outra', telefone: '+551100000001' }, { por: 'adm' }), /já está cadastrado/, 'mesmo número sem o 9º dígito');
+  assert.throws(() => B.aplicarAcao(c, { acao: 'vendedora', nome: 'Xavier', telefone: 'abc' }, { por: 'adm' }), /telefone/i);
+  assert.throws(() => B.aplicarAcao(c, { acao: 'vendedora', nome: '', telefone: '+5511900000009' }, { por: 'adm' }), /nome/i);
+  const id = c.vendedoras[0].id;
+  const c2 = B.aplicarAcao(c, { acao: 'vendedora', id, nome: 'Vera Teste', telefone: '+5511900000002', ativo: false }, { por: 'adm', em: 2 });
+  assert.equal(c2.vendedoras.length, 1); assert.equal(c2.vendedoras[0].ativo, false); assert.equal(c2.vendedoras[0].telefonesAnteriores[0].telefone, '+5511900000001', 'o número antigo fica guardado');
+  assert.equal(c.vendedoras[0].telefone, '+5511900000001', 'não altera o objeto anterior');
+  assert.ok(c2.alteracoes.length === 2 && !JSON.stringify(c2.alteracoes).includes('900000002'), 'o registro de alterações só traz o número mascarado');
+  assert.equal(B.acharVendedora(c2, '+5511900000002').id, id);
+  assert.throws(() => B.aplicarAcao(c, { acao: 'limites', fixadosPorDia: 0, mensagensPorJanela: 20, janelaMin: 10 }, { por: 'a' }), /inteiro/);
+  assert.deepEqual(B.aplicarAcao(c, { acao: 'limites', fixadosPorDia: 5, mensagensPorJanela: 6, janelaMin: 2 }, { por: 'a' }).limites, { fixadosPorDia: 5, mensagensPorJanela: 6, janelaMin: 2 });
+  assert.equal(B.visaoVendedora(c.vendedoras[0]).mascarado, '+55*********01');
+});
+
+test('auditoria: cada interação só é acrescentada, com número mascarado e sem o texto da conversa', () => {
+  let d = B.novoDia('2026-11-24');
+  d = B.registrarInteracao(d, { em: 1000, vid: 'v1', quem: 'Vera Teste', telefone: '+5511900000001', tipo: 'pedidos', pedidos: ['355386'], fixou: ['355386'], origem: 'whatsapp', mid: 'wamid.A', item: 'S-261124-001' });
+  const primeira = JSON.stringify(d.interacoes[0]);
+  const d2 = B.registrarInteracao(d, { em: 2000, vid: 'v1', quem: 'Vera Teste', telefone: '+5511900000001', tipo: 'saudacao', pedidos: [], fixou: [], origem: 'whatsapp', mid: 'wamid.B' });
+  assert.equal(d2.interacoes.length, 2); assert.equal(JSON.stringify(d2.interacoes[0]), primeira); assert.equal(d.interacoes.length, 1, 'o dia anterior não foi alterado');
+  assert.deepEqual(d2.ids, ['wamid.A', 'wamid.B']); assert.equal(d2.fixacoes.length, 1);
+  assert.equal(d2.interacoes[0].tel, '+55*********01'); assert.ok(!JSON.stringify(d2).includes('5511900000001'));
+  assert.deepEqual(Object.keys(d2.interacoes[0]).sort(), ['em', 'fixados', 'fixou', 'item', 'origem', 'pedidos', 'quem', 'tel', 'tipo', 'vid']);
+});

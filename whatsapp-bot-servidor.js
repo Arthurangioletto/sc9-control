@@ -1,0 +1,421 @@
+/* Bot de WhatsApp das vendedoras: rotas e orquestração (módulo carregado só na primeira vez que alguém usa).
+ *  - /api/whatsapp/webhook (GET verificação, POST mensagens): API oficial da Meta (WhatsApp Cloud API). DESLIGADO por padrão: só responde com BOT_WHATSAPP_ATIVO=1.
+ *    Sem login (quem chama é a Meta): a autenticação é a assinatura X-Hub-Signature-256 (HMAC-SHA256 do corpo CRU com WHATSAPP_APP_SECRET, comparação em tempo constante).
+ *  - /api/whatsapp/estado | config | simular | log: SÓ administrador. O simulador mostra a resposta exata que o bot enviaria, sem enviar nada ao WhatsApp.
+ * Nada aqui escreve no SC9 nem no Protheus: lê a mesma base do rastreio da Central das vendedoras e, quando o pedido não está feito, acrescenta UM item à lista de pedidos fixados.
+ * Gravações sempre dentro de comFila. Telefones: cadastro só com o administrador; log e telas mascarados. Segredos só em variáveis de ambiente (nunca no código nem nos logs). */
+'use strict';
+const crypto = require('node:crypto');
+const B = require('./whatsapp-bot-core.js');
+const Fixados = require('./pedidos-fixados-store.js');
+
+const OBJ_CFG = 'whatsapp-bot-config.json';
+const OBJ_FIXADOS = 'pedidos-fixados.json';
+const arquivoDoDia = (dia) => 'whatsapp-bot-' + dia + '.json';
+const VERSAO_API_PADRAO = 'v26.0'; // versão do Graph API usada nos exemplos da documentação oficial da Meta (consultada em 12/2026)
+const LIMITE_CORPO_WEBHOOK = 512 * 1024;
+const MAX_MENSAGENS_POR_ENVIO = 50; // a Meta pode agrupar atualizações num único POST
+const TIMEOUT_ENVIO_MS = 8000;
+const ROTAS = new Set(['/api/whatsapp/webhook', '/api/whatsapp/ingest', '/api/whatsapp/estado', '/api/whatsapp/config', '/api/whatsapp/simular', '/api/whatsapp/log']);
+const TIPOS_SIMULADOR = ['text', 'audio', 'image', 'video', 'document', 'sticker', 'location', 'contacts', 'voice'];
+
+const iguaisSeguro = (a, b) => {
+  const x = crypto.createHash('sha256').update(String(a)).digest(), y = crypto.createHash('sha256').update(String(b)).digest();
+  return crypto.timingSafeEqual(x, y);
+};
+// X-Hub-Signature-256: "sha256=<hex>" = HMAC-SHA256 do corpo CRU (bytes exatos recebidos) com o segredo do app.
+function assinaturaValida(corpo, cabecalho, segredo) {
+  if (!segredo || !cabecalho) return false;
+  const m = /^sha256=([0-9a-f]{64})$/i.exec(String(cabecalho).trim());
+  if (!m) return false;
+  const esperado = crypto.createHmac('sha256', segredo).update(corpo).digest(), recebido = Buffer.from(m[1], 'hex');
+  return recebido.length === esperado.length && crypto.timingSafeEqual(recebido, esperado);
+}
+function lerCorpoCru(req, limite) {
+  return new Promise((resolve, reject) => {
+    const partes = []; let total = 0, fim = false;
+    const parar = (e) => { if (!fim) { fim = true; reject(e); } };
+    req.on('data', (c) => { if (fim) return; total += c.length; if (total > limite) { partes.length = 0; parar(Object.assign(new Error('corpo excede o limite'), { status: 413 })); req.destroy(); return; } partes.push(c); });
+    req.on('end', () => { if (!fim) { fim = true; resolve(Buffer.concat(partes)); } });
+    req.on('error', parar); req.on('aborted', () => parar(new Error('envio interrompido'))); req.on('close', () => { if (!fim && !req.readableEnded) parar(new Error('envio interrompido')); });
+  });
+}
+
+module.exports = function criar(d) {
+  const E = () => d.env || process.env;
+  const agoraMs = () => (typeof d.agora === 'function' ? d.agora() : Date.now());
+  const http = (...a) => (d.http || globalThis.fetch)(...a);
+  const ativo = () => E().BOT_WHATSAPP_ATIVO === '1';
+  const responde = () => ativo() && E().BOT_WHATSAPP_RESPONDE === '1'; // resposta automática pela API oficial (opcional)
+  const versaoApi = () => (/^v\d+\.\d+$/.test(String(E().WHATSAPP_GRAPH_VERSION || '')) ? E().WHATSAPP_GRAPH_VERSION : VERSAO_API_PADRAO);
+  const pendentes = new Set();          // trabalhos em segundo plano (o POST responde 200 antes de processar)
+  const vistos = new Map();             // message id -> quando (idempotência em memória; o registro do dia guarda os ids no armazenamento)
+  const limites = new Map();            // chave do telefone -> { inicio, n, avisou }
+  const desconhecidos = new Map();      // chave do telefone -> dia em que já recebeu a resposta padrão (uma por dia)
+  const estadoEnvio = { ultimo: null };  // { em, ok, status } do último envio real (só em memória)
+  const limiteAdmin = new Map();
+  const limpeza = setInterval(() => {
+    const t = agoraMs();
+    for (const [k, v] of vistos) if (t - v > 48 * 3600e3) vistos.delete(k);
+    for (const [k, v] of limites) if (t - v.inicio > 2 * 3600e3) limites.delete(k);
+    for (const [k, v] of desconhecidos) if (v !== B.diaSP(t)) desconhecidos.delete(k);
+  }, 10 * 60 * 1000); limpeza.unref();
+
+  /* ---------- armazenamento ---------- */
+  const config = async () => { const c = B.normalizarConfig(await d.objLoad(OBJ_CFG).catch(() => null)); limitesCache = c.limites; return c; };
+  const diaLer = async (dia) => B.normalizarDia(await d.objLoad(arquivoDoDia(dia)).catch(() => null), dia);
+  const fixadosLer = async () => Fixados.normalizarLista(await d.objLoad(OBJ_FIXADOS).catch(() => null));
+  const limiteDeMensagens = (chave, cfg) => {
+    const t = agoraMs(), janela = cfg.limites.janelaMin * 60e3;
+    const r = limites.get(chave);
+    if (!r || t - r.inicio > janela) { limites.set(chave, { inicio: t, n: 1, avisou: false }); return 'ok'; }
+    r.n += 1;
+    if (r.n <= cfg.limites.mensagensPorJanela) return 'ok';
+    if (!r.avisou) { r.avisou = true; return 'primeiro_excesso'; }
+    return 'excesso';
+  };
+
+  /* ---------- núcleo: uma mensagem entra (de QUALQUER fonte), o item entra na Central e uma resposta sugerida sai ---------- */
+  /* msg: { de (telefone: com ou sem +), id, tipo, texto, hora }. opc: { origem: 'whatsapp' (webhook da Meta) | 'ingest' (conector, token próprio) | 'colagem' (administrador cola na tela) | 'simulador',
+   *        fixar: boolean (só o simulador escolhe; as origens reais sempre fixam), criarItem: boolean (idem; o simulador cria item de teste), ctx: { rastrear, ocorrencias, solicitacoes } }.
+   * Devolve { resposta ('' = nada a enviar), tipo, pedidos, decisoes, vendedora, fixou, fixaria, item, gravou, duplicada, ignorada }. */
+  async function atender(msg, opc) {
+    const origem = opc.origem, simulando = origem === 'simulador', real = !simulando;
+    const fixar = real || opc.fixar === true, criarItem = real || opc.criarItem !== false, gravarLog = real || fixar;
+    const agora = agoraMs(), hoje = B.diaSP(agora), telefone = '+' + String(msg.de || '').replace(/\D/g, '');
+    const hora = B.horaDaMensagem(msg.hora, agora);
+    const cfg = await config();
+    const v = B.acharVendedora(cfg, telefone);
+    const base = { resposta: '', tipo: '', pedidos: [], decisoes: [], vendedora: v && v.ativo ? { id: v.id, nome: v.nome, mascarado: B.mascararTelefone(v.telefone) } : null, fixou: [], fixaria: [], item: null, gravou: false, duplicada: false, ignorada: false };
+    const chave = B.chaveTelefone(telefone) || telefone, chaveMsg = msg.id ? origem + '|' + msg.id : '';
+    if (msg.tipo === 'reaction') return Object.assign(base, { tipo: 'reacao', ignorada: true }); // reação (emoji) a uma mensagem: não é uma pergunta
+    if (!v || !v.ativo) { // número desconhecido (ou vendedora inativa): resposta padrão, uma vez por dia por número; nada é consultado e nenhum item é criado
+      if (real) {
+        if (desconhecidos.get(chave) === hoje || desconhecidos.size > 5000) return Object.assign(base, { tipo: 'nao_autorizado', ignorada: true });
+        desconhecidos.set(chave, hoje);
+      }
+      return Object.assign(base, { tipo: 'nao_autorizado', resposta: B.TEXTOS.naoAutorizado });
+    }
+    if (real && chaveMsg) {
+      if (vistos.has(chaveMsg)) return Object.assign(base, { duplicada: true, ignorada: true });
+      vistos.set(chaveMsg, agora);
+    }
+    if (real && origem === 'whatsapp') { // limite por número só no canal oficial (a colagem e o conector já são controlados por quem os opera)
+      const lim = limiteDeMensagens(chave, cfg);
+      if (lim === 'excesso') return Object.assign(base, { tipo: 'limite', ignorada: true });
+      if (lim === 'primeiro_excesso') { const g = await registrar({ vid: v.id, quem: v.nome, telefone, tipo: 'limite', pedidos: [], fixou: [], origem, mid: chaveMsg, agora }); return Object.assign(base, { tipo: 'limite', resposta: B.TEXTOS.limiteMensagens, gravou: g }); }
+    }
+
+    let tipo = '', resposta = '', pedidos = [], excedeu = false;
+    if (msg.tipo !== 'text') { tipo = 'midia'; resposta = B.TEXTOS.midia; }
+    else {
+      const x = B.extrairPedidos(msg.texto);
+      pedidos = x.pedidos; excedeu = x.excedeu;
+      if (!pedidos.length) { tipo = B.tipoSemPedido(String(msg.texto || '')); resposta = B.TEXTOS[tipo === 'sem_pedido' ? 'semPedido' : tipo]; }
+    }
+    const novoItem = async (extra) => { // item na Central das solicitações (mesmo fluxo e lista das vendedoras), em nome da vendedora cadastrada
+      if (!criarItem || !opc.ctx || !opc.ctx.solicitacoes) return null;
+      try {
+        const r = await opc.ctx.solicitacoes({ acao: 'whatsapp', pedidoPor: v.nome, pedidos, texto: '', zap: Object.assign({ tel: B.mascararTelefone(telefone), hora, fonte: origem, simulacao: simulando, tipoMsg: tipo === 'midia' ? 'midia' : 'pedidos' }, extra.zap), pedidosInfo: extra.pedidosInfo, statusInicial: simulando ? 'concluida' : '' });
+        if (r && r.erro) { console.error('Bot de WhatsApp: item não criado na Central: ' + r.erro); return { erro: r.erro }; }
+        return r;
+      } catch (e) { console.error('Bot de WhatsApp: falha ao criar o item na Central:', e && e.message); return { erro: 'falha' }; }
+    };
+    if (!pedidos.length) {
+      let item = null, gravouLog = false;
+      const trabalho1 = async () => {
+        if (tipo === 'midia') item = await novoItem({ zap: {}, pedidosInfo: [] });
+        if (gravarLog) gravouLog = await registrar({ vid: v.id, quem: v.nome, telefone, tipo, pedidos: [], fixou: [], origem, mid: chaveMsg, agora, item: item && item.protocolo });
+      };
+      await trabalho1();
+      return Object.assign(base, { tipo, resposta, gravou: gravouLog, item: item && !item.erro ? item : null });
+    }
+
+    // consulta (mesma lógica da Central das vendedoras): uma leitura da base e das ocorrências para todos os pedidos da mensagem
+    const ocorr = await Promise.resolve(opc.ctx.ocorrencias()).catch(() => []);
+    const resultados = [];
+    let baseEm = '';
+    for (const p of pedidos) {
+      let r = null, erro = false;
+      try { r = await opc.ctx.rastrear(p, ocorr); } catch (e) { erro = true; console.error('Bot de WhatsApp: erro ao consultar o pedido:', e && e.message); }
+      if (r && r.atualizadoEm && !baseEm) baseEm = r.atualizadoEm;
+      resultados.push({ pedido: p, r, erro, resumo: erro ? null : B.resumoDoPedido(r, p) });
+    }
+    if (resultados.every((x) => x.erro)) {
+      const g = gravarLog ? await registrar({ vid: v.id, quem: v.nome, telefone, tipo: 'erro', pedidos, fixou: [], origem, mid: chaveMsg, agora }) : false;
+      return Object.assign(base, { tipo: 'erro', pedidos, resposta: B.TEXTOS.erro, gravou: g });
+    }
+
+    // decide e (quando fixar) fixa, dentro da fila: nada de dois pedidos iguais fixados ao mesmo tempo
+    const decisoes = resultados.map((x) => ({ pedido: x.pedido, situacao: x.resumo ? x.resumo.situacao : 'erro', fixacao: !x.resumo ? 'nenhuma' : !x.resumo.encontrado ? 'nao_encontrado' : x.resumo.concluido ? 'concluido' : 'nenhuma' }));
+    const fixados = [], fixaria = []; let gravouLog = false, item = null, saiu = '';
+    const trabalho = async () => {
+      const candidatos = resultados.filter((x) => x.resumo && x.resumo.encontrado && !x.resumo.concluido);
+      const dia = fixar || gravarLog ? B.normalizarDia(await d.objLoadParaGravar(arquivoDoDia(hoje)), hoje) : await diaLer(hoje);
+      if (real && chaveMsg && await idJaGravado(dia, chaveMsg, hoje, agora)) return 'duplicada';
+      if (candidatos.length) {
+        const decidir = async (itens) => {
+          let atuais = itens, mudou = false, diaTemp = dia;
+          for (const x of candidatos) {
+            const dec = B.decidirFixacao({ resumo: x.resumo, pedido: x.pedido, itensFixados: atuais, dia: diaTemp, vid: v.id, limites: cfg.limites });
+            const alvo = decisoes.find((y) => y.pedido === x.pedido);
+            alvo.fixacao = dec.motivo;
+            if (!dec.fixa) continue;
+            fixaria.push(x.pedido);
+            if (!fixar) { atuais = atuais.concat([{ pedido: x.pedido }]); diaTemp = Object.assign({}, diaTemp, { fixacoes: diaTemp.fixacoes.concat([{ vid: v.id, pedido: x.pedido }]) }); continue; } // simulação: conta como se tivesse fixado (limite do dia e repetidos na mesma mensagem)
+            const res = Fixados.fixarDeOrigem(atuais, { pedido: x.pedido, nota: 'Via WhatsApp: ' + v.nome, por: 'WhatsApp · ' + v.nome, origem: 'whatsapp', vid: v.id }, agora, B.MAX_FIXADOS_BOT);
+            if (res.fixou) { atuais = res.itens; mudou = true; fixados.push(x.pedido); diaTemp = Object.assign({}, diaTemp, { fixacoes: diaTemp.fixacoes.concat([{ vid: v.id, pedido: x.pedido }]) }); } else alvo.fixacao = res.motivo === 'lista_cheia' ? 'lista_cheia' : 'ja_fixado';
+          }
+          return { itens: atuais, mudou };
+        };
+        if (fixar) {
+          try {
+            await d.comFila('pedidos-fixados', async () => {
+              const r = await decidir(Fixados.normalizarLista(await d.objLoadParaGravar(OBJ_FIXADOS)));
+              if (r.mudou) await d.objSave(OBJ_FIXADOS, { itens: r.itens });
+            });
+          } catch (e) { console.error('Bot de WhatsApp: falha ao fixar:', e && e.message); fixados.length = 0; for (const x of decisoes) if (x.fixacao === 'fixou') x.fixacao = 'falha'; }
+        } else await decidir(await fixadosLer());
+      }
+      // item na Central: pedidos citados, situação de cada um quando perguntou e o que o bot fez; a resposta sugerida é montada na hora de abrir o item
+      const fx = {}; for (const y of decisoes) fx[y.pedido] = y.fixacao;
+      item = await novoItem({ zap: { fx }, pedidosInfo: resultados.map((x) => ({ pedido: x.pedido, etapa: x.r && x.r.etapa, naoAchado: !x.resumo || !x.resumo.encontrado })) });
+      if (gravarLog) {
+        try {
+          const novo = B.registrarInteracao(dia, { em: agora, vid: v.id, quem: v.nome, telefone, tipo: 'pedidos', pedidos, fixou: fixados, origem, mid: chaveMsg, item: item && item.protocolo });
+          await d.objSave(arquivoDoDia(hoje), novo); gravouLog = true;
+        } catch (e) { console.error('Bot de WhatsApp: falha ao gravar o registro do dia:', e && e.message); }
+      }
+      return 'ok';
+    };
+    saiu = fixar || gravarLog ? await d.comFila('whatsapp-bot', trabalho) : await trabalho();
+    if (saiu === 'duplicada') return Object.assign(base, { duplicada: true, ignorada: true });
+    const blocos = resultados.map((x) => B.blocoPedido(x.erro ? null : x.r, x.pedido, { baseEm: x.r && x.r.atualizadoEm || baseEm, fixacao: x.erro ? '' : fixacaoDoTexto(decisoes.find((y) => y.pedido === x.pedido).fixacao, fixaria.includes(x.pedido)), limiteDia: cfg.limites.fixadosPorDia }));
+    resultados.forEach((x, i) => { if (x.erro) blocos[i] = '*Pedido ' + x.pedido + '*\n' + B.TEXTOS.erro; });
+    const texto = B.montarResposta({ blocos, excedeu, baseEm, agora, algumEncontrado: resultados.some((x) => x.resumo && x.resumo.encontrado) });
+    return Object.assign(base, { tipo: 'pedidos', pedidos, decisoes, resposta: texto, fixou: fixados, fixaria, gravou: gravouLog, item: item && !item.erro ? item : null });
+  }
+  // código da decisão -> texto da linha de acompanhamento. Na simulação sem gravar, "fixou" aparece como o bot responderia se fixasse.
+  function fixacaoDoTexto(motivo, fixaria) {
+    if (motivo === 'fixou') return fixaria ? 'fixou' : '';
+    if (['ja_fixado', 'ja_hoje', 'limite', 'lista_cheia', 'falha'].includes(motivo)) return motivo;
+    return '';
+  }
+  async function idJaGravado(dia, id, hoje, agora) {
+    if (dia.ids.includes(id)) return true;
+    const horaSP = Number(new Date(agora).toLocaleTimeString('en-GB', { timeZone: B.FUSO, hour: '2-digit', hour12: false }).slice(0, 2));
+    if (horaSP < 6) { const ontem = B.diaSP(agora - 24 * 3600e3); if (ontem !== hoje && (await diaLer(ontem)).ids.includes(id)) return true; }
+    return false;
+  }
+  // registro de interação sem pedido (saudação, mídia, limite, erro): dentro da fila; devolve se gravou
+  async function registrar({ vid, quem, telefone, tipo, pedidos, fixou, origem, mid, agora, item }) {
+    try {
+      return await d.comFila('whatsapp-bot', async () => {
+        const hoje = B.diaSP(agora), dia = B.normalizarDia(await d.objLoadParaGravar(arquivoDoDia(hoje)), hoje);
+        if (mid && origem !== 'simulador' && await idJaGravado(dia, mid, hoje, agora)) return false;
+        await d.objSave(arquivoDoDia(hoje), B.registrarInteracao(dia, { em: agora, vid, quem, telefone, tipo, pedidos, fixou, origem, mid: origem === 'simulador' ? '' : mid, item }));
+        return true;
+      });
+    } catch (e) { console.error('Bot de WhatsApp: falha ao gravar o registro do dia:', e && e.message); return false; }
+  }
+
+  /* Resposta sugerida de um item da Central (origem WhatsApp): refeita na hora, com a situação ATUAL do pedido, e com o que o bot fez quando a vendedora perguntou. */
+  async function respostaSugerida(linha, ctx) {
+    const zap = linha.zap || {};
+    if (zap.tipoMsg === 'midia') return B.TEXTOS.midia;
+    const ocorr = await Promise.resolve(ctx.ocorrencias()).catch(() => []);
+    const blocos = []; let baseEm = '', achou = false;
+    for (const p of (linha.pedidos || []).map((x) => x.pedido)) {
+      let r = null;
+      try { r = await ctx.rastrear(p, ocorr); } catch { r = null; }
+      if (r && r.atualizadoEm && !baseEm) baseEm = r.atualizadoEm;
+      const res = r ? B.resumoDoPedido(r, p) : null; if (res && res.encontrado) achou = true;
+      blocos.push(r ? B.blocoPedido(r, p, { baseEm: r.atualizadoEm, fixacao: fixacaoDoTexto((zap.fx || {})[p], true), limiteDia: LIMITES_ATUAIS().fixadosPorDia }) : '*Pedido ' + p + '*\n' + B.TEXTOS.erro);
+    }
+    return B.montarResposta({ blocos, excedeu: false, baseEm, agora: agoraMs(), algumEncontrado: achou });
+  }
+  const LIMITES_ATUAIS = () => limitesCache;
+  let limitesCache = B.LIMITES_PADRAO;
+
+  /* ---------- envio (Cloud API) ---------- */
+  async function enviar(para, texto) {
+    const e = E(), id = e.WHATSAPP_PHONE_ID, token = e.WHATSAPP_TOKEN;
+    if (!id || !token) { estadoEnvio.ultimo = { em: new Date().toISOString(), ok: false, status: 0, motivo: 'credenciais ausentes' }; console.error('Bot de WhatsApp: envio não feito (WHATSAPP_TOKEN ou WHATSAPP_PHONE_ID ausente).'); return false; }
+    const url = String(e.WHATSAPP_GRAPH_BASE || 'https://graph.facebook.com').replace(/\/+$/, '') + '/' + versaoApi() + '/' + encodeURIComponent(id) + '/messages';
+    try {
+      const r = await http(url, { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to: String(para), type: 'text', text: { preview_url: false, body: texto } }), signal: AbortSignal.timeout(TIMEOUT_ENVIO_MS) });
+      estadoEnvio.ultimo = { em: new Date().toISOString(), ok: Boolean(r && r.ok), status: r ? r.status : 0 };
+      if (!r || !r.ok) console.error('Bot de WhatsApp: a Meta recusou o envio (HTTP ' + (r ? r.status : '?') + ').');
+      return Boolean(r && r.ok);
+    } catch (err) { estadoEnvio.ultimo = { em: new Date().toISOString(), ok: false, status: 0, motivo: 'falha de rede' }; console.error('Bot de WhatsApp: falha de rede ao enviar:', err && err.name); return false; }
+  }
+
+  /* ---------- payload da Meta ---------- */
+  // Campos conforme a documentação oficial (messages webhook): object="whatsapp_business_account"; entry[].changes[] com field="messages";
+  // value.metadata.phone_number_id; value.messages[] { from, id, timestamp, type, text.body }; value.statuses[] (entrega/leitura) é ignorado.
+  function mensagensDoPayload(p) {
+    const r = [], meu = String(E().WHATSAPP_PHONE_ID || '');
+    if (!p || p.object !== 'whatsapp_business_account' || !Array.isArray(p.entry)) return r;
+    for (const en of p.entry) for (const ch of (en && Array.isArray(en.changes) ? en.changes : [])) {
+      if (!ch || ch.field !== 'messages' || !ch.value) continue;
+      const v = ch.value, pid = v.metadata && v.metadata.phone_number_id;
+      if (meu && String(pid || '') !== meu) continue; // evento de outro número da mesma conta: não é deste bot
+      for (const m of (Array.isArray(v.messages) ? v.messages : [])) {
+        if (!m || typeof m.from !== 'string' || typeof m.id !== 'string' || typeof m.type !== 'string') continue;
+        r.push({ de: m.from.slice(0, 20), id: m.id.slice(0, 200), hora: m.timestamp, tipo: m.type.slice(0, 20), texto: m.type === 'text' && m.text && typeof m.text.body === 'string' ? m.text.body.slice(0, B.MAX_TEXTO) : '' });
+        if (r.length >= MAX_MENSAGENS_POR_ENVIO) return r;
+      }
+    }
+    return r;
+  }
+  async function processarPayload(payload, ctx) {
+    for (const m of mensagensDoPayload(payload)) {
+      try {
+        const r = await atender(m, { origem: 'whatsapp', ctx });
+        // Resposta automática: OPCIONAL e desligada por padrão (BOT_WHATSAPP_RESPONDE=1). Sem ela a equipe acompanha pela Central e responde (ou copia a resposta sugerida).
+        if (r.resposta && responde()) {
+          const ok = await enviar(m.de, r.resposta);
+          if (ok && r.item && r.item.id && ctx && ctx.solicitacoes) await ctx.solicitacoes({ acao: 'status', id: r.item.id, status: 'concluida', resposta: 'Respondido automaticamente pelo bot de WhatsApp.' }).catch((e) => console.error('Bot de WhatsApp: item não marcado como respondido:', e && e.message));
+        }
+      } catch (e) {
+        console.error('Bot de WhatsApp: erro ao atender uma mensagem:', e && e.message);
+        if (responde()) { try { await enviar(m.de, B.TEXTOS.erro); } catch { /* já registrado acima */ } }
+      }
+    }
+  }
+  const emSegundoPlano = (p) => { const t = p.catch((e) => console.error('Bot de WhatsApp (segundo plano):', e && e.message)).finally(() => pendentes.delete(t)); pendentes.add(t); return t; };
+
+  /* ---------- rotas ---------- */
+  const limiteAdminExcedido = (chave, max, janelaMs) => {
+    const t = agoraMs(), r = limiteAdmin.get(chave);
+    if (!r || t - r.inicio > janelaMs) { limiteAdmin.set(chave, { inicio: t, n: 1 }); return false; }
+    r.n++; return r.n > max;
+  };
+  async function webhook(req, res, method, ctx) {
+    if (!ativo()) return d.sendJson(res, 404, { error: 'não encontrado' });
+    const e = E();
+    if (method === 'GET') {
+      const q = new URL(req.url, 'http://x').searchParams, desafio = String(q.get('hub.challenge') || '');
+      const ok = q.get('hub.mode') === 'subscribe' && e.WHATSAPP_VERIFY_TOKEN && iguaisSeguro(q.get('hub.verify_token') || '', e.WHATSAPP_VERIFY_TOKEN) && /^[A-Za-z0-9_.\-]{1,200}$/.test(desafio);
+      if (!ok) return d.sendJson(res, 403, { error: 'verificação recusada' });
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Length': Buffer.byteLength(desafio), 'X-Content-Type-Options': 'nosniff' });
+      return res.end(desafio);
+    }
+    if (method !== 'POST') return d.sendJson(res, 405, { error: 'método não permitido' });
+    let corpo;
+    try { corpo = await lerCorpoCru(req, LIMITE_CORPO_WEBHOOK); } catch (err) { return d.sendJson(res, err && err.status === 413 ? 413 : 400, { error: err && err.status === 413 ? 'corpo excede o limite' : 'envio interrompido' }); }
+    if (!assinaturaValida(corpo, req.headers['x-hub-signature-256'], e.WHATSAPP_APP_SECRET)) return d.sendJson(res, 401, { error: 'assinatura inválida' });
+    let payload;
+    try { payload = JSON.parse(corpo.toString('utf8')); } catch { return d.sendJson(res, 400, { error: 'JSON inválido' }); }
+    d.sendJson(res, 200, { ok: true }); // responde rápido: o processamento e o envio seguem em segundo plano
+    emSegundoPlano(processarPayload(payload, ctx));
+    return true;
+  }
+
+  const falhasToken = new Map();
+  const tokenInvalidoDemais = (ip) => { const t = agoraMs(), r = falhasToken.get(ip); return Boolean(r && t - r.inicio < 10 * 60e3 && r.n >= 20); };
+  const registraFalhaToken = (ip) => { const t = agoraMs(), r = falhasToken.get(ip); if (!r || t - r.inicio > 10 * 60e3) falhasToken.set(ip, { inicio: t, n: 1 }); else r.n++; if (falhasToken.size > 2000) falhasToken.clear(); };
+  /* POST /api/whatsapp/ingest { id, telefone, texto, hora, tipo }: ponto de entrada ÚNICO para qualquer fonte (conector local, colagem na tela). A mesma função interna (atender) do webhook da Meta.
+   * Autenticação: cabeçalho X-Ingest-Token (ou Authorization: Bearer) = WHATSAPP_INGEST_TOKEN, comparado em tempo constante (exige BOT_WHATSAPP_ATIVO=1); ou administrador logado (colagem manual). */
+  async function ingest(req, res, ctx) {
+    const e = E(), cab = String(req.headers['x-ingest-token'] || '').trim() || (/^Bearer\s+(\S+)$/i.exec(String(req.headers.authorization || '')) || [])[1] || '';
+    let origem, ip = String((req.headers['x-forwarded-for'] || req.socket.remoteAddress || '')).split(',')[0].trim();
+    if (cab) {
+      if (!ativo()) return d.sendJson(res, 404, { error: 'não encontrado' });
+      if (tokenInvalidoDemais(ip)) return d.sendJson(res, 429, { error: 'Muitas tentativas com token inválido. Aguarde alguns minutos.' });
+      if (!e.WHATSAPP_INGEST_TOKEN || !iguaisSeguro(cab, e.WHATSAPP_INGEST_TOKEN)) { registraFalhaToken(ip); return d.sendJson(res, 401, { error: 'token inválido' }); }
+      origem = 'ingest';
+    } else {
+      const sess = await d.exigir(req, res, ['admin']); if (!sess) return;
+      origem = 'colagem';
+    }
+    let corpo;
+    try { corpo = await d.readJsonBody(req); } catch (err) { return d.sendJson(res, 400, { error: err.message || 'JSON inválido' }); }
+    corpo = corpo && typeof corpo === 'object' && !Array.isArray(corpo) ? corpo : {};
+    const tel = B.telefoneE164(corpo.telefone);
+    if (!tel) return d.sendJson(res, 400, { error: 'Informe "telefone" em formato internacional (por exemplo: +5511900000000).' });
+    const id = corpo.id == null ? '' : String(corpo.id).slice(0, 200);
+    if (origem === 'ingest' && !id) return d.sendJson(res, 400, { error: 'Informe "id" (identificador único da mensagem, usado para não processar duas vezes).' });
+    const tipo = corpo.tipo == null || corpo.tipo === '' ? 'text' : String(corpo.tipo).slice(0, 20);
+    if (!/^[a-z_]{2,20}$/.test(tipo)) return d.sendJson(res, 400, { error: 'Tipo inválido.' });
+    if (tipo === 'text' && typeof corpo.texto !== 'string') return d.sendJson(res, 400, { error: 'Informe "texto" (a mensagem recebida).' });
+    if (tipo === 'text' && corpo.texto.length > B.MAX_TEXTO * 2) return d.sendJson(res, 413, { error: 'Texto muito longo.' });
+    const r = await atender({ de: tel, id, tipo, texto: tipo === 'text' ? corpo.texto.slice(0, B.MAX_TEXTO) : '', hora: corpo.hora }, { origem, ctx });
+    return d.sendJson(res, 200, { ok: true, duplicada: r.duplicada, autorizada: Boolean(r.vendedora), tipo: r.tipo, pedidos: r.pedidos, fixou: r.fixou, item: r.item ? { id: r.item.id, protocolo: r.item.protocolo, repetida: Boolean(r.item.duplicado) } : null, respostaSugerida: r.resposta });
+  }
+
+  // Devolve true sempre que a rota é do bot (a resposta já foi enviada); false só para rotas que não são dele.
+  async function tratar(req, res, pathname, method, ctx) {
+    if (!ROTAS.has(pathname)) return false;
+    await tratarRota(req, res, pathname, method, ctx);
+    return true;
+  }
+  async function tratarRota(req, res, pathname, method, ctx) {
+    if (pathname === '/api/whatsapp/webhook') { await webhook(req, res, method, ctx); return true; }
+    if (pathname === '/api/whatsapp/ingest') { if (method !== 'POST') { d.sendJson(res, 405, { error: 'método não permitido' }); return true; } try { await ingest(req, res, ctx); } catch (e) { d.sendJson(res, 500, d.erroPublico(e, 'erro no bot de WhatsApp')); } return true; }
+    const sess = await d.exigir(req, res, ['admin']); if (!sess) return true;
+    res.setHeader('Cache-Control', 'no-store');
+    const por = sess.nome || sess.usuario || 'administrador';
+    try {
+      if (pathname === '/api/whatsapp/estado' && method === 'GET') {
+        const e = E(), cfg = await config(), hoje = B.diaSP(agoraMs()), dia = await diaLer(hoje);
+        const meta = Boolean(e.WHATSAPP_VERIFY_TOKEN && e.WHATSAPP_APP_SECRET);
+        return d.sendJson(res, 200, {
+          ativo: ativo(), responde: responde(), versaoApi: versaoApi(), webhook: '/api/whatsapp/webhook', ingest: '/api/whatsapp/ingest',
+          variaveis: { BOT_WHATSAPP_ATIVO: ativo(), BOT_WHATSAPP_RESPONDE: E().BOT_WHATSAPP_RESPONDE === '1', WHATSAPP_VERIFY_TOKEN: Boolean(e.WHATSAPP_VERIFY_TOKEN), WHATSAPP_APP_SECRET: Boolean(e.WHATSAPP_APP_SECRET), WHATSAPP_TOKEN: Boolean(e.WHATSAPP_TOKEN), WHATSAPP_PHONE_ID: Boolean(e.WHATSAPP_PHONE_ID), WHATSAPP_INGEST_TOKEN: Boolean(e.WHATSAPP_INGEST_TOKEN) },
+          prontoWebhook: ativo() && meta, prontoResposta: responde() && meta && Boolean(e.WHATSAPP_TOKEN && e.WHATSAPP_PHONE_ID), prontoIngest: ativo() && Boolean(e.WHATSAPP_INGEST_TOKEN),
+          limites: cfg.limites, padraoLimites: B.LIMITES_PADRAO, faixas: B.FAIXAS,
+          hoje: { dia: hoje, interacoes: dia.interacoes.length, fixacoes: dia.fixacoes.length },
+          vendedoras: { ativas: cfg.vendedoras.filter((x) => x.ativo).length, total: cfg.vendedoras.length },
+          ultimoEnvio: estadoEnvio.ultimo, agora: new Date(agoraMs()).toISOString()
+        });
+      }
+      if (pathname === '/api/whatsapp/config') {
+        if (method === 'GET') {
+          const cfg = await config(), etag = B.etagDe(cfg);
+          res.setHeader('ETag', etag);
+          if (String(req.headers['if-none-match'] || '').split(',').map((x) => x.trim()).includes(etag)) { res.writeHead(304, { ETag: etag, 'Cache-Control': 'no-store' }); return res.end(); }
+          return d.sendJson(res, 200, visaoConfig(cfg));
+        }
+        if (method !== 'POST') return d.sendJson(res, 405, { error: 'método não permitido' });
+        const quero = String(req.headers['if-match'] || '').trim();
+        if (!quero) return d.sendJson(res, 428, { error: 'Atualize a tela antes de salvar (o cadastro mudou ou a versão não foi informada).' });
+        const corpo = await d.readJsonBody(req).catch((e) => { throw Object.assign(e, { status: 400 }); });
+        let saida;
+        await d.comFila('whatsapp-bot-config', async () => {
+          const atual = B.normalizarConfig(await d.objLoadParaGravar(OBJ_CFG)), etagAtual = B.etagDe(atual);
+          if (quero !== etagAtual) { saida = { status: 412, corpo: Object.assign({ error: 'O cadastro foi alterado por outra pessoa. A tela foi atualizada: confira e salve de novo.' }, visaoConfig(atual)), etag: etagAtual }; return; }
+          const nova = B.aplicarAcao(atual, corpo, { por, em: agoraMs() });
+          await d.objSave(OBJ_CFG, nova);
+          saida = { status: 200, corpo: visaoConfig(nova), etag: B.etagDe(nova) };
+        });
+        res.setHeader('ETag', saida.etag);
+        return d.sendJson(res, saida.status, saida.corpo);
+      }
+      if (pathname === '/api/whatsapp/simular' && method === 'POST') {
+        if (limiteAdminExcedido('sim|' + por, 60, 60e3)) return d.sendJson(res, 429, { error: 'Muitas simulações seguidas. Aguarde um instante.' });
+        const corpo = await d.readJsonBody(req).catch((e) => { throw Object.assign(e, { status: 400 }); });
+        const tel = B.telefoneE164(corpo && corpo.telefone);
+        if (!tel) return d.sendJson(res, 400, { error: 'Informe o telefone da vendedora em formato internacional (por exemplo: +5511900000000).' });
+        const tipo = TIPOS_SIMULADOR.includes(corpo.tipo) ? corpo.tipo : 'text';
+        const fixar = corpo.fixar === true, criarItem = corpo.criarItem !== false;
+        const r = await atender({ de: tel, id: '', tipo: tipo === 'voice' ? 'audio' : tipo, texto: String(corpo.mensagem == null ? '' : corpo.mensagem).slice(0, B.MAX_TEXTO) }, { origem: 'simulador', fixar, criarItem, ctx });
+        return d.sendJson(res, 200, { simulacao: true, enviadoAoWhatsapp: false, fixouDeVerdade: r.fixou.length > 0, tipo: r.tipo, autorizada: Boolean(r.vendedora), vendedora: r.vendedora ? { nome: r.vendedora.nome, mascarado: r.vendedora.mascarado } : null, pedidos: r.pedidos, decisoes: r.decisoes, fixaria: r.fixaria, fixou: r.fixou, item: r.item ? { id: r.item.id, protocolo: r.item.protocolo } : null, resposta: r.resposta });
+      }
+      if (pathname === '/api/whatsapp/log' && method === 'GET') {
+        const q = new URL(req.url, 'http://x').searchParams, hoje = B.diaSP(agoraMs());
+        const dia = /^\d{4}-\d{2}-\d{2}$/.test(q.get('dia') || '') ? q.get('dia') : hoje;
+        const reg = await diaLer(dia);
+        return d.sendJson(res, 200, { dia, total: reg.interacoes.length, fixacoesTotal: reg.fixacoes.length, interacoes: reg.interacoes.slice(-200).reverse(), fixacoes: reg.fixacoes.slice(-200).reverse() });
+      }
+      return d.sendJson(res, 405, { error: 'método não permitido' });
+    } catch (e) {
+      if (e && e.status && e.status < 500) return d.sendJson(res, e.status, { error: e.message });
+      return d.sendJson(res, 500, d.erroPublico(e, 'erro no bot de WhatsApp'));
+    }
+  }
+  const visaoConfig = (cfg) => ({ versao: cfg.versao, vendedoras: cfg.vendedoras.map(B.visaoVendedora), limites: cfg.limites, padraoLimites: B.LIMITES_PADRAO, faixas: B.FAIXAS, alteracoes: cfg.alteracoes.slice(-50).reverse() });
+
+  return { tratar, atender, respostaSugerida, mensagensDoPayload, processarPayload, assinaturaValida, ocioso: () => Promise.all([...pendentes]), ultimoEnvio: () => estadoEnvio.ultimo };
+};
+module.exports.assinaturaValida = assinaturaValida;

@@ -13,7 +13,7 @@
   };
   // "Nova" é a que ninguém olhou: aprovação marcada pela própria equipe não volta a contar
   const ehNova = (l) => l.status === 'recebida' || (l.status === 'aguardando_aprovacao' && !l.primeiraRespostaEm);
-  const VAZIO = { tipo: '', status: '', area: '', atrasadas: false, q: '', vista: 'ativas', kpi: '' };
+  const VAZIO = { tipo: '', status: '', area: '', origem: '', atrasadas: false, q: '', vista: 'ativas', kpi: '' };
   const u = { ctx: null, aba: '', dados: null, erro: '', carregando: false, filtro: Object.assign({}, VAZIO), aberta: null, gavAnim: null, resp: {}, interno: {}, msg: {}, esperar: {}, salvando: '', vistos: null, novos: new Set(), dash: null, dashErro: '', dias: 30, dashCarregando: false, assinatura: '' };
   const num = (n) => (n == null ? '—' : Number(n).toLocaleString('pt-BR'));
   const pct = (n) => (n == null ? '—' : n + '%');
@@ -92,20 +92,23 @@
   }
   const seloSla = (l) => { const s = sla(l); return h('span', { class: 'sol-sla ' + s.tom, title: s.dica }, ic(s.icone), s.texto); };
   const seloPrio = (p) => C.selo(S.PRIORIDADE[p] || p, p === 'urgente' ? 'urgente' : p === 'alta' ? 'alta' : 'normal');
+  // "Via WhatsApp" marca o item criado pelo bot em nome da vendedora cadastrada; "Simulação" é o item de teste (já encerrado, não conta como novo)
+  const selosOrigem = (l) => (l.origem === 'whatsapp' ? [C.selo('Via WhatsApp', 'verde', true)].concat(l.zap && l.zap.simulacao ? [C.selo('Simulação', 'normal', true)] : []) : []);
   const cancelaOuSegura = (l) => l.tipo === 'cancelar_pedido' || l.tipo === 'segurar_pedido';
   const seloTempo = (l) => (cancelaOuSegura(l) && S.ATIVOS.includes(l.status) ? (l.aTempo ? h('span', { class: 'sol-tempo sim' }, ic('raio'), 'Ainda dá tempo') : l.etapa === 'nao_achado' ? h('span', { class: 'sol-tempo nd' }, ic('info'), 'Pedido não achado') : l.etapa ? h('span', { class: 'sol-tempo nao' }, ic('alerta'), (S.ETAPA[l.etapa] || 'Já andou')) : null) : null);
 
   /* ---------- filtros ---------- */
-  const haystack = (l) => S.norm([l.protocolo, l.pedido, l.pedidoPor, l.conta, l.filial, l.texto, S.tipoDe(l).rotulo, S.resumo(l), l.dados && l.dados.itens ? l.dados.itens.map((i) => i.produto + ' ' + i.descricao + ' ' + i.lote).join(' ') : '', l.dados && l.dados.produto].join(' '));
+  const haystack = (l) => S.norm([l.protocolo, l.pedido, l.pedidoPor, l.conta, l.filial, l.texto, S.tipoDe(l).rotulo, l.origem === 'whatsapp' ? 'whatsapp' + (l.zap && l.zap.simulacao ? ' simulacao' : '') : '', S.resumo(l), l.dados && l.dados.itens ? l.dados.itens.map((i) => i.produto + ' ' + i.descricao + ' ' + i.lote).join(' ') : '', l.dados && l.dados.produto].join(' '));
   function filtradas() {
     const f = u.filtro, ate = S.ATIVOS, q = S.norm(f.q).split(/\s+/).filter(Boolean);
     let lista = f.vista === 'ativas' ? u.dados.ativos : f.vista === 'encerradas' ? u.dados.demais : todas();
-    lista = lista.filter((l) => (!f.tipo || l.tipo === f.tipo) && (!f.status || l.status === f.status) && (!f.area || l.area === f.area) && (!f.atrasadas || l.atrasada)
+    const ehZap = (l) => l.origem === 'whatsapp', ehSim = (l) => ehZap(l) && Boolean(l.zap && l.zap.simulacao);
+    lista = lista.filter((l) => (!f.tipo || l.tipo === f.tipo) && (!f.origem || (f.origem === 'whatsapp' ? ehZap(l) && !ehSim(l) : f.origem === 'simulacao' ? ehSim(l) : !ehZap(l))) && (!f.status || l.status === f.status) && (!f.area || l.area === f.area) && (!f.atrasadas || l.atrasada)
       && (f.kpi !== 'novas' || (ehNova(l))) && (f.kpi !== 'urgentes' || (l.prioridade === 'urgente' && ate.includes(l.status))) && (f.kpi !== 'tempo' || (cancelaOuSegura(l) && l.aTempo && ate.includes(l.status))));
     if (q.length) { lista = lista.filter((l) => { const t = haystack(l); return q.every((p) => t.includes(p)); }); }
     return lista;
   }
-  const algumFiltro = () => { const f = u.filtro; return Boolean(f.tipo || f.status || f.area || f.atrasadas || f.q || f.kpi || f.vista !== 'ativas'); };
+  const algumFiltro = () => { const f = u.filtro; return Boolean(f.tipo || f.origem || f.status || f.area || f.atrasadas || f.q || f.kpi || f.vista !== 'ativas'); };
 
   /* ---------- Caixa de entrada ---------- */
   function kpisCaixa() {
@@ -122,6 +125,7 @@
       h('div', { class: 'sol-busca' }, h('label', { class: 'rotulo', for: 'sol-q', text: 'Buscar' }), h('div', { class: 'sol-combo' }, h('span', { class: 'sol-combo-ic' }, ic('busca')), h('input', { id: 'sol-q', class: 'entrada', type: 'search', autocomplete: 'off', placeholder: 'Pedido, protocolo, vendedora, produto…', value: f.q, oninput: (ev) => { f.q = ev.target.value; pintarLista(); } }))),
       sel('sol-f-tipo', 'Assunto', f.tipo, S.ORDEM_TIPOS.map((k) => [k, S.TIPOS[k].rotulo]), (v) => { f.tipo = v; }),
       sel('sol-f-status', 'Status', f.status, Object.keys(S.STATUS).map((k) => [k, S.STATUS[k]]), (v) => { f.status = v; if (v && !S.ATIVOS.includes(v) && f.vista === 'ativas') f.vista = 'todas'; }),
+      sel('sol-f-origem', 'Origem', f.origem, [['whatsapp', 'Via WhatsApp'], ['app', 'Pelo aplicativo'], ['simulacao', 'Simulações (teste)']], (v) => { f.origem = v; if (v === 'simulacao' && f.vista === 'ativas') f.vista = 'todas'; }),
       sel('sol-f-area', 'Área', f.area, Object.keys(S.AREAS).map((k) => [k, S.AREAS[k]]), (v) => { f.area = v; }),
       h('div', { class: 'sol-mostrar' }, h('span', { class: 'rotulo', text: 'Mostrar' }), h('div', { class: 'abas-pequenas', role: 'group', 'aria-label': 'Mostrar' }, [['ativas', 'Abertas'], ['encerradas', 'Encerradas'], ['todas', 'Todas']].map(([id, t]) => h('button', { type: 'button', 'aria-pressed': String(f.vista === id), onclick: () => { f.vista = id; redesenhar(); }, text: t })))),
       h('label', { class: 'sol-check' }, h('input', { type: 'checkbox', checked: f.atrasadas, onchange: (ev) => { f.atrasadas = ev.target.checked; redesenhar(); } }), h('span', { text: 'Só as que passaram do prazo' })),
@@ -132,7 +136,7 @@
     return h('button', { class: 'sol-linha prio-' + l.prioridade + (cancelaOuSegura(l) && l.aTempo && ativa ? ' destaque' : '') + (u.aberta === l.id ? ' sel' : '') + (u.novos.has(l.id) ? ' novo-fio' : ''), type: 'button', role: 'listitem', 'aria-label': 'Abrir ' + t.rotulo + ' ' + (l.protocolo || ''), onclick: () => { u.aberta = l.id; u.gavAnim = null; redesenhar(); } },
       h('span', { class: 'sol-orbe tom-' + t.tom }, ic(t.icone)),
       h('span', { class: 'sol-l-corpo' },
-        h('span', { class: 'sol-l-topo' }, h('b', { text: t.rotulo }), seloPrio(l.prioridade), C.selo(S.STATUS[l.status] || l.status, l.status), ativa && S.ultimaDe(l) === 'vendedora' ? C.selo('Ela respondeu', 'laranja') : null, seloTempo(l), tr ? h('span', { class: 'sol-selo-tipo tipo-' + (l.dados.tipoTransferencia || S.tipoDaTransf(l.dados.origem, l.dados.destino)), text: S.ROTULO_TRANSF[l.dados.tipoTransferencia || S.tipoDaTransf(l.dados.origem, l.dados.destino)] }) : null),
+        h('span', { class: 'sol-l-topo' }, h('b', { text: t.rotulo }), seloPrio(l.prioridade), C.selo(S.STATUS[l.status] || l.status, l.status), ...selosOrigem(l), ativa && S.ultimaDe(l) === 'vendedora' ? C.selo('Ela respondeu', 'laranja') : null, seloTempo(l), tr ? h('span', { class: 'sol-selo-tipo tipo-' + (l.dados.tipoTransferencia || S.tipoDaTransf(l.dados.origem, l.dados.destino)), text: S.ROTULO_TRANSF[l.dados.tipoTransferencia || S.tipoDaTransf(l.dados.origem, l.dados.destino)] }) : null),
         resumoTxt ? h('span', { class: 'sol-l-resumo', text: resumoTxt }) : null,
         h('span', { class: 'sol-l-meta' }, l.pedido ? h('span', { class: 'num', text: 'Pedido ' + l.pedido + (l.pedidos && l.pedidos.length > 1 ? ' +' + (l.pedidos.length - 1) + ' (' + S.progressoLote(l) + ')' : '') }) : null, l.paraQuando ? h('span', { class: 'sol-pq-tag', title: 'Para quando a vendedora precisa' }, ic('relogio'), S.paraQuandoTxt(l.paraQuando)) : null, h('span', { text: l.pedidoPor || '—' }), l.filial ? h('span', { text: S.nomeFilial(l.filial) }) : null, h('span', { text: S.AREAS[l.area] || l.area }), h('span', { class: 'mudo', text: l.protocolo || '' }))),
       h('span', { class: 'sol-l-lado' }, ativa ? seloSla(l) : h('span', { class: 'mudo peq', text: 'Encerrada ' + (l.concluidaEm ? 'há ' + C.duracao(l.concluidaEm) : '') }), h('span', { class: 'mudo peq', text: 'Pedida há ' + C.duracao(l.criadoEm) }), l.responsavel ? h('span', { class: 'mudo peq', text: 'Com ' + l.responsavel }) : ativa ? h('span', { class: 'peq sem-dono', text: 'Sem responsável' }) : null));
@@ -159,6 +163,20 @@
   }
 
   /* ---------- painel lateral ---------- */
+  // Itens do bot: o que a vendedora perguntou (resumido), se o pedido foi fixado e a resposta sugerida pronta para copiar e colar no WhatsApp.
+  const FX_TXT = { fixou: 'Fixado para acompanhamento da equipe', ja_fixado: 'Já estava fixado', ja_hoje: 'Já fixado hoje por esta vendedora', limite: 'Não fixado: limite diário da vendedora', lista_cheia: 'Não fixado: lista de fixados cheia', falha: 'Falha ao fixar', concluido: 'Já despachado: só informado', nao_encontrado: 'Não localizado na base', nenhuma: '' };
+  function blocoWhatsapp(l, ativa, ocupado) {
+    const z = l.zap || {}, sug = l.respostaSugerida || '';
+    const fixos = (l.pedidos || []).map((x) => x.pedido + ': ' + (FX_TXT[(z.fx || {})[x.pedido]] || '—'));
+    return h('div', { class: 'sol-zap' },
+      h('p', { class: 'bloco-titulo', text: 'Mensagem recebida pelo WhatsApp' }),
+      h('div', { class: 'resumo-lista', style: 'margin-top:0' }, [['Vendedora', (l.pedidoPor || '—') + (z.tel ? ' (' + z.tel + ')' : '')], ['Recebida', z.hora ? C.dataHora(z.hora) : C.dataHora(l.criadoEm)], ['Canal', z.simulacao ? 'Simulação (teste)' : ({ whatsapp: 'WhatsApp (API oficial)', ingest: 'Conector', colagem: 'Colada pela equipe' }[z.fonte] || 'WhatsApp')], z.repeticoes ? ['Repetida', z.repeticoes + (z.repeticoes === 1 ? ' vez' : ' vezes')] : null, fixos.length ? ['Fixação', fixos.join(' · ')] : null].filter(Boolean).map(([a, v]) => h('div', null, h('span', { text: a }), h('b', { text: v })))),
+      ativa && sug ? h('div', { class: 'sol-zap-resp' }, h('label', { class: 'rotulo', for: 'zap-' + l.id, text: 'Resposta sugerida (situação atual do pedido)' }),
+        h('textarea', { id: 'zap-' + l.id, class: 'entrada', rows: '9', readonly: true, 'aria-describedby': 'zap-dica-' + l.id }, sug),
+        h('p', { class: 'dica', id: 'zap-dica-' + l.id, text: 'Copie e cole no WhatsApp. Confira antes de enviar: a situação muda ao longo do dia.' }),
+        h('div', { class: 'botoes-status' }, h('button', { class: 'btn primario', type: 'button', onclick: () => C.copiar(sug, 'Resposta copiada.') }, ic('copiar'), 'Copiar resposta'),
+          h('button', { class: 'btn', type: 'button', disabled: ocupado, onclick: () => agir(l, { acao: 'status', status: 'concluida', resposta: 'Respondida pelo WhatsApp.' }, 'Marcada como respondida.') }, ic('ok'), 'Marcar como respondida'))) : null);
+  }
   const ehMotoboy = (l) => l.tipo === 'saida_especial' && Boolean(l.dados) && l.dados.modo === 'motoboy';
   function gaveta(l) {
     const t = S.tipoDe(l), ativa = S.ATIVOS.includes(l.status), ocupado = u.salvando === l.id, s = l.situacao, d = l.dados || {};
@@ -170,10 +188,11 @@
       ['Prazo da 1ª resposta', S.minTxt(l.slaMin)], ['1ª resposta', l.primeiraRespostaEm ? C.dataHora(l.primeiraRespostaEm) : 'ainda não']];
     return [h('div', { class: 'gaveta-fundo' + abre, onclick: fecha }),
       h('aside', { class: 'gaveta' + abre, role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Solicitação ' + (l.protocolo || t.rotulo) },
-        h('div', { class: 'gaveta-cab' }, h('div', null, h('p', { class: 'mudo peq', text: l.protocolo || 'Solicitação' }), h('h3', { text: t.rotulo }), h('div', { class: 'sol-selos' }, seloPrio(l.prioridade), C.selo(S.STATUS[l.status] || l.status, l.status), l.pedido ? C.selo('Pedido ' + l.pedido, 'normal', true) : null, ativa ? seloSla(l) : null)), h('button', { class: 'btn peq fantasma', type: 'button', 'aria-label': 'Fechar', onclick: fecha }, ic('fechar'))),
+        h('div', { class: 'gaveta-cab' }, h('div', null, h('p', { class: 'mudo peq', text: l.protocolo || 'Solicitação' }), h('h3', { text: t.rotulo }), h('div', { class: 'sol-selos' }, seloPrio(l.prioridade), C.selo(S.STATUS[l.status] || l.status, l.status), ...selosOrigem(l), l.pedido ? C.selo('Pedido ' + l.pedido, 'normal', true) : null, ativa ? seloSla(l) : null)), h('button', { class: 'btn peq fantasma', type: 'button', 'aria-label': 'Fechar', onclick: fecha }, ic('fechar'))),
         h('div', { class: 'gaveta-corpo' },
           cancelaOuSegura(l) ? h('div', { class: 'sol-etapa ' + (l.aTempo ? 'ok' : l.etapa === 'nao_achado' ? 'info' : 'tarde'), role: 'note' }, ic(l.aTempo ? 'raio' : l.etapa === 'nao_achado' ? 'info' : 'alerta'),
             h('div', null, h('b', { text: l.aTempo ? 'Ainda não separado: dá para parar agora' : l.etapa === 'nao_achado' ? 'Pedido não encontrado no SC9' : 'O pedido já andou' }), l.etapa ? h('span', { class: 'sol-etapa-nome', text: 'Situação no SC9 quando a vendedora pediu: ' + (S.ETAPA[l.etapa] || l.etapa) }) : null)) : null,
+          l.origem === 'whatsapp' ? blocoWhatsapp(l, ativa, ocupado) : null,
           l.pedido && ativa ? h('div', null, h('p', { class: 'bloco-titulo', text: 'Situação do pedido agora' }), s ? h('div', { class: 'cx-situacao' }, h('b', { text: s.texto }), h('div', { class: 'mudo peq', style: 'margin-top:4px', text: [s.cliente, s.armazem].filter(Boolean).join(' · ') })) : h('div', { class: 'cx-situacao' }, 'Pedido ainda não está no SC9 carregado. Recarregue o SC9 para ver a situação.')) : null,
           l.tipo === 'transferencia_peca' && d.itens ? h('div', null, h('p', { class: 'bloco-titulo', text: 'Transferência pedida' }), S.rotaTransf(d), S.tabelaItens(d, { saldo: true }),
             d.acimaDoSaldo ? h('div', { class: 'aviso', style: 'margin-top:10px' }, ic('alerta'), h('div', null, h('b', { text: 'Algum item passa do saldo da origem. ' }), 'O saldo é o de quando ela pediu.')) : null,
