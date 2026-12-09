@@ -60,7 +60,7 @@ test('resposta: situação, etapa atual, o que falta e base; nunca cita separado
   assert.match(t, /^\*Pedido 355386\*\nSituação: /); assert.match(t, /Etapa atual: em separação\./); assert.match(t, /O que falta: .*conferência.*despacho pela transportadora\./);
   semNomes(t);
   const r = B.montarResposta({ blocos: [t], baseEm: s.savedAt, agora: AGORA.getTime(), algumEncontrado: true });
-  assert.match(r, /Base do SC9 atualizada em 24\/11 11:00\./);
+  assert.match(r, /Posição de 24\/11 11:00\./); assert.ok(!/SC9/.test(r));
   assert.ok(!/mais de 10 horas/.test(r));
   assert.match(B.montarResposta({ blocos: [t], baseEm: '2026-11-23T01:00:00.000Z', agora: AGORA.getTime(), algumEncontrado: true }), /mais de 10 horas/);
 });
@@ -77,11 +77,11 @@ test('resposta: "só a saída prova" - nota emitida sem saída registrada não v
 
 test('resposta: atrasado, despachado, não localizado e bloqueado só por digitação', () => {
   const atras = bloco(snap([linha({ status: 'Atrasado', dtLiberacaoHora: '2026-11-17T12:00:00.000Z' })]), '355386');
-  assert.match(atras, /Situação: Atrasado há 7 dias\./); semNomes(atras);
+  assert.ok(!/atras|prazo|venc/i.test(atras), atras); assert.match(atras, /Situação: /); assert.match(atras, /Vou pedir prioridade para este pedido\./); semNomes(atras);
   const desp = bloco(snap([linha({ status: 'Enviado', nf: '885234', pickEnd: '2026-11-18T15:00:00.000Z', confEnd: '2026-11-19T11:00:00.000Z' })], { entregaInfo: [['0355386', { data: '2026-11-22T03:00:00.000Z' }]] }), '355386');
   assert.match(desp, /Situação: Despachado em 22\/11\./); assert.match(desp, /O que falta: nada/); semNomes(desp);
   const nao = bloco(snap([linha()]), '999999');
-  assert.match(nao, /Não localizei esse pedido na base de 24\/11 11:00; confirme o número\./);
+  assert.match(nao, /Não localizei esse pedido; confirme o número\./);
   const bq = bloco(snap([linha()], { bloqueioPorPedido: [['830001', { c: ['01'], e: [], n: 2 }]] }), '830001');
   assert.match(bq, /Bloqueado no Protheus por crédito \(código 01\)\./); assert.match(bq, /Crédito: fale com o financeiro\./); assert.match(bq, /Etapa atual: bloqueado\./);
   // o bloqueio de OUTRO pedido nunca aparece na resposta de um pedido consultado
@@ -90,11 +90,11 @@ test('resposta: atrasado, despachado, não localizado e bloqueado só por digita
 
 test('resposta: linha de acompanhamento (registrou, já acompanhado, limite, lista cheia) e nada de eco da mensagem', () => {
   const s = snap([linha()]);
-  assert.match(bloco(s, '355386', {}, { fixacao: 'fixou' }), /Registrei o acompanhamento deste pedido com a equipe\.$/);
-  assert.match(bloco(s, '355386', {}, { fixacao: 'ja_fixado' }), /já está em acompanhamento/);
-  assert.match(bloco(s, '355386', {}, { fixacao: 'ja_hoje' }), /já foi registrado hoje/);
-  assert.match(bloco(s, '355386', {}, { fixacao: 'limite', limiteDia: 30 }), /limite de 30 pedidos acompanhados por dia/);
-  assert.match(bloco(s, '355386', {}, { fixacao: 'lista_cheia' }), /lista completa/);
+  // pedido que ainda não desceu: sempre "vou pedir prioridade"; nada de limite, lista cheia ou outro controle interno na resposta
+  for (const fx of ['fixou', 'ja_fixado', 'ja_hoje', 'limite', 'lista_cheia', 'falha']) {
+    const t = bloco(s, '355386', {}, { fixacao: fx, limiteDia: 30 });
+    assert.match(t, /Vou pedir prioridade para este pedido\.$/); assert.ok(!/limite|lista|acompanhamento|equipe vai olhar/i.test(t), fx + ': ' + t);
+  }
   assert.ok(B.TEXTOS.naoAutorizado === 'Este canal é exclusivo para vendedoras cadastradas. Fale com o responsável.');
 });
 
@@ -152,4 +152,55 @@ test('auditoria: cada interação só é acrescentada, com número mascarado e s
   assert.deepEqual(d2.ids, ['wamid.A', 'wamid.B']); assert.equal(d2.fixacoes.length, 1);
   assert.equal(d2.interacoes[0].tel, '+55*********01'); assert.ok(!JSON.stringify(d2).includes('5511900000001'));
   assert.deepEqual(Object.keys(d2.interacoes[0]).sort(), ['em', 'fixados', 'fixou', 'item', 'origem', 'pedidos', 'quem', 'tel', 'tipo', 'vid']);
+});
+
+/* ---- melhorias a partir das conversas reais das vendedoras ---- */
+test('PV 370142 e PV_370142.pdf contam como pedido', () => {
+  assert.deepEqual(B.extrairPedidos('PV_370142.pdf').pedidos, ['370142']);
+  assert.deepEqual(B.extrairPedidos('pv 370143 e PV-370144').pedidos, ['370143', '370144']);
+  assert.deepEqual(B.extrairPedidos('Bom dia, tudo bem?').pedidos, []);
+});
+test('reconhece o assunto da mensagem (urgência, rastreio, cobrança, endereço, cancelar, estoque, substituto)', () => {
+  const d = B.detectarIntencoes;
+  assert.ok(d('Por favor enviar esse pedido hoje').includes('urgente'));
+  assert.ok(d('Coloca emergência').includes('urgente'));
+  assert.ok(d('velox sp prioriza para sair hoje pfv, pedido urgente').includes('urgente'));
+  assert.ok(d('a cliente está cobrando o rastreio').includes('rastreio'));
+  assert.ok(d('Conseguiu??').includes('cobranca'));
+  assert.ok(d('consegue enviar para outro endereço então?').includes('endereco'));
+  assert.ok(d('Pedido 369338 preciso cancelar').includes('cancelar'));
+  assert.ok(d('preciso de 80 peças, pode transferir pfv?').includes('estoque'));
+  assert.ok(d('o pedido anterior desse cliente foi errado').includes('substituto'));
+  assert.deepEqual(d('Bom dia, tudo bem?'), []);
+  assert.deepEqual(d('Obrigada'), []);
+});
+test('saudação acompanha o horário de São Paulo', () => {
+  const em = (h) => Date.UTC(2026, 11, 9, h + 3, 0, 0);
+  assert.equal(B.saudacaoDoDia(em(9)), 'Bom dia');
+  assert.equal(B.saudacaoDoDia(em(14)), 'Boa tarde');
+  assert.equal(B.saudacaoDoDia(em(20)), 'Boa noite');
+  assert.equal(B.saudacaoDaMensagem('Bom dia, pedido 123456', em(9)), 'Bom dia');
+  assert.equal(B.saudacaoDaMensagem('pedido 123456', em(9)), '');
+});
+test('resposta de pedido em andamento marca urgência e não promete troca de endereço, cancelamento ou estoque', () => {
+  const r = { achado: true, resumo: { nivel: 'andamento', texto: 'Em separação' }, etapas: [{ cod: 'sep', estado: 'atual', titulo: 'Em separação' }, { cod: 'conf', estado: 'pendente' }], situacaoAmiga: { titulo: 'Em separação' } };
+  const t = B.blocoPedido(r, '400001', { intencoes: ['urgente', 'endereco', 'cancelar', 'estoque'], fixacao: 'fixou' });
+  assert.match(t, /Vou pedir prioridade para este pedido\./);
+  assert.match(t, /Troca de endereço ou retirada precisa ser confirmada pela equipe/);
+  assert.match(t, /Cancelamento precisa ser confirmado pela equipe/);
+  assert.match(t, /Transferência ou falta de estoque/);
+  assert.doesNotMatch(t, /foi cancelado|endereço alterado|transferi/i);
+  const sem = B.blocoPedido(r, '400001', {});
+  assert.doesNotMatch(sem, /Troca de endereço/);
+});
+test('pedido já despachado: alteração vai para a expedição e rastreio mostra a transportadora', () => {
+  const r = { achado: true, resumo: { nivel: 'concluido', texto: 'Despachado' }, detalhes: { transportadora: 'Velox' } };
+  const t = B.blocoPedido(r, '400002', { intencoes: ['endereco', 'urgente'] });
+  assert.match(t, /Transportadora: Velox/);
+  assert.match(t, /já foi despachado; para alterações, fale com a expedição/);
+  assert.doesNotMatch(t, /Vou pedir prioridade/);
+});
+test('montarResposta aceita saudação e abertura sem ecoar o texto da vendedora', () => {
+  const t = B.montarResposta({ blocos: ['*Pedido 1234*\nx'], saudacao: 'Bom dia', abertura: B.TEXTOS.abertura, agora: Date.now() });
+  assert.ok(t.startsWith('Bom dia! Sobre o pedido que você consultou antes:'));
 });

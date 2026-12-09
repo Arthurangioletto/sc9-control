@@ -74,6 +74,7 @@ const RE_UNIDADE_DEPOIS = /^\s*(?:reais|real|r\$|%|kg|un\b|und\b|unid|pe[çc]as?
 // Devolve { pedidos: [até 5, sem repetir], excedeu: true se havia mais de 5, ignorados: quantidade de números que não pareciam pedido }.
 function extrairPedidos(bruto) {
   let t = String(bruto == null ? '' : bruto).slice(0, MAX_TEXTO);
+  t = t.replace(/(?<![\w])pv[\s_\-.]*(?=\d)/gi, 'pedido '); // "PV 370142", "PV_370142.pdf": o número do pedido de venda
   // telefones escritos com DDD entre parênteses ou com espaços não são pedidos
   t = t.replace(/(?:\+\d{2}\s?)?\(\d{2}\)\s?\d{4,5}[\s-]?\d{4}/g, (m) => ' '.repeat(m.length)).replace(/(?<!\d)\d{2}\s\d{5}[\s-]\d{4}(?!\d)/g, (m) => ' '.repeat(m.length));
   const re = /(?<![\w])\d+(?:[.\-]\d+)*(?![\w])/g;
@@ -102,6 +103,27 @@ function extrairPedidos(bruto) {
 
 const RE_AGRADECIMENTO = /\b(obrigad[oa]s?|brigad[oa]|valeu|vlw|agradec\w*|perfeito|show|ok|certo|beleza|blz|entendi|combinado|tá bom|ta bom)\b/i;
 const RE_SAUDACAO = /\b(oi+|ol[aá]|bom dia|boa tarde|boa noite|e a[ií]|opa|tudo bem|tudo certo|hello|hey)\b/i;
+
+/* O que a vendedora quer além de "como está o pedido": só reconhece o assunto e ajusta a resposta; nunca promete nada que dependa da equipe. */
+const RE_INT = {
+  urgente: /\b(?:urgen\w*|emerg[eê]nc\w*|prioriz\w*|prioridade|sem falta)\b|\b(?:sair|sai|saia|sa[ií]da|enviar|envia|enviado|entregar|entrega|despachar|despacha|mandar|manda|embarcar)\b(?:\W+\w+){0,4}?\W+(?:hoje|hj)\b/i,
+  rastreio: /\brastre\w*|\bonde est[aá]\b|\bcad[eê]\b|\bchegou\b/i,
+  cobranca: /\b(?:conseguiu|conseguiram|novidades?|posi[cç][aã]o|retorno|tem como|e a[ií]|j[aá] (?:saiu|foi)|saiu)\b/i,
+  endereco: /\b(?:endere[cç]o|outro local|retirad[ao]|retira|retirar)\b/i,
+  cancelar: /\bcancel\w*/i,
+  estoque: /\b(?:transfer\w*|estoque|saldo|lote)\b/i,
+  substituto: /\b(?:pedido anterior|foi errado|est[aá] errado|errad[oa]|substitu\w*|refaz\w*)\b/i
+};
+const INTENCOES = Object.freeze(Object.keys(RE_INT));
+function detectarIntencoes(t) {
+  const s = String(t == null ? '' : t).slice(0, MAX_TEXTO);
+  return INTENCOES.filter((k) => RE_INT[k].test(s));
+}
+function saudacaoDoDia(agora) {
+  const h = Number(new Date(agora || Date.now()).toLocaleTimeString('en-GB', { timeZone: FUSO, hour: '2-digit', hour12: false }).slice(0, 2));
+  return h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite';
+}
+const saudacaoDaMensagem = (t, agora) => (RE_SAUDACAO.test(String(t || '')) ? saudacaoDoDia(agora) : '');
 const tipoSemPedido = (t) => (RE_AGRADECIMENTO.test(t) ? 'agradecimento' : RE_SAUDACAO.test(t) ? 'saudacao' : 'sem_pedido');
 
 /* ---------------------------------------------------------------- textos padrão */
@@ -110,22 +132,35 @@ const TEXTOS = Object.freeze({
   semPedido: 'Para consultar um pedido, envie o número dele (por exemplo: pedido 123456). É possível consultar até ' + MAX_PEDIDOS + ' pedidos por mensagem.',
   saudacao: 'Olá! Para consultar um pedido, envie o número dele (por exemplo: pedido 123456). É possível consultar até ' + MAX_PEDIDOS + ' pedidos por mensagem.',
   agradecimento: 'Por nada. Se precisar consultar outro pedido, envie o número dele.',
-  midia: 'No momento, só é possível ler mensagens de texto. Envie o número do pedido por escrito.',
+  midia: 'Recebi seu arquivo, mas ainda não consigo ler imagem, PDF ou áudio. Envie o número do pedido por escrito (por exemplo: pedido 123456) que confirmo a situação na hora. Sua mensagem ficou registrada para a equipe.',
+  semNumero: 'Não encontrei nesta conversa o número do pedido. Envie o número (por exemplo: pedido 123456) que confirmo a situação.',
+  rastreioPendente: 'O rastreio só existe depois do despacho; quando sair, a transportadora aparece aqui.',
+  jaDespachado: 'Este pedido já foi despachado; para alterações, fale com a expedição.',
+  abertura: 'Sobre o pedido que você consultou antes:',
   limiteMensagens: 'Foram recebidas muitas mensagens em pouco tempo. Aguarde alguns minutos e envie novamente.',
   excesso: 'Foram consultados os primeiros ' + MAX_PEDIDOS + ' pedidos desta mensagem. Envie os demais em uma nova mensagem.',
   erro: 'Não foi possível consultar o pedido agora. Tente novamente em alguns minutos.',
-  semBase: 'A base do SC9 ainda não foi carregada. Fale com a logística.',
-  registrou: 'Registrei o acompanhamento deste pedido com a equipe.',
-  jaAcompanhado: 'Este pedido já está em acompanhamento com a equipe.',
-  jaHoje: 'O acompanhamento deste pedido já foi registrado hoje.',
+  semBase: 'Não consegui consultar agora. Tente novamente em alguns minutos ou fale com a logística.',
+  registrou: 'Vou pedir prioridade para este pedido.',
+  prioridadeDespacho: 'Vou pedir prioridade no despacho deste pedido.',
+  jaAcompanhado: 'Este pedido já está sendo acompanhado.',
+  jaHoje: 'Este pedido já está sendo acompanhado.',
   falhaFixar: 'Não foi possível registrar o acompanhamento agora. Tente novamente em instantes.'
 });
-const textoLimiteDia = (n) => 'O limite de ' + n + ' pedidos acompanhados por dia foi atingido; este pedido não foi incluído no acompanhamento da equipe. Fale com o responsável.';
-const textoListaCheia = 'O acompanhamento da equipe está com a lista completa; este pedido não foi incluído. Fale com o responsável.';
+const TEXTO_INTENCAO = Object.freeze({
+  endereco: 'Troca de endereço ou retirada precisa ser confirmada pela equipe: registrei a sua solicitação.',
+  cancelar: 'Cancelamento precisa ser confirmado pela equipe: registrei a sua solicitação.',
+  estoque: 'Transferência ou falta de estoque precisa ser confirmada pelo estoque: registrei a sua solicitação.',
+  substituto: 'Troca ou correção de pedido precisa ser confirmada pela equipe: registrei a sua solicitação.'
+});
+const textoLimiteDia = () => 'Já recebi vários pedidos seus hoje; a equipe vai olhar este com os demais.';
+const textoListaCheia = 'A equipe vai olhar este pedido com os demais.';
 
 /* ---------------------------------------------------------------- resposta de um pedido */
 const FALTA = { sep: 'separação', conf: 'conferência', fat: 'emissão da nota fiscal', saida: 'saída para a expedição', desp: 'despacho pela transportadora' };
 const lista = (a) => (a.length <= 1 ? a.join('') : a.slice(0, -1).join(', ') + ' e ' + a[a.length - 1]);
+// A vendedora recebe o andamento do processo, nunca a palavra "atraso" nem prazo estourado.
+const semAtraso = (s) => String(s == null ? '' : s).split(/(?<=[.!?])\s+/).filter((x) => x && !/atras|prazo|venc[ei]|fora do (?:prazo|sla)/i.test(x)).join(' ');
 const frase = (s) => { const t = texto(s, 400); return t && !/[.!?]$/.test(t) ? t + '.' : t; };
 
 /* r = resultado do rastreio da Central das vendedoras (rastreio.js, com a etapa). Devolve { linhas, concluido, encontrado, bloqueado, situacao }.
@@ -144,7 +179,7 @@ function blocoPedido(r, pedido, opc) {
   const o = opc || {}, L = ['*Pedido ' + pedido + '*'];
   if (!r || (!r.achado && !r.bloqueio)) {
     const base = o.baseEm ? ddmmhhmm(o.baseEm) : '';
-    L.push(base ? 'Não localizei esse pedido na base de ' + base + '; confirme o número.' : 'Não localizei esse pedido: ' + TEXTOS.semBase.charAt(0).toLowerCase() + TEXTOS.semBase.slice(1));
+    L.push(base ? 'Não localizei esse pedido; confirme o número.' : TEXTOS.semBase);
     return L.join('\n');
   }
   if (!r.achado) { // só está bloqueado no Protheus: a vendedora digitou o número, então pode saber (a lista de bloqueados nunca é enviada)
@@ -159,33 +194,38 @@ function blocoPedido(r, pedido, opc) {
   } else {
     const etapas = Array.isArray(r.etapas) ? r.etapas : [];
     const sit = r.situacaoAmiga || {};
-    L.push('Situação: ' + frase(r.resumo && r.resumo.texto));
+    L.push('Situação: ' + (frase(semAtraso(r.resumo && r.resumo.texto)) || 'Em andamento.'));
     L.push('Etapa atual: ' + texto(sit.titulo || (etapas.find((e) => e.estado === 'atual') || {}).titulo || 'em andamento', 60).replace(/^./, (c) => c.toLowerCase()) + '.');
     const falta = etapas.filter((e) => e.estado !== 'feita' && FALTA[e.cod]).map((e) => FALTA[e.cod]);
     if (falta.length) L.push('O que falta: ' + lista(falta) + '.');
     const desp = etapas.find((e) => e.cod === 'desp');
-    if (r.retirada && r.retirada.texto) L.push('Previsão: ' + frase(r.retirada.texto));
-    else if (r.resumo && r.resumo.nivel === 'pronto' && desp && desp.nota) L.push('Previsão: ' + frase(desp.nota));
-    if (r.riscoHoje && r.riscoHoje.texto) L.push('Atenção ao prazo de hoje: ' + frase(r.riscoHoje.texto));
+    if (r.retirada && r.retirada.texto && semAtraso(r.retirada.texto)) L.push('Previsão: ' + frase(semAtraso(r.retirada.texto)));
+    else if (r.resumo && r.resumo.nivel === 'pronto' && desp && desp.nota && semAtraso(desp.nota)) L.push('Previsão: ' + frase(semAtraso(desp.nota)));
     if (r.bloqueio) L.push('Parte do pedido está bloqueada. ' + (quemResolve(r.bloqueio) ? quemResolve(r.bloqueio) + ' ' : '') + 'O andamento acima é só das linhas liberadas.');
-    if (r.ocorrencia && !r.ocorrencia.resolvida && !/ocorr[êe]ncia/i.test((r.resumo && r.resumo.texto) || '')) L.push('Há uma ocorrência aberta na expedição para este pedido: a saída na coleta não é garantida. Confirme com a expedição.');
   }
-  if (o.fixacao === 'fixou') L.push(TEXTOS.registrou);
-  else if (o.fixacao === 'ja_fixado') L.push(TEXTOS.jaAcompanhado);
-  else if (o.fixacao === 'ja_hoje') L.push(TEXTOS.jaHoje);
-  else if (o.fixacao === 'limite') L.push(textoLimiteDia(o.limiteDia));
-  else if (o.fixacao === 'lista_cheia') L.push(textoListaCheia);
-  else if (o.fixacao === 'falha') L.push(TEXTOS.falhaFixar);
+  const ints = Array.isArray(o.intencoes) ? o.intencoes : [], achado = Boolean(r.achado || r.bloqueio), aberto = achado && !(r.resumo && r.resumo.nivel === 'concluido');
+  const pedidoAlteracao = ['endereco', 'cancelar', 'estoque', 'substituto'].filter((k) => ints.includes(k));
+  if (aberto) {
+    if (ints.includes('rastreio') && !ints.includes('urgente')) L.push(TEXTOS.rastreioPendente);
+    for (const k of pedidoAlteracao) L.push(TEXTO_INTENCAO[k]);
+  } else if (achado && pedidoAlteracao.length) L.push(TEXTOS.jaDespachado);
+  // Pedido ainda não desceu para a expedição: a vendedora ouve que vamos pedir prioridade (a fixação para a equipe acontece por trás, sem expor controle interno).
+  const desceu = Array.isArray(r.etapas) && r.etapas.some((e) => e.cod === 'saida' && e.estado === 'feita');
+  if (aberto && !desceu) L.push(TEXTOS.registrou);
+  else if (aberto && desceu && ints.includes('urgente')) L.push(TEXTOS.prioridadeDespacho);
+  else if (aberto && o.fixacao === 'ja_fixado') L.push(TEXTOS.jaAcompanhado);
   return L.join('\n');
 }
 
 /* Resposta completa: blocos dos pedidos + rodapé com a idade da base. Nunca ecoa o texto da vendedora (só os números já normalizados). */
-function montarResposta({ blocos, excedeu, baseEm, agora, algumEncontrado }) {
+function montarResposta({ blocos, excedeu, baseEm, agora, algumEncontrado, saudacao, abertura }) {
   const partes = blocos.slice();
+  const topo = [saudacao ? texto(saudacao, 20) + '!' : '', abertura ? texto(abertura, 120) : ''].filter(Boolean).join(' ');
+  if (topo) partes.unshift(topo);
   if (excedeu) partes.push(TEXTOS.excesso);
   if (baseEm && algumEncontrado) {
     const idade = (new Date(agora || Date.now()) - new Date(baseEm)) / 36e5;
-    partes.push('Base do SC9 atualizada em ' + ddmmhhmm(baseEm) + '.' + (idade > BASE_VELHA_H ? ' A base tem mais de ' + BASE_VELHA_H + ' horas; em caso de urgência, confirme com a logística.' : ''));
+    partes.push('Posição de ' + ddmmhhmm(baseEm) + '.' + (idade > BASE_VELHA_H ? ' Esta posição tem mais de ' + BASE_VELHA_H + ' horas; em caso de urgência, confirme com a logística.' : ''));
   }
   let t = partes.join('\n\n');
   if (t.length > MAX_RESPOSTA) t = t.slice(0, MAX_RESPOSTA - 1).replace(/\s+\S*$/, '') + '…';
@@ -293,7 +333,8 @@ function registrarInteracao(diaAntigo, { em, vid, quem, telefone, tipo, pedidos,
 }
 
 module.exports = {
-  ErroBot, FUSO, VERSAO_FORMATO, LIMITES_PADRAO, FAIXAS, MAX_PEDIDOS, MAX_TEXTO, MAX_RESPOSTA, MAX_VENDEDORAS, MAX_ALTERACOES, MAX_INTERACOES_DIA, MAX_FIXADOS_BOT, BASE_VELHA_H, TEXTOS,
+  ErroBot, FUSO, VERSAO_FORMATO, LIMITES_PADRAO, FAIXAS, MAX_PEDIDOS, MAX_TEXTO, MAX_RESPOSTA, MAX_VENDEDORAS, MAX_ALTERACOES, MAX_INTERACOES_DIA, MAX_FIXADOS_BOT, BASE_VELHA_H, TEXTOS, TEXTO_INTENCAO, INTENCOES,
+  detectarIntencoes, saudacaoDoDia, saudacaoDaMensagem,
   telefoneE164, chaveTelefone, mascararTelefone, horaDaMensagem, numeroDoPedido, extrairPedidos, tipoSemPedido,
   resumoDoPedido, blocoPedido, montarResposta, textoLimiteDia, decidirFixacao,
   novaConfig, normalizarConfig, limitesValidos, etagDe, aplicarAcao, acharVendedora, visaoVendedora,

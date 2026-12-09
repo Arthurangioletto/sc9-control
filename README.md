@@ -1118,6 +1118,8 @@ Filtrar pelos pedidos de cada vendedora (ponto de extensão acima); entender áu
 
 O arquivo de auditoria é um por dia (se o volume crescer, pode ser fatiado por hora). `server.js` estava com fim de linha LF (não CRLF); foi mantido LF para não gerar diferença no arquivo inteiro. `bundle.js` e o parser do SC9 não foram alterados.
 
+**Como o bot responde (a partir das conversas reais das vendedoras):** a resposta mostra só o andamento do processo (situação, etapa atual e o que falta), nunca a palavra "atraso", prazo estourado, limite diário nem controle interno. Pedido que ainda não desceu para a expedição recebe "Vou pedir prioridade para este pedido." (e é fixado para a equipe; com pedido de urgência, o item da Central sobe para urgente e a nota fixada recebe "URGENTE"). Reconhece "PV 370142" e "PV_370142.pdf", saudação por horário, e assuntos (urgência, rastreio, cobrança tipo "Conseguiu??", troca de endereço/retirada, cancelamento, estoque/transferência, pedido errado): cobrança sem número vale para o último pedido consultado (até 24 h); troca de endereço, cancelamento, estoque e pedido substituto nunca são prometidos, só registrados para a equipe. Imagem, PDF e áudio viram item na Central e o bot pede o número por escrito.
+
 ## Próximos passos
 
 Revisão de 01/12/2026 (telas das vendedoras e do painel em 390×844 e 1440×900, mais o que as revisões de segurança deixaram para depois). Nada aqui está feito, exceto as linhas marcadas com **Feito** (detalhes na subseção "Feito em 01/12/2026", no fim desta seção). Esforço: **P** (horas), **M** (1 a 2 dias), **G** (mais que isso). Risco é o de mexer.
