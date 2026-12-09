@@ -106,6 +106,16 @@ const sa = (t) => String(t == null ? '' : t).slice(0, 1000).normalize('NFD').rep
 const RE_SAUDACAO = /(?<![a-z])(?:oi+e?|ola|bom dia|boa tarde|boa noite|e ai|eai|opa|tudo bem|tudo certo|hello|hey|salve)(?![a-z])/;
 const RE_AGRADECE = /(?<![a-z])(?:obrigad[oa]s?|obrigadaa+|brigad[oa]|obg|valeu|vlw|agradec\w*|perfeito|otimo|show|beleza|blz|combinado|fechado)(?![a-z])/;
 const RE_CIENTE = /^(?:ok+|okay|certo|entendi|ta bom|ta|blz|beleza|sim|isso|\u{1F44D}|\u{1F64F})[\s.!]*$/u;
+// Resposta à pergunta "É sobre o pedido X?": só vale quando o bot acabou de perguntar (o servidor guarda a pergunta pendente).
+const PALAVRAS_SIM = new Set(['sim', 'ss', 's', 'isso', 'esse', 'essa', 'mesmo', 'mesma', 'e', 'eh', 'ai', 'uhum', 'aham', 'positivo', 'correto', 'exato', 'confirmo', 'confirmado', 'certo', 'claro', 'pode', 'ser', 'com', 'certeza', 'ok', 'ta', '\u{1F44D}']);
+const NUCLEO_SIM = new Set(['sim', 'ss', 's', 'isso', 'esse', 'essa', 'uhum', 'aham', 'positivo', 'correto', 'exato', 'confirmo', 'confirmado', 'certo', 'claro', 'ok', 'certeza', '\u{1F44D}']);
+function respostaConfirmacao(t) {
+  const w = sa(t).replace(/[.,!?;:()]+/g, ' ').trim().split(/\s+/).filter(Boolean);
+  if (!w.length || w.length > 5) return '';
+  if (w.every((x) => PALAVRAS_SIM.has(x)) && w.some((x) => NUCLEO_SIM.has(x))) return 'sim';
+  if (w.length <= 4 && ['nao', 'n', 'negativo', 'nope', 'outro', 'outra', 'errado'].includes(w[0])) return 'nao';
+  return '';
+}
 const RE_PEDE = /(?<![a-z])(?:mas|porem|preciso|precisa|precisamos|pode|quero|queria|ainda)(?![a-z])/;
 
 /* O que a vendedora quer além de "como está o pedido": só reconhece o assunto e ajusta a resposta; nunca promete o que depende da equipe. */
@@ -157,6 +167,7 @@ const TEXTOS = Object.freeze({
   semNumeroEstoque: 'Para anotar a transferência preciso de duas coisas: qual é o produto e quantas peças. Pode me mandar?',
   semNumeroSubstituto: 'Qual é o número do pedido que precisa de correção?',
   numeroDuvida: 'Vi um número aqui, mas não sei se é do pedido ou da nota. Qual é o número do pedido?',
+  confirmaNao: 'Sem problema! Me manda o número do pedido certo que eu olho para você.',
   naoLocalizeiEla: 'Me manda o número que você está procurando que eu busco aqui.',
   documento: 'Nota fiscal, boleto e segunda via a equipe resolve direto; fale com a logística.',
   humano: 'Para falar com a equipe, chame a logística direto; por aqui eu só olho o andamento dos pedidos.',
@@ -182,7 +193,7 @@ const TEXTOS = Object.freeze({
 });
 const TEXTO_INTENCAO = Object.freeze({
   endereco: 'Anotei o pedido de mudança de endereço; a equipe confirma se ainda dá.',
-  cancelar: 'Anotei o pedido de cancelamento; a equipe confirma se ainda dá tempo.',
+  cancelar: 'Certo, vou solicitar o cancelamento. A equipe confirma se ainda dá tempo.',
   estoque: 'Anotei sua solicitação de estoque; o time de estoque confirma se tem como.',
   substituto: 'Anotei que esse pedido precisa de correção; a equipe vê como resolver.'
 });
@@ -274,7 +285,7 @@ function blocoPedido(r, pedido, opc) {
   const desceu = Array.isArray(r.etapas) && r.etapas.some((e) => e.cod === 'saida' && e.estado === 'feita');
   if (aberto && !desceu && !outraUnidade && !ints.includes('cancelar')) L.push(totalBloq ? TEXTOS.prioridadeBloqueio : ints.includes('urgente') ? TEXTOS.registrouUrgente : TEXTOS.registrou);
   else if (aberto && desceu && ints.includes('urgente') && !ints.includes('cancelar')) L.push(TEXTOS.prioridadeDespacho);
-  else if (aberto && o.fixacao === 'ja_fixado') L.push(TEXTOS.jaAcompanhado);
+  else if (aberto && o.fixacao === 'ja_fixado' && !ints.includes('cancelar')) L.push(TEXTOS.jaAcompanhado);
   return L.join('\n');
 }
 
@@ -416,7 +427,7 @@ function registrarInteracao(diaAntigo, { em, vid, quem, telefone, tipo, pedidos,
 
 module.exports = {
   ErroBot, FUSO, VERSAO_FORMATO, LIMITES_PADRAO, FAIXAS, MAX_PEDIDOS, MAX_TEXTO, MAX_RESPOSTA, MAX_VENDEDORAS, MAX_ALTERACOES, MAX_INTERACOES_DIA, MAX_FIXADOS_BOT, BASE_VELHA_H, TEXTOS, TEXTO_INTENCAO, INTENCOES,
-  detectarIntencoes, saudacaoDoDia, saudacaoDaMensagem, textoSaudacao, textoAbertura, textoConfirmaPedido, perguntaSemPedido,
+  detectarIntencoes, saudacaoDoDia, saudacaoDaMensagem, textoSaudacao, textoAbertura, textoConfirmaPedido, respostaConfirmacao, perguntaSemPedido,
   telefoneE164, chaveTelefone, mascararTelefone, horaDaMensagem, numeroDoPedido, extrairPedidos, tipoSemPedido,
   resumoDoPedido, blocoPedido, montarResposta, textoLimiteDia, decidirFixacao,
   novaConfig, normalizarConfig, limitesValidos, etagDe, aplicarAcao, cadastrarAutomatico, MAX_AUTO_DIA, acharVendedora, visaoVendedora,

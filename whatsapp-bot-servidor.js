@@ -11,6 +11,8 @@ const Fixados = require('./pedidos-fixados-store.js');
 
 const OBJ_CFG = 'whatsapp-bot-config.json';
 const OBJ_FIXADOS = 'pedidos-fixados.json';
+const OBJ_CONFIRMACOES = 'whatsapp-bot-confirmacoes.json';
+const VALIDADE_CONFIRMACAO_MS = 30 * 60e3;
 const arquivoDoDia = (dia) => 'whatsapp-bot-' + dia + '.json';
 const VERSAO_API_PADRAO = 'v26.0'; // versão do Graph API usada nos exemplos da documentação oficial da Meta (consultada em 12/2026)
 const LIMITE_CORPO_WEBHOOK = 512 * 1024;
@@ -52,6 +54,7 @@ module.exports = function criar(d) {
   const vistos = new Map();             // message id -> quando (idempotência em memória; o registro do dia guarda os ids no armazenamento)
   const limites = new Map();            // chave do telefone -> { inicio, n, avisou }
   const ultimos = new Map();            // chave do telefone -> { pedidos, em }: o último pedido que a vendedora consultou (para "Conseguiu??" sem número)
+  const confirmacoes = new Map();       // chave do telefone -> { pedidos, intencoes, em }: pergunta "é sobre o pedido X?" aguardando o sim/não (também gravada no armazenamento, porque a instância gratuita dorme e perde a memória)
   const desconhecidos = new Map();      // chave do telefone -> dia em que já recebeu a resposta padrão (uma por dia)
   const estadoEnvio = { ultimo: null };  // { em, ok, status } do último envio real (só em memória)
   const limiteAdmin = new Map();
@@ -74,6 +77,23 @@ module.exports = function criar(d) {
     if (r.n <= cfg.limites.mensagensPorJanela) return 'ok';
     if (!r.avisou) { r.avisou = true; return 'primeiro_excesso'; }
     return 'excesso';
+  };
+
+  /* ---------- pergunta de confirmação pendente (sim/não) ---------- */
+  const confirmacoesGravar = async (chave, valor) => {
+    try {
+      await d.comFila('whatsapp-bot-confirmacoes', async () => {
+        const agora = agoraMs(), atual = (await d.objLoadParaGravar(OBJ_CONFIRMACOES)) || {}, itens = {};
+        for (const [k, v] of Object.entries(atual.itens || {})) if (v && agora - v.em < VALIDADE_CONFIRMACAO_MS && k !== chave) itens[k] = v;
+        if (valor) itens[chave] = valor;
+        await d.objSave(OBJ_CONFIRMACOES, { itens });
+      });
+    } catch (e) { console.error('Bot de WhatsApp: falha ao gravar a confirmação pendente:', e && e.message); }
+  };
+  const confirmacaoPendente = async (chave, agora) => {
+    let c = confirmacoes.get(chave);
+    if (!c) { try { const a = await d.objLoad(OBJ_CONFIRMACOES).catch(() => null); c = a && a.itens && a.itens[chave]; } catch { c = null; } }
+    return c && agora - c.em < VALIDADE_CONFIRMACAO_MS && Array.isArray(c.pedidos) && c.pedidos.length ? c : null;
   };
 
   /* ---------- núcleo: uma mensagem entra (de QUALQUER fonte), o item entra na Central e uma resposta sugerida sai ---------- */
@@ -118,17 +138,30 @@ module.exports = function criar(d) {
     else {
       pedidos = x.pedidos; excedeu = x.excedeu;
       intencoes = B.detectarIntencoes(textoMsg);
-      const classe = B.tipoSemPedido(textoMsg);
+      let classe = B.tipoSemPedido(textoMsg), confirmouPedido = false, negouPedido = false;
+      if (real && pedidos.length && confirmacoes.has(chave)) { confirmacoes.delete(chave); await confirmacoesGravar(chave, null); } // mandou o número: a pergunta pendente perde o sentido
+      if (real && !pedidos.length) { // resposta ("sim", "isso mesmo", "não é esse") à pergunta "é sobre o pedido X?": sempre tem retorno
+        const sn = B.respostaConfirmacao(textoMsg);
+        const pend = sn ? await confirmacaoPendente(chave, agora) : null;
+        if (pend && sn === 'sim') { pedidos = pend.pedidos.slice(0, B.MAX_PEDIDOS); intencoes = pend.intencoes.slice(); confirmouPedido = true; }
+        else if (pend && sn === 'nao') negouPedido = true;
+        if (pend) { confirmacoes.delete(chave); await confirmacoesGravar(chave, null); }
+      }
       const leitura = ['cobranca', 'rastreio', 'urgente'].some((k) => intencoes.includes(k)), alteracao = ['endereco', 'cancelar', 'estoque', 'substituto'].some((k) => intencoes.includes(k));
       let confirmar = null;
-      if (!pedidos.length && (leitura || alteracao)) { // "Conseguiu??", "coloca emergência": só consulta vale para o último pedido (até 2 h); alterar algo exige confirmar o pedido
+      if (negouPedido) { tipo = 'sem_pedido'; resposta = B.TEXTOS.confirmaNao; }
+      else if (!pedidos.length && (leitura || alteracao)) { // "Conseguiu??", "coloca emergência": só consulta vale para o último pedido (até 2 h); alterar algo exige confirmar o pedido
         const u = ultimos.get(chave);
         const recente = u && agora - u.em < 2 * 36e5 && !/n[aã]o (?:localizei|achei|encontr)/i.test(textoMsg);
         if (recente && !alteracao) { pedidos = u.pedidos.slice(0, B.MAX_PEDIDOS); reaproveitou = true; }
-        else if (recente) confirmar = B.textoConfirmaPedido(u.pedidos.slice(0, B.MAX_PEDIDOS));
+        else if (recente) {
+          confirmar = B.textoConfirmaPedido(u.pedidos.slice(0, B.MAX_PEDIDOS));
+          if (real) { const pend = { pedidos: u.pedidos.slice(0, B.MAX_PEDIDOS), intencoes: intencoes.slice(), em: agora }; if (confirmacoes.size > 5000) confirmacoes.clear(); confirmacoes.set(chave, pend); await confirmacoesGravar(chave, pend); }
+        }
         else if (/n[aã]o (?:localizei|achei|encontr)/i.test(textoMsg)) confirmar = B.TEXTOS.naoLocalizeiEla;
       }
-      if (!pedidos.length) {
+      if (negouPedido) { /* resposta já definida acima */ }
+      else if (!pedidos.length) {
         tipo = classe;
         if (confirmar) resposta = confirmar;
         else if (classe === 'ciente') resposta = '';
@@ -174,7 +207,7 @@ module.exports = function criar(d) {
     const decisoes = resultados.map((x) => ({ pedido: x.pedido, situacao: x.resumo ? x.resumo.situacao : 'erro', fixacao: !x.resumo ? 'nenhuma' : !x.resumo.encontrado ? 'nao_encontrado' : x.resumo.concluido ? 'concluido' : 'nenhuma' }));
     const fixados = [], fixaria = []; let gravouLog = false, item = null, saiu = '';
     const trabalho = async () => {
-      const candidatos = intencoes.includes('cancelar') ? [] : resultados.filter((x) => x.resumo && x.resumo.encontrado && !x.resumo.concluido); // cancelamento não vira acompanhamento
+      const candidatos = resultados.filter((x) => x.resumo && x.resumo.encontrado && !x.resumo.concluido); // todo pedido em aberto citado é fixado (cancelamento também: a equipe precisa ver)
       const dia = fixar || gravarLog ? B.normalizarDia(await d.objLoadParaGravar(arquivoDoDia(hoje)), hoje) : await diaLer(hoje);
       if (real && chaveMsg && await idJaGravado(dia, chaveMsg, hoje, agora)) return 'duplicada';
       if (candidatos.length) {
@@ -184,10 +217,16 @@ module.exports = function criar(d) {
             const dec = B.decidirFixacao({ resumo: x.resumo, pedido: x.pedido, itensFixados: atuais, dia: diaTemp, vid: v.id, limites: cfg.limites });
             const alvo = decisoes.find((y) => y.pedido === x.pedido);
             alvo.fixacao = dec.motivo;
-            if (!dec.fixa) continue;
+            if (!dec.fixa) { // já fixado (por ela mesma, por outra pessoa ou ontem): se agora é cancelamento, a observação do pedido passa a dizer isso
+              if (fixar && intencoes.includes('cancelar') && ['ja_fixado', 'ja_hoje'].includes(dec.motivo)) {
+                const marcado = atuais.map((i) => (i.pedido === x.pedido && !/CANCELAR/.test(i.nota || '') ? Object.assign({}, i, { nota: ('CANCELAR · Solicitado por ' + v.nome + ' via WhatsApp' + (i.nota ? ' · ' + i.nota : '')).slice(0, 120) }) : i));
+                if (marcado.some((i, n) => i !== atuais[n])) { atuais = marcado; mudou = true; }
+              }
+              continue;
+            }
             fixaria.push(x.pedido);
             if (!fixar) { atuais = atuais.concat([{ pedido: x.pedido }]); diaTemp = Object.assign({}, diaTemp, { fixacoes: diaTemp.fixacoes.concat([{ vid: v.id, pedido: x.pedido }]) }); continue; } // simulação: conta como se tivesse fixado (limite do dia e repetidos na mesma mensagem)
-            const res = Fixados.fixarDeOrigem(atuais, { pedido: x.pedido, nota: 'Via WhatsApp: ' + v.nome + (intencoes.includes('urgente') ? ' · URGENTE' : ''), por: 'WhatsApp · ' + v.nome, origem: 'whatsapp', vid: v.id }, agora, B.MAX_FIXADOS_BOT);
+            const res = Fixados.fixarDeOrigem(atuais, { pedido: x.pedido, nota: (intencoes.includes('cancelar') ? 'CANCELAR · ' : intencoes.includes('urgente') ? 'URGENTE · ' : '') + 'Solicitado por ' + v.nome + ' via WhatsApp', por: 'WhatsApp · ' + v.nome, origem: 'whatsapp', vid: v.id }, agora, B.MAX_FIXADOS_BOT);
             if (res.fixou) { atuais = res.itens; mudou = true; fixados.push(x.pedido); diaTemp = Object.assign({}, diaTemp, { fixacoes: diaTemp.fixacoes.concat([{ vid: v.id, pedido: x.pedido }]) }); } else alvo.fixacao = res.motivo === 'lista_cheia' ? 'lista_cheia' : 'ja_fixado';
           }
           return { itens: atuais, mudou };

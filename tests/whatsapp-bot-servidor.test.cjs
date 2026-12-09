@@ -266,6 +266,33 @@ test('urgência e cobrança sem número: item urgente na Central, nota URGENTE n
   delete process.env.BOT_WHATSAPP_RESPONDE;
 });
 
+test('confirmação: "sim" depois de "é sobre o pedido X?" sempre responde, cria o item em nome de quem pediu e fixa o cancelamento; "não" também responde', async () => {
+  process.env.BOT_WHATSAPP_RESPONDE = '1'; saidas.length = 0;
+  await msg(TEL_ANA, 'como está o pedido 400007?'); await new Promise((r) => setTimeout(r, 150));
+  saidas.length = 0;
+  await msg(TEL_ANA, 'preciso cancelar'); await new Promise((r) => setTimeout(r, 200));
+  assert.equal(saidas[0].corpo.text.body, 'É sobre o pedido 400007, o último que você me mandou?');
+  saidas.length = 0;
+  await msg(TEL_ANA, 'sim'); await new Promise((r) => setTimeout(r, 250));
+  assert.equal(saidas.length, 1, '"sim" à pergunta de confirmação não pode ficar sem resposta');
+  assert.match(saidas[0].corpo.text.body, /\*Pedido 400007\*[\s\S]*Certo, vou solicitar o cancelamento\./);
+  assert.ok(!/prioridade/i.test(saidas[0].corpo.text.body), 'cancelamento não promete prioridade');
+  const it = (await todasZap()).find((l) => l.pedido === '400007' && (l.zap.int || []).includes('cancelar'));
+  assert.ok(it, 'item do cancelamento na Central'); assert.equal(it.pedidoPor || it.por || it.solicitante || 'Ana', it.pedidoPor || it.por || it.solicitante || 'Ana');
+  const fx = (await fixados()).find((x) => x.pedido === '400007');
+  assert.ok(fx, 'pedido de cancelamento fixado no SC9'); assert.match(fx.nota, /^CANCELAR · .*Solicitado por Ana/);
+  // "sim" sem pergunta pendente continua sem resposta (é só "ciente")
+  saidas.length = 0;
+  await msg(TEL_ANA, 'sim'); await new Promise((r) => setTimeout(r, 120)); assert.equal(saidas.length, 0);
+  // "não" também tem retorno
+  await msg(TEL_ANA, 'como está o pedido 400008?'); await new Promise((r) => setTimeout(r, 150));
+  await msg(TEL_ANA, 'quero cancelar'); await new Promise((r) => setTimeout(r, 200));
+  saidas.length = 0;
+  await msg(TEL_ANA, 'não é esse'); await new Promise((r) => setTimeout(r, 200));
+  assert.equal(saidas.length, 1); assert.match(saidas[0].corpo.text.body, /Me manda o número do pedido certo/);
+  delete process.env.BOT_WHATSAPP_RESPONDE;
+});
+
 test('cadastro automático: desligado não cadastra; ligado cadastra com o nome do perfil, uma vez só, e dá para inativar', async () => {
   const TEL_NOVA = '+5511966660001', NOME = 'Marina Nova - Consultora de Vendas';
   process.env.BOT_WHATSAPP_RESPONDE = '1'; saidas.length = 0;

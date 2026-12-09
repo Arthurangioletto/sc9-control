@@ -188,14 +188,14 @@ test('resposta de pedido em andamento marca urgência e não promete troca de en
   assert.doesNotMatch(t, /prioridade/, 'com cancelamento junto não promete prioridade');
   assert.match(B.blocoPedido(r, '400001', { intencoes: ['urgente'] }), /Entendi a urgência: vou pedir prioridade\./);
   assert.match(t, /Anotei o pedido de mudança de endereço; a equipe confirma se ainda dá\./);
-  assert.match(t, /Anotei o pedido de cancelamento; a equipe confirma se ainda dá tempo\./);
+  assert.match(t, /Certo, vou solicitar o cancelamento\. A equipe confirma se ainda dá tempo\./);
   assert.match(t, /Anotei sua solicitação de estoque/);
   assert.doesNotMatch(t, /foi cancelado|endereço alterado|transferi/i);
   const sem = B.blocoPedido(r, '400001', {});
   assert.doesNotMatch(sem, /mudança de endereço/);
   // cancelar: nunca "vou pedir prioridade" na mesma resposta
   const canc = B.blocoPedido(r, '400001', { intencoes: ['cancelar', 'urgente'] });
-  assert.doesNotMatch(canc, /prioridade/); assert.match(canc, /Anotei o pedido de cancelamento/);
+  assert.doesNotMatch(canc, /prioridade/); assert.match(canc, /vou solicitar o cancelamento/);
 });
 test('pedido já despachado: alteração vai para a expedição e rastreio mostra a transportadora', () => {
   const r = { achado: true, resumo: { nivel: 'concluido', texto: 'Despachado' }, detalhes: { transportadora: 'Velox' } };
@@ -243,4 +243,10 @@ test('detectores: acento, "ok pode cancelar", negação e perguntas por assunto'
 test('textos: nada de atraso, prazo, limite interno nem jargão', () => {
   const todos = Object.values(B.TEXTOS).concat(Object.values(B.TEXTO_INTENCAO || {})).join('\n');
   assert.doesNotMatch(todos, /atras|prazo|Protheus|SC9|10 horas|até 5 pedidos|código \d/i);
+});
+
+test('respostaConfirmacao: sim/não à pergunta "é sobre o pedido X?"', () => {
+  for (const t of ['sim', 'Sim!', 'isso', 'isso mesmo', 'é esse mesmo', 'esse mesmo', 'sim, é esse', 'confirmo', 'ss', 'uhum', '👍']) assert.equal(B.respostaConfirmacao(t), 'sim', t);
+  for (const t of ['não', 'nao é esse', 'outro pedido', 'negativo']) assert.equal(B.respostaConfirmacao(t), 'nao', t);
+  for (const t of ['preciso cancelar o pedido 400013 por favor', 'pode cancelar', 'qual o status?', '']) assert.equal(B.respostaConfirmacao(t), '', t);
 });
