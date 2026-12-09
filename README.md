@@ -214,6 +214,7 @@ sc9-control/
 - **Recorte dos dados:** os indicadores refletem os arquivos disponíveis, os filtros e as regras de cada tela.
 - **Produtividade:** intervalos entre registros não comprovam ociosidade, jornada ou capacidade disponível.
 - **Estoque:** saldos iguais em importações sucessivas não comprovam ausência de movimentação.
+- **Colunas do SC9 (export com título e cabeçalho na linha 3):** as colunas são localizadas pelo NOME do cabeçalho (Pedido, Produto, Qt Liberada, DT Liberacao, Nota Fiscal, Bloq.Credito, Bloq.Estoque, Armazem, Separador(a), Conferente…). O leitor procura o cabeçalho nas 10 primeiras linhas; antes só olhava a 1ª e caía no layout posicional do export de 102 colunas, o que fazia um export mais curto (75 colunas) responder "Nenhum pedido válido". Para exports de 102 colunas o resultado é idêntico ao anterior (conferido carregando o SC9 anterior de 102 colunas nas duas versões: painel idêntico).
 - **Dependências externas:** bloqueios aos CDNs podem impedir o carregamento da interface.
 - **Alterações por nota:** o registro de complemento não cria nem altera um pedido no Protheus.
 - **Licença:** o repositório não informa uma licença de uso; consulte os responsáveis antes de reutilizar ou distribuir o código.
