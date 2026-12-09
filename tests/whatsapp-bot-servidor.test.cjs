@@ -335,6 +335,25 @@ test('/ingest: token em tempo constante, idempotência por id, texto livre, fixa
   assert.equal(f.status, 403, 'sem o cabeçalho da tela a colagem é recusada (CSRF)');
 });
 
+test('/ingest (conector): legenda e nome do arquivo valem como texto; "respondida" encerra o item só com o token do conector', async () => {
+  const H = { 'X-Ingest-Token': INGEST };
+  // PDF com o número no nome do arquivo: lido como no webhook oficial (não vira "mídia sem número")
+  const pdf = await S.call('/api/whatsapp/ingest', { id: 'ext-pdf-1', telefone: TEL_VERA, tipo: 'document', texto: 'PV_400010.pdf' }, { headers: H });
+  assert.equal(pdf.status, 200, pdf.texto); assert.deepEqual(pdf.data.pedidos, ['400010']); assert.notEqual(pdf.data.tipo, 'midia');
+  // imagem sem legenda: continua pedindo o número
+  const img = await S.call('/api/whatsapp/ingest', { id: 'ext-img-1', telefone: TEL_VERA, tipo: 'image', texto: '' }, { headers: H });
+  assert.equal(img.status, 200); assert.equal(img.data.tipo, 'midia'); assert.deepEqual(img.data.pedidos, []);
+  // "respondida": o item entra como recebido e fica concluído depois do aviso do conector
+  const novo = await S.call('/api/whatsapp/ingest', { id: 'ext-resp-1', telefone: TEL_VERA, texto: 'cadê o 400014?' }, { headers: H });
+  assert.equal(novo.status, 200); const itemId = novo.data.item && novo.data.item.id; assert.ok(itemId);
+  assert.notEqual((await todasZap()).find((l) => l.id === itemId).status, 'concluida');
+  assert.equal((await S.call('/api/whatsapp/ingest', { acao: 'respondida', id: 'ext-resp-1', item: itemId }, { cookie: S.admin })).status, 403, 'a colagem do administrador não usa esta ação');
+  assert.equal((await S.call('/api/whatsapp/ingest', { acao: 'respondida', id: 'ext-resp-1', item: itemId }, { headers: { 'X-Ingest-Token': 'errado' } })).status, 401);
+  assert.equal((await S.call('/api/whatsapp/ingest', { acao: 'respondida', id: 'ext-resp-1', item: '../x y' }, { headers: H })).status, 400);
+  assert.equal((await S.call('/api/whatsapp/ingest', { acao: 'respondida', id: 'ext-resp-1', item: itemId }, { headers: H })).status, 200);
+  const it = (await todasZap()).find((l) => l.id === itemId); assert.equal(it.status, 'concluida'); assert.match(it.resposta, /conector/);
+});
+
 test('simulador: mostra a resposta exata, NÃO fixa por padrão, cria item de teste encerrado ("Simulação") e a fixação real é opcional', async () => {
   const fx0 = (await fixados()).length, itens0 = (await todasZap()).length;
   let r = await S.call('/api/whatsapp/simular', { telefone: TEL_VERA, mensagem: 'pedido 400003 e 400001' }, { cookie: S.admin });
