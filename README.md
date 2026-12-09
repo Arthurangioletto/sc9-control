@@ -1083,7 +1083,7 @@ O bot trata cada mensagem recebida como se fosse a própria vendedora: lê os n�
 ### Três formas de alimentar a Central
 
 1. **Webhook oficial da Meta** (`GET/POST /api/whatsapp/webhook`). POST sem assinatura válida: 401. Responde 200 rápido e processa em segundo plano; idempotente pelo id da mensagem (a Meta reenvia por até 7 dias). Só mensagens de texto são tratadas (áudio e imagem pedem texto); status de entrega e mensagens de outro número da conta são ignorados.
-2. **Conector local com o WhatsApp Web já logado** (`POST /api/whatsapp/ingest`). O conector **não faz parte desta entrega**: só o contrato. Cabeçalho `X-Ingest-Token` (ou `Authorization: Bearer`), corpo `{id, telefone, texto, hora, tipo}`, idempotente pelo `id`. Nunca dispara envio pela Meta.
+2. **Conector local com o WhatsApp Web já logado** (`POST /api/whatsapp/ingest`). O conector agora existe em `conector-whatsapp/` (seção "Conector de WhatsApp (QR code)" abaixo); o contrato que ele usa é este. Cabeçalho `X-Ingest-Token` (ou `Authorization: Bearer`), corpo `{id, telefone, texto, hora, tipo}`, idempotente pelo `id`. Nunca dispara envio pela Meta.
 
    ```bash
    curl -X POST "$URL/api/whatsapp/ingest" \
@@ -1106,6 +1106,46 @@ O **simulador** (mesma tela) mostra a resposta exata e se fixaria, **sem enviar 
 4. No app Meta, configurar o webhook com a URL `https://<endereço do sistema>/api/whatsapp/webhook` e o mesmo token de verificação, e **assinar o campo `messages`**.
 5. Só se quiser resposta automática: definir `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_ID` e `BOT_WHATSAPP_RESPONDE=1`. A resposta de texto só vale dentro da janela de 24 horas após a mensagem da vendedora (sem modelos de mensagem).
 6. A página mostra, sem expor valores, quais variáveis estão configuradas e se cada entrada está pronta.
+
+### Conector de WhatsApp (QR code) — `conector-whatsapp/`
+
+Programa **separado** do servidor do SC9 (o servidor continua sem nenhuma dependência). Entra no WhatsApp Business do número real como **aparelho vinculado** (igual ao WhatsApp Web), entrega cada mensagem recebida ao SC9 (`POST /api/whatsapp/ingest`) e, no modo "responde", envia de volta a resposta que o motor do SC9 montou. O app do celular continua funcionando junto e nada é apagado. Usa o Baileys `7.2.0` (versão fixa).
+
+**Aviso de risco.** Bibliotecas não oficiais **violam os Termos do WhatsApp** e podem levar ao bloqueio do número (e um número bloqueado não volta). O conector foi feito para reduzir esse risco, não para eliminá-lo. Por isso:
+
+| Proteção | Como funciona |
+| --- | --- |
+| **Modo sombra (padrão)** | `MODO=sombra`: lê as mensagens e registra tudo na Central (item "Via WhatsApp" com a resposta sugerida, fixação), mas **não envia nada** ao WhatsApp, nem "digitando". Só com `MODO=responde` ele responde. Comece em sombra por alguns dias. |
+| **Só responde** | Nunca inicia conversa, nunca envia em massa, nunca manda mídia ou link. Ignora grupos, status, canais, listas de transmissão, reações e o que o próprio celular enviou. Histórico sincronizado nunca é respondido. |
+| **Só cadastradas** | Quem o SC9 não reconhece como vendedora cadastrada **não recebe resposta** (`RESPONDER_DESCONHECIDOS=1` muda isso). |
+| **Ritmo humano** | Espera 2,5 a 7,5 s, mostra "digitando…" proporcional ao tamanho do texto e nunca envia duas mensagens com menos de 6 s de intervalo (no número todo). |
+| **Tetos por dia** | `LIMITE_ENVIOS_DIA` (padrão 250) e `LIMITE_ENVIOS_CONTATO_DIA` (padrão 40). Estourou: para de responder e a mensagem fica na fila para o dia seguinte. |
+| **Para em vez de insistir** | Se o WhatsApp desconectar o aparelho (401), recusar (403), outra instância assumir (440) ou a versão for incompatível (411), o conector **para** e avisa no log; não reconecta sozinho. Outras quedas: espera crescente (5 s até 5 min) e para depois de 12 falhas seguidas. Uma instância só (trava em arquivo). |
+| **Dados mínimos no log** | Nunca registra o texto das mensagens nem o telefone inteiro (só os 4 últimos dígitos). |
+
+**Horário comercial** (padrão segunda a sexta, 08:00 às 17:30, America/Sao_Paulo; `HORARIO_INICIO`, `HORARIO_FIM`, `HORARIO_DIAS` e `FERIADOS=AAAA-MM-DD,…`): fora do horário o conector **guarda** a mensagem numa fila em disco (sem chamar o SC9), manda **uma** mensagem de ausência por contato por janela fechada (o fim de semana inteiro é uma janela; só para quem já foi reconhecido como cadastrado; `AUSENCIA_PARA_TODOS=1` avisa qualquer um) e, ao abrir, responde a fila **em ordem**, com o mesmo ritmo. O texto padrão da ausência não promete prazo nem fala em atraso (`AUSENCIA_TEXTO` troca; `AUSENCIA_ATIVA=0` desliga). **Não deixe a mensagem de ausência do próprio app ligada junto**: o cliente receberia duas. Mensagens com mais de 72 h (`IDADE_MAXIMA_HORAS`) são ignoradas.
+
+**Variáveis do conector** (valores só no ambiente, nunca no código):
+
+| Variável | Para quê |
+| --- | --- |
+| `SC9_URL`, `WHATSAPP_INGEST_TOKEN` | Endereço do SC9 e o **mesmo** token do servidor (`WHATSAPP_INGEST_TOKEN`). O servidor também precisa de `BOT_WHATSAPP_ATIVO=1`. |
+| `SESSAO_DIR` | Pasta da sessão do WhatsApp, da fila e do estado (padrão `./sessao`). **Precisa ser disco persistente**; sem ele cada deploy pede o QR de novo. |
+| `MODO` | `sombra` (padrão) ou `responde`. |
+| `PAREAMENTO_TELEFONE` | Opcional: só dígitos com o DDI (ex.: `5511999999999`, o número do WhatsApp Business). Em vez do QR, o log mostra um **código de 8 caracteres** para digitar no celular. |
+| `AUSENCIA_ATIVA`, `AUSENCIA_TEXTO`, `AUSENCIA_PARA_TODOS`, `RESPONDER_DESCONHECIDOS`, `HORARIO_*`, `FERIADOS`, `LIMITE_*`, `IDADE_MAXIMA_HORAS` | Ajustes descritos acima. |
+
+**Como colocar no ar (Render, serviço novo do tipo *Background Worker*):**
+1. Repositório: o mesmo; *Root Directory* `conector-whatsapp`; *Build Command* `npm ci`; *Start Command* `node conector.js`; variável `NODE_VERSION=22`.
+2. Adicione um **Disk** (1 GB basta) montado em `/var/data` e defina `SESSAO_DIR=/var/data/sessao`.
+3. No **servidor do SC9** confirme `BOT_WHATSAPP_ATIVO=1` e `WHATSAPP_INGEST_TOKEN`; no worker defina `SC9_URL`, o mesmo `WHATSAPP_INGEST_TOKEN` e, para o pareamento por código, `PAREAMENTO_TELEFONE`. Deixe `MODO` sem definir (sombra).
+4. Primeira vez: abra os **Logs** do worker. Aparece o QR (ou o código de pareamento). No celular: WhatsApp Business → Configurações → Aparelhos conectados → Conectar um aparelho. Quando o log disser "Conectado ao WhatsApp", mande uma mensagem de teste de um número cadastrado e confira o item na Central.
+5. Depois de alguns dias em sombra (a equipe responde copiando a resposta sugerida, como hoje), troque para `MODO=responde`.
+6. Para parar de vez: remova o aparelho em Aparelhos conectados no celular e suspenda o worker.
+
+Também roda em qualquer computador com Node 20+: `cd conector-whatsapp && npm ci && SC9_URL=… WHATSAPP_INGEST_TOKEN=… node conector.js`. Os testes das regras (horário, fila, tetos, reconexão, ausência, leitura das mensagens) ficam em `tests/conector-whatsapp.test.cjs` e rodam sem WhatsApp e sem instalar o Baileys.
+
+**Mudanças no servidor para o conector** (aditivas): `/api/whatsapp/ingest` passou a ler a legenda e o nome do arquivo também para imagem, PDF e vídeo (como o webhook oficial) e aceita `{"acao":"respondida","id":"…","item":"…"}` (só com o token do conector) para encerrar o item da Central depois que a resposta realmente saiu.
 
 ### Limites e proteções
 

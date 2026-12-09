@@ -1,0 +1,134 @@
+/* Conector do bot de WhatsApp: orquestração (o "o que fazer com cada mensagem"), SEM Baileys e SEM rede própria.
+ * Tudo que toca o mundo de fora entra por injeção (sc9, enviar, presenca, armazem, agora, rnd, esperar, log), então os testes usam falsos.
+ *
+ * Regras (as de proteção do número primeiro):
+ *  - SÓ RESPONDE a quem escreveu. Nunca inicia conversa, nunca manda em massa, nunca envia mídia ou link.
+ *  - Em MODO "sombra" (o padrão) lê, entrega ao SC9 (a Central recebe o item e a resposta sugerida) e NÃO envia nada ao WhatsApp.
+ *  - Ritmo lento e variável: espera antes de responder, "digitando…" proporcional ao texto, no mínimo 6 s entre quaisquer duas mensagens enviadas.
+ *  - Tetos por dia (total e por contato). Estourou: para de responder até o dia seguinte (a mensagem fica na fila).
+ *  - Quem o SC9 não reconhece como cadastrado NÃO recebe resposta (a não ser que RESPONDER_DESCONHECIDOS=1).
+ *  - Fora do horário (padrão seg–sex 08:00–17:30): guarda a mensagem na fila, manda UMA mensagem de ausência por contato por janela (só para quem já foi
+ *    reconhecido como cadastrado) e, ao abrir, processa a fila em ordem. */
+'use strict';
+const L = require('./logica.js');
+
+const MAX_VISTOS = 3000;
+
+function criarOrquestrador(d) {
+  const cfg = d.cfg, agora = () => d.agora(), log = (n, t) => (d.log ? d.log(n, t) : undefined);
+  const ler = async (nome, padrao) => { try { const v = await d.armazem.ler(nome); return v == null ? padrao : v; } catch { return padrao; } };
+  const gravar = async (nome, obj) => { try { await d.armazem.gravar(nome, obj); } catch (e) { log('erro', 'Não consegui gravar ' + nome + ': ' + (e && e.message)); } };
+
+  let carregado = false, fila = [], vistos = [], conhecidos = [], ausencias = {}, envios = L.estadoNovo(''), ultimoEnvio = 0, fechado = false;
+  let corrente = Promise.resolve();
+  const serial = (fn) => { const p = corrente.then(fn, fn); corrente = p.catch(() => {}); return p; };
+
+  async function carregar() {
+    if (carregado) return;
+    fila = await ler('fila.json', []); vistos = await ler('vistos.json', []); conhecidos = await ler('conhecidos.json', []);
+    const est = await ler('estado.json', {}); ausencias = est.ausencias || {}; envios = est.envios || L.estadoNovo('');
+    if (!Array.isArray(fila)) fila = []; if (!Array.isArray(vistos)) vistos = []; if (!Array.isArray(conhecidos)) conhecidos = [];
+    carregado = true;
+  }
+  const salvarFila = () => gravar('fila.json', fila);
+  const salvarEstado = () => gravar('estado.json', { envios, ausencias });
+  const marcarVisto = async (id) => { vistos.push(id); if (vistos.length > MAX_VISTOS) vistos = vistos.slice(vistos.length - MAX_VISTOS); await gravar('vistos.json', vistos); };
+  const hoje = () => L.partesSP(agora()).dia;
+  const iso = (ms) => new Date(ms).toISOString();
+
+  /* envio com ritmo humano; devolve true se enviou */
+  async function enviarComRitmo(jid, texto, contato, rotulo) {
+    const dia = hoje(), pode = L.podeEnviar(envios, contato, dia, cfg.limites);
+    if (!pode.ok) { log('aviso', 'Não enviei (' + pode.motivo + '). A mensagem fica para o próximo dia.'); return false; }
+    const falta = ultimoEnvio + L.intervaloEntreEnvios(d.rnd) - agora();
+    if (falta > 0) await d.esperar(falta);
+    await d.esperar(L.atrasoAntesDeResponder(d.rnd));
+    try {
+      await d.presenca.digitando(jid);
+      await d.esperar(L.atrasoDigitando(texto, d.rnd));
+      await d.presenca.parou(jid);
+      await d.enviar(jid, texto);
+    } catch (e) { log('erro', 'Falha ao enviar (' + rotulo + '): ' + (e && e.message)); return false; }
+    ultimoEnvio = agora();
+    envios = L.contarEnvio(envios, contato, dia); await salvarEstado();
+    log('info', 'Enviado (' + rotulo + ') a ***' + String(contato).slice(-4) + ' · ' + envios.total + ' hoje');
+    return true;
+  }
+
+  /* Uma mensagem entra no SC9 e, se for o caso, é respondida. Devolve 'ok' | 'adiado' | 'descartada'. */
+  async function processar(m) {
+    const corpo = { id: m.id, telefone: '+' + m.telefone, texto: m.texto || '', hora: iso(m.hora || agora()), tipo: m.tipo || 'text', nome: m.nome || '' };
+    let r;
+    try { r = await d.sc9.ingest(corpo); } catch (e) { log('aviso', 'SC9 inacessível; mantenho na fila: ' + (e && e.message)); return 'adiado'; }
+    if (r.status === 401 || r.status === 404) { log('erro', 'O SC9 recusou o conector (HTTP ' + r.status + '). Confira WHATSAPP_INGEST_TOKEN e BOT_WHATSAPP_ATIVO=1. Mantenho na fila.'); return 'adiado'; }
+    if (r.status === 429 || r.status >= 500) { log('aviso', 'SC9 respondeu HTTP ' + r.status + '; tento de novo depois.'); return 'adiado'; }
+    if (!r.ok) { log('aviso', 'SC9 recusou a mensagem (HTTP ' + r.status + '); descartada.'); return 'descartada'; }
+    const x = r.dados || {};
+    if (x.autorizada && !conhecidos.includes(m.telefone)) { conhecidos.push(m.telefone); await gravar('conhecidos.json', conhecidos); }
+    const resposta = String(x.respostaSugerida || '').trim();
+    if (x.duplicada || !resposta) return 'ok';
+    if (!x.autorizada && !cfg.responderDesconhecidos) { log('info', 'Número não cadastrado: sem resposta (RESPONDER_DESCONHECIDOS desligado).'); return 'ok'; }
+    if (cfg.modo !== 'responde') { log('info', 'SOMBRA: responderia a ***' + m.telefone.slice(-4) + ' com ' + resposta.length + ' caracteres (nada foi enviado).'); return 'ok'; }
+    const enviou = await enviarComRitmo(m.jid, resposta, m.telefone, 'resposta');
+    if (!enviou) return 'adiado';
+    if (x.item && x.item.id) { try { await d.sc9.respondida({ acao: 'respondida', id: m.id, item: x.item.id }); } catch (e) { log('aviso', 'Não consegui marcar o item como respondido: ' + (e && e.message)); } }
+    return 'ok';
+  }
+
+  async function ausencia(m) {
+    if (!cfg.ausenciaAtiva) return;
+    if (!conhecidos.includes(m.telefone) && !cfg.ausenciaParaTodos) return; // só para quem já foi reconhecido como cadastrado
+    const janela = L.chaveJanelaFechada(agora(), cfg.horario);
+    if (ausencias[m.telefone] === janela) return;
+    if (cfg.modo !== 'responde') { log('info', 'SOMBRA: mandaria a mensagem de ausência a ***' + m.telefone.slice(-4) + ' (nada foi enviado).'); return; }
+    ausencias[m.telefone] = janela;
+    for (const k of Object.keys(ausencias)) if (Number(ausencias[k]) < agora()) delete ausencias[k]; // janelas antigas
+    await salvarEstado();
+    const ok = await enviarComRitmo(m.jid, cfg.ausenciaTexto, m.telefone, 'ausência');
+    if (!ok) { delete ausencias[m.telefone]; await salvarEstado(); }
+  }
+
+  /* Entrada: uma mensagem nova do WhatsApp (já filtrada: conversa individual, não enviada por nós, tipo reconhecido). */
+  async function receber(m) {
+    await carregar();
+    if (!m || !m.id || !m.telefone) return 'ignorada';
+    if (vistos.includes(m.id) || fila.some((x) => x.id === m.id)) return 'repetida';
+    const idadeH = (agora() - (m.hora || agora())) / 3600e3;
+    if (idadeH > cfg.limites.idadeMaximaH) { log('info', 'Mensagem antiga demais (' + Math.round(idadeH) + ' h): ignorada.'); await marcarVisto(m.id); return 'antiga'; }
+    if (L.aberto(agora(), cfg.horario)) {
+      return serial(async () => {
+        const r = await processar(m);
+        if (r === 'adiado') { fila = L.enfileirar(fila, m); await salvarFila(); return 'adiada'; }
+        await marcarVisto(m.id); return r === 'ok' ? 'processada' : 'descartada';
+      });
+    }
+    fila = L.enfileirar(fila, m); await salvarFila();
+    log('info', 'Fora do horário: mensagem de ***' + m.telefone.slice(-4) + ' guardada para a próxima abertura (' + fila.length + ' na fila).');
+    await serial(() => ausencia(m));
+    return 'enfileirada';
+  }
+
+  /* Chamado a cada minuto: dentro do horário, esvazia a fila em ordem. */
+  async function tick() {
+    await carregar();
+    const abertoAgora = L.aberto(agora(), cfg.horario);
+    if (fechado === abertoAgora) { fechado = !abertoAgora; log('info', abertoAgora ? 'Horário de atendimento aberto.' : 'Fora do horário de atendimento: só guardo as mensagens.'); }
+    if (!abertoAgora || !fila.length) return { processadas: 0, restantes: fila.length };
+    return serial(async () => {
+      let feitas = 0;
+      for (const m of fila.slice()) {
+        if (!L.aberto(agora(), cfg.horario)) break;
+        const idadeH = (agora() - (m.hora || agora())) / 3600e3;
+        let r = 'descartada';
+        if (idadeH <= cfg.limites.idadeMaximaH) r = await processar(m);
+        if (r === 'adiado') { log('aviso', 'Parei a fila: ' + fila.length + ' mensagem(ns) ficaram para a próxima tentativa.'); break; }
+        fila = L.retirar(fila, m.id); await salvarFila(); await marcarVisto(m.id); feitas++;
+      }
+      return { processadas: feitas, restantes: fila.length };
+    });
+  }
+
+  return { receber, tick, carregar, estado: () => ({ fila: fila.length, enviosHoje: L.estadoDoDia(envios, hoje()).total, conhecidos: conhecidos.length, aberto: L.aberto(agora(), cfg.horario) }) };
+}
+
+module.exports = { criarOrquestrador };

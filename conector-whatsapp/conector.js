@@ -1,0 +1,156 @@
+/* Conector do bot de WhatsApp do SC9 (programa SEPARADO do servidor do SC9; o servidor continua sem nenhuma dependência).
+ * Entra no WhatsApp Business do número como "aparelho vinculado" (QR ou código de pareamento), entrega cada mensagem recebida ao SC9
+ * (POST /api/whatsapp/ingest) e, se o modo for "responde", envia de volta a resposta que o motor do SC9 montou.
+ * AVISO: bibliotecas não oficiais violam os Termos do WhatsApp e podem levar ao bloqueio do número. Por isso o padrão é o MODO SOMBRA
+ * (lê e registra na Central, não envia nada). Veja a seção "Conector de WhatsApp" do README antes de ligar o modo "responde".
+ * Variáveis de ambiente: SC9_URL, WHATSAPP_INGEST_TOKEN (obrigatórias); SESSAO_DIR, MODO, PAREAMENTO_TELEFONE, AUSENCIA_ATIVA, AUSENCIA_TEXTO,
+ * AUSENCIA_PARA_TODOS, RESPONDER_DESCONHECIDOS, HORARIO_INICIO, HORARIO_FIM, HORARIO_DIAS, FERIADOS, LIMITE_ENVIOS_DIA, LIMITE_ENVIOS_CONTATO_DIA, IDADE_MAXIMA_HORAS. */
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const L = require('./logica.js');
+const { criarOrquestrador } = require('./orquestrador.js');
+
+const env = process.env;
+const agoraTxt = () => new Date().toLocaleString('pt-BR', { timeZone: L.FUSO });
+const log = (nivel, texto) => { (nivel === 'erro' ? console.error : console.log)('[' + agoraTxt() + '] [conector] ' + texto); };
+
+/* ---------- configuração ---------- */
+const SC9_URL = String(env.SC9_URL || '').replace(/\/+$/, '');
+const TOKEN = String(env.WHATSAPP_INGEST_TOKEN || '');
+const DIR = path.resolve(env.SESSAO_DIR || path.join(__dirname, 'sessao'));
+const modo = String(env.MODO || 'sombra').toLowerCase() === 'responde' ? 'responde' : 'sombra';
+const cfg = {
+  modo, horario: L.lerHorario(env), limites: L.lerLimites(env),
+  ausenciaAtiva: env.AUSENCIA_ATIVA !== '0', ausenciaTexto: String(env.AUSENCIA_TEXTO || L.TEXTO_AUSENCIA_PADRAO).slice(0, 600),
+  ausenciaParaTodos: env.AUSENCIA_PARA_TODOS === '1', responderDesconhecidos: env.RESPONDER_DESCONHECIDOS === '1',
+};
+const telefonePareamento = String(env.PAREAMENTO_TELEFONE || '').replace(/\D/g, '');
+if (!/^https?:\/\//.test(SC9_URL) || !TOKEN) { log('erro', 'Defina SC9_URL (ex.: https://seu-sc9.onrender.com) e WHATSAPP_INGEST_TOKEN (o mesmo do servidor do SC9).'); process.exit(1); }
+fs.mkdirSync(DIR, { recursive: true });
+
+/* ---------- uma instância só (duas conexões ao mesmo tempo derrubam a sessão e chamam atenção) ---------- */
+const TRAVA = path.join(DIR, 'conector.lock');
+function pegarTrava() {
+  try { fs.writeFileSync(TRAVA, String(process.pid), { flag: 'wx' }); return; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+  const outro = Number(fs.readFileSync(TRAVA, 'utf8'));
+  let vivo = false; try { process.kill(outro, 0); vivo = outro !== process.pid; } catch { vivo = false; }
+  if (vivo) { log('erro', 'Já existe outro conector rodando (pid ' + outro + '). Saindo.'); process.exit(1); }
+  fs.writeFileSync(TRAVA, String(process.pid));
+}
+pegarTrava();
+const soltarTrava = () => { try { if (fs.readFileSync(TRAVA, 'utf8') === String(process.pid)) fs.unlinkSync(TRAVA); } catch { /* já removida */ } };
+process.on('exit', soltarTrava);
+for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => { log('info', 'Encerrando (' + s + ').'); process.exit(0); });
+
+/* ---------- armazenamento em arquivo (gravação atômica) ---------- */
+const armazem = {
+  async ler(nome) { try { return JSON.parse(await fs.promises.readFile(path.join(DIR, nome), 'utf8')); } catch (e) { if (e.code === 'ENOENT') return null; throw e; } },
+  async gravar(nome, obj) { const alvo = path.join(DIR, nome), tmp = alvo + '.tmp'; await fs.promises.writeFile(tmp, JSON.stringify(obj)); await fs.promises.rename(tmp, alvo); },
+};
+
+/* ---------- cliente do SC9 ---------- */
+async function chamarSc9(corpo) {
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 20000);
+  try {
+    const r = await fetch(SC9_URL + '/api/whatsapp/ingest', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Ingest-Token': TOKEN }, body: JSON.stringify(corpo), signal: ctl.signal });
+    let dados = null; try { dados = await r.json(); } catch { dados = null; }
+    return { ok: r.ok, status: r.status, dados };
+  } finally { clearTimeout(t); }
+}
+const sc9 = { ingest: chamarSc9, respondida: chamarSc9 };
+
+/* ---------- WhatsApp (Baileys) ---------- */
+let sock = null, parado = false, tentativas = 0, motivoParada = '', reiniciando = false;
+const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
+const orq = criarOrquestrador({
+  cfg, sc9, armazem, log, agora: Date.now, rnd: Math.random, esperar,
+  enviar: async (jid, texto) => { if (!sock) throw new Error('sem conexão com o WhatsApp'); await sock.sendMessage(jid, { text: texto }); },
+  presenca: {
+    digitando: async (jid) => { try { if (sock) await sock.sendPresenceUpdate('composing', jid); } catch { /* presença é só aparência */ } },
+    parou: async (jid) => { try { if (sock) await sock.sendPresenceUpdate('paused', jid); } catch { /* idem */ } },
+  },
+});
+
+async function telefoneDaMensagem(msg) {
+  const direto = L.telefoneDaChave(msg.key);
+  if (direto) return direto;
+  const jid = msg.key && msg.key.remoteJid;
+  if (jid && /@lid$/.test(jid) && sock && sock.signalRepository && sock.signalRepository.lidMapping) { // contato "LID": tenta descobrir o telefone no mapa do Baileys
+    try { return L.telefoneDoJid(await sock.signalRepository.lidMapping.getPNForLID(jid)); } catch { return ''; }
+  }
+  return '';
+}
+async function aoReceber(lote) {
+  if (!lote || lote.type !== 'notify') return; // 'append' = histórico antigo sincronizado: nunca responde
+  for (const msg of lote.messages || []) {
+    try {
+      const k = msg && msg.key;
+      if (!k || k.fromMe || !k.id || !L.ehConversaIndividual(k.remoteJid)) continue; // ignora grupos, status, listas, canais e o que o próprio celular enviou
+      const lida = L.lerMensagem(msg.message);
+      if (!lida) continue;
+      const telefone = await telefoneDaMensagem(msg);
+      if (!telefone) { log('aviso', 'Mensagem sem telefone identificável (contato LID sem mapeamento): ignorada.'); continue; }
+      const seg = L.segundosDaMensagem(msg.messageTimestamp);
+      await orq.receber({ id: k.id, jid: k.remoteJid, telefone, nome: String(msg.pushName || '').slice(0, 60), tipo: lida.tipo, texto: lida.texto, hora: seg ? seg * 1000 : Date.now() });
+    } catch (e) { log('erro', 'Erro ao tratar uma mensagem: ' + (e && e.message)); }
+  }
+}
+
+function parar(motivo) {
+  parado = true; motivoParada = motivo;
+  log('erro', 'PARADO: ' + motivo);
+  try { if (sock) sock.end(undefined); } catch { /* já fechado */ }
+  sock = null;
+}
+function guardarSessaoInvalida() { // sessão encerrada pelo WhatsApp: guarda a pasta para a próxima partida pedir um QR novo
+  const auth = path.join(DIR, 'auth');
+  try { if (fs.existsSync(auth)) fs.renameSync(auth, path.join(DIR, 'auth-encerrada-' + Date.now())); } catch (e) { log('erro', 'Não consegui separar a sessão antiga: ' + e.message); }
+}
+
+async function conectar() {
+  if (parado || reiniciando) return;
+  reiniciando = true;
+  try {
+    const baileys = await import('@whiskeysockets/baileys');
+    const makeWASocket = baileys.default || baileys.makeWASocket;
+    const { useMultiFileAuthState, makeCacheableSignalKeyStore, fetchLatestBaileysVersion, Browsers, DisconnectReason } = baileys;
+    const pino = require('pino')({ level: 'warn' });
+    const { state, saveCreds } = await useMultiFileAuthState(path.join(DIR, 'auth'));
+    const { version } = await fetchLatestBaileysVersion();
+    sock = makeWASocket({
+      version, logger: pino, browser: Browsers.macOS('Desktop'),
+      auth: { creds: state.creds, keys: makeCacheableSignalKeyStore(state.keys, pino) },
+      markOnlineOnConnect: false, syncFullHistory: false, // (não desligar a sincronização inicial: o Baileys precisa dela para mapear contatos LID; o histórico chega por outro evento e nunca é respondido)
+      generateHighQualityLinkPreview: false, getMessage: async () => undefined,
+    });
+    sock.ev.on('creds.update', saveCreds);
+    sock.ev.on('messages.upsert', aoReceber);
+    if (!state.creds.registered && telefonePareamento) {
+      setTimeout(async () => { try { const codigo = await sock.requestPairingCode(telefonePareamento); log('info', 'CÓDIGO DE PAREAMENTO: ' + codigo + '  (no celular: WhatsApp Business > Configurações > Aparelhos conectados > Conectar um aparelho > Conectar com número de telefone)'); } catch (e) { log('erro', 'Não consegui gerar o código de pareamento: ' + e.message); } }, 4000);
+    }
+    sock.ev.on('connection.update', (u) => {
+      if (u.qr && !telefonePareamento) { log('info', 'Escaneie este QR no celular (WhatsApp Business > Configurações > Aparelhos conectados > Conectar um aparelho):'); require('qrcode-terminal').generate(u.qr, { small: true }); }
+      if (u.connection === 'open') { tentativas = 0; log('info', 'Conectado ao WhatsApp. Modo: ' + modo.toUpperCase() + (modo === 'sombra' ? ' (não envia nada).' : ' (responde).')); }
+      if (u.connection === 'close') {
+        const codigo = u.lastDisconnect && u.lastDisconnect.error && u.lastDisconnect.error.output ? u.lastDisconnect.error.output.statusCode : 0;
+        sock = null;
+        const dec = L.decidirReconexao(codigo, tentativas);
+        if (dec.acao === 'parar') { if (codigo === DisconnectReason.loggedOut) guardarSessaoInvalida(); parar(dec.motivo); return; }
+        tentativas += 1; log('aviso', 'Reconectando em ' + Math.round(dec.esperaMs / 1000) + ' s — ' + dec.motivo);
+        setTimeout(conectar, dec.esperaMs);
+      }
+    });
+  } catch (e) {
+    log('erro', 'Falha ao iniciar a conexão: ' + (e && e.message));
+    const dec = L.decidirReconexao(0, tentativas); tentativas += 1;
+    if (dec.acao === 'parar') parar(dec.motivo); else setTimeout(conectar, dec.esperaMs);
+  } finally { reiniciando = false; }
+}
+
+/* ---------- partida ---------- */
+log('info', 'Iniciando. Modo ' + modo.toUpperCase() + ' · horário ' + String(Math.floor(cfg.horario.ini / 60)).padStart(2, '0') + ':' + String(cfg.horario.ini % 60).padStart(2, '0') + '–' + String(Math.floor(cfg.horario.fim / 60)).padStart(2, '0') + ':' + String(cfg.horario.fim % 60).padStart(2, '0') + ' (Brasília) · tetos ' + cfg.limites.porDia + '/dia, ' + cfg.limites.porContatoDia + '/contato.');
+orq.carregar().then(() => conectar());
+setInterval(() => { orq.tick().catch((e) => log('erro', 'tick: ' + (e && e.message))); }, 60000).unref();
+setInterval(() => { const e = orq.estado(); log('info', (parado ? 'PARADO (' + motivoParada.slice(0, 60) + ')' : 'ativo') + ' · ' + (e.aberto ? 'aberto' : 'fechado') + ' · fila ' + e.fila + ' · envios hoje ' + e.enviosHoje); }, 30 * 60000).unref();
+setInterval(() => {}, 1 << 30); // mantém o processo vivo mesmo parado (um serviço que sai é reiniciado sozinho pela hospedagem e voltaria a tentar conectar)

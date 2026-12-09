@@ -381,6 +381,13 @@ module.exports = function criar(d) {
     let corpo;
     try { corpo = await d.readJsonBody(req); } catch (err) { return d.sendJson(res, 400, { error: err.message || 'JSON inválido' }); }
     corpo = corpo && typeof corpo === 'object' && !Array.isArray(corpo) ? corpo : {};
+    if (corpo.acao === 'respondida') { // o conector avisa que ENVIOU a resposta: o item da Central é encerrado como no canal oficial (só com o token do conector)
+      if (origem !== 'ingest') return d.sendJson(res, 403, { error: 'ação permitida apenas ao conector' });
+      const itemId = typeof corpo.item === 'string' ? corpo.item : '';
+      if (!/^[\w.:\-]{1,80}$/.test(itemId)) return d.sendJson(res, 400, { error: 'Informe "item" (o id do item da Central).' });
+      if (ctx && ctx.solicitacoes) await ctx.solicitacoes({ acao: 'status', id: itemId, status: 'concluida', resposta: 'Respondido automaticamente pelo conector de WhatsApp.' }).catch((e) => console.error('Bot de WhatsApp: item não marcado como respondido:', e && e.message));
+      return d.sendJson(res, 200, { ok: true });
+    }
     const tel = B.telefoneE164(corpo.telefone);
     if (!tel) return d.sendJson(res, 400, { error: 'Informe "telefone" em formato internacional (por exemplo: +5511900000000).' });
     const id = corpo.id == null ? '' : String(corpo.id).slice(0, 200);
@@ -389,7 +396,8 @@ module.exports = function criar(d) {
     if (!/^[a-z_]{2,20}$/.test(tipo)) return d.sendJson(res, 400, { error: 'Tipo inválido.' });
     if (tipo === 'text' && typeof corpo.texto !== 'string') return d.sendJson(res, 400, { error: 'Informe "texto" (a mensagem recebida).' });
     if (tipo === 'text' && corpo.texto.length > B.MAX_TEXTO * 2) return d.sendJson(res, 413, { error: 'Texto muito longo.' });
-    const r = await atender({ de: tel, id, tipo, texto: tipo === 'text' ? corpo.texto.slice(0, B.MAX_TEXTO) : '', hora: corpo.hora, nome: typeof corpo.nome === 'string' ? corpo.nome.slice(0, 60) : '' }, { origem, ctx });
+    // para imagem, PDF e vídeo vale a legenda e o nome do arquivo (ex.: "PV_370142.pdf"), como no webhook oficial
+    const r = await atender({ de: tel, id, tipo, texto: typeof corpo.texto === 'string' ? corpo.texto.slice(0, B.MAX_TEXTO) : '', hora: corpo.hora, nome: typeof corpo.nome === 'string' ? corpo.nome.slice(0, 60) : '' }, { origem, ctx });
     return d.sendJson(res, 200, { ok: true, duplicada: r.duplicada, autorizada: Boolean(r.vendedora), tipo: r.tipo, pedidos: r.pedidos, fixou: r.fixou, item: r.item ? { id: r.item.id, protocolo: r.item.protocolo, repetida: Boolean(r.item.duplicado) } : null, respostaSugerida: r.resposta });
   }
 

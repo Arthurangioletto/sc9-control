@@ -1,0 +1,18 @@
+{
+  "name": "sc9-conector-whatsapp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Conector do bot de WhatsApp do SC9: entra no número como aparelho vinculado (QR) e conversa com /api/whatsapp/ingest. Programa SEPARADO do servidor do SC9.",
+  "main": "conector.js",
+  "scripts": {
+    "start": "node conector.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "7.2.0",
+    "pino": "10.4.0",
+    "qrcode-terminal": "0.12.0"
+  }
+}
