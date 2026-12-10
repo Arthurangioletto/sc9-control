@@ -70,8 +70,10 @@ function criarOrquestrador(d) {
     const x = r.dados || {};
     if (x.autorizada && !conhecidos.includes(m.telefone)) { conhecidos.push(m.telefone); await gravar('conhecidos.json', conhecidos); }
     const resposta = String(x.respostaSugerida || '').trim();
-    if (x.duplicada || !resposta) return 'ok';
-    if (pausado(m.telefone)) { log('info', 'Humano na conversa com ***' + m.telefone.slice(-4) + ': não respondo até ' + new Date(pausas[m.telefone]).toISOString().slice(11, 16) + ' UTC (a mensagem já foi para a Central).'); return 'ok'; }
+    if (x.duplicada) return 'ok';
+    // o servidor já marcou estes avisos internos como decididos (não repete em 3 h): com humano na conversa ou sem resposta ao cliente, o Retira/Expedição ainda precisa receber
+    if (!resposta) { if (cfg.modo === 'responde') await enviarAvisosInternos(x.encaminhar); return 'ok'; }
+    if (pausado(m.telefone)) { log('info', 'Humano na conversa com ***' + m.telefone.slice(-4) + ': não respondo até ' + new Date(pausas[m.telefone]).toISOString().slice(11, 16) + ' UTC (a mensagem já foi para a Central).'); if (cfg.modo === 'responde') await enviarAvisosInternos(x.encaminhar); return 'ok'; }
     if (!x.autorizada && !cfg.responderDesconhecidos) { log('info', 'Número não cadastrado: sem resposta (RESPONDER_DESCONHECIDOS desligado).'); return 'ok'; }
     if (cfg.modo !== 'responde') { log('info', 'SOMBRA: responderia a ***' + m.telefone.slice(-4) + ' com ' + resposta.length + ' caracteres (nada foi enviado).'); return 'ok'; }
     const enviou = await enviarComRitmo(m.jid, resposta, m.telefone, 'resposta');
