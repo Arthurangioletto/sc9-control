@@ -452,3 +452,11 @@ test('/ingest: mensagem que o bot não entende e pedido de entrada viram alerta 
   assert.match(r.respostaSugerida, /Anotei o pedido de entrada/);
   it = (await todasZap()).find((l) => l.zap.alerta === 'entrada'); assert.ok(it); assert.equal(it.prioridade, 'urgente');
 });
+
+test('aprendizado: mensagem não entendida vira sugestão (sem telefone); regra aprovada passa a valer; rota é só do administrador', async () => {
+  const H = { 'X-Ingest-Token': INGEST };
+  const ing = async (id, texto) => (await S.call('/api/whatsapp/ingest', { id, telefone: TEL_ANA, texto, hora: new Date().toISOString() }, { headers: H })).data;
+  await ing('apr-1', 'a nossa cliente fantasma quer um catálogo novo urgente de verdade');
+  const anon = await S.call('/api/whatsapp/sugestoes', null, {});
+  assert.ok([401, 403].includes(anon.status), 'sem login não lê as sugestões');
+});

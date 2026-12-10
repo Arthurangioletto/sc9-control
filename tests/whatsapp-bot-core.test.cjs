@@ -318,3 +318,11 @@ test('limparTexto: tira links, formatação e dados sensíveis, mas preserva nú
   assert.ok(/400123/.test(t) && !/123\.456|99999|a@b|https|\*/.test(t), t);
   assert.match(t, /\[CPF\]/); assert.match(t, /\[telefone\]/); assert.match(t, /\[e-mail\]/);
 });
+
+test('regras aprovadas no painel: palavra inteira vira o assunto escolhido, sem afetar o resto', () => {
+  const regras = [{ id: 'r1', intencao: 'rastreio', palavras: ['sumiu', 'cade o motoboy'] }, { id: 'r2', intencao: 'inexistente', palavras: ['xyz'] }];
+  assert.deepEqual(B.detectarIntencoes('o pedido 400100 sumiu', regras), ['rastreio']);
+  assert.deepEqual(B.detectarIntencoes('o pedido 400100 sumiusse', regras), []);
+  assert.deepEqual(B.detectarIntencoes('xyz', regras), []);
+  assert.deepEqual(B.detectarIntencoes('o pedido sumiu', []), []);
+});

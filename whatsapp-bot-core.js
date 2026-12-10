@@ -139,9 +139,14 @@ const RE_INT = {
   itens: /(?<![a-z])(?:incluir|adicionar|acrescentar|tirar|retirar|remover) (?:mais )?(?:um|uma|\d+)?\s*(?:item|produto|peca)(?![a-z])|(?<![a-z])(?:mudar|alterar|trocar) (?:a )?(?:quantidade|produto|item)(?![a-z])/
 };
 const INTENCOES = Object.freeze(Object.keys(RE_INT));
-function detectarIntencoes(t) {
-  const s = sa(t);
-  return INTENCOES.filter((k) => RE_INT[k].test(s));
+function detectarIntencoes(t, regras) {
+  const s = sa(t), r = INTENCOES.filter((k) => RE_INT[k].test(s));
+  // regras aprovadas pelo administrador no painel de sugestões: palavra inteira -> assunto que o bot já conhece
+  for (const g of Array.isArray(regras) ? regras : []) {
+    if (!g || !INTENCOES.includes(g.intencao) || r.includes(g.intencao)) continue;
+    if ((Array.isArray(g.palavras) ? g.palavras : []).some((p) => { const q = sa(p).trim(); return q.length >= 2 && new RegExp('(?<![a-z])' + q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![a-z])').test(s); })) r.push(g.intencao);
+  }
+  return r;
 }
 function saudacaoDoDia(agora) {
   const h = Number(new Date(agora || Date.now()).toLocaleTimeString('en-GB', { timeZone: FUSO, hour: '2-digit', hour12: false }).slice(0, 2));
@@ -527,7 +532,7 @@ function registrarInteracao(diaAntigo, { em, vid, quem, telefone, tipo, pedidos,
 }
 
 module.exports = {
-  ErroBot, FUSO, VERSAO_FORMATO, LIMITES_PADRAO, FAIXAS, MAX_PEDIDOS, MAX_TEXTO, MAX_RESPOSTA, MAX_VENDEDORAS, MAX_ALTERACOES, MAX_INTERACOES_DIA, MAX_FIXADOS_BOT, BASE_VELHA_H, TEXTOS, TEXTO_INTENCAO, INTENCOES,
+  INTENCOES, ErroBot, FUSO, VERSAO_FORMATO, LIMITES_PADRAO, FAIXAS, MAX_PEDIDOS, MAX_TEXTO, MAX_RESPOSTA, MAX_VENDEDORAS, MAX_ALTERACOES, MAX_INTERACOES_DIA, MAX_FIXADOS_BOT, BASE_VELHA_H, TEXTOS, TEXTO_INTENCAO, INTENCOES,
   detectarIntencoes, saudacaoDoDia, saudacaoDaMensagem, textoSaudacao, textoAbertura, textoConfirmaPedido, respostaConfirmacao, infoTransporte, decidirAcompanhamento, textoAcompanhamento, decidirEncaminhamentos, limparTexto, perguntaSemPedido,
   telefoneE164, chaveTelefone, mascararTelefone, horaDaMensagem, numeroDoPedido, extrairPedidos, tipoSemPedido,
   resumoDoPedido, blocoPedido, montarResposta, textoLimiteDia, decidirFixacao,

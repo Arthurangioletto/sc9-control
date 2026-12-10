@@ -12,6 +12,7 @@ const Fixados = require('./pedidos-fixados-store.js');
 const OBJ_CFG = 'whatsapp-bot-config.json';
 const OBJ_FIXADOS = 'pedidos-fixados.json';
 const OBJ_CONFIRMACOES = 'whatsapp-bot-confirmacoes.json';
+const OBJ_SUGESTOES = 'whatsapp-bot-sugestoes.json'; // sem telefone nem nome: só trechos de mensagens que o bot não entendeu, contagem por assunto e as regras aprovadas pelo administrador
 const OBJ_ACOMP = 'whatsapp-bot-acompanhamento.json'; // pedidos com prioridade pedida pelo WhatsApp, conferidos no fim do dia (só os do dia; telefone completo, apagado à noite)
 const VALIDADE_CONFIRMACAO_MS = 30 * 60e3;
 const arquivoDoDia = (dia) => 'whatsapp-bot-' + dia + '.json';
@@ -19,7 +20,7 @@ const VERSAO_API_PADRAO = 'v26.0'; // versão do Graph API usada nos exemplos da
 const LIMITE_CORPO_WEBHOOK = 512 * 1024;
 const MAX_MENSAGENS_POR_ENVIO = 50; // a Meta pode agrupar atualizações num único POST
 const TIMEOUT_ENVIO_MS = 8000;
-const ROTAS = new Set(['/api/whatsapp/webhook', '/api/whatsapp/ingest', '/api/whatsapp/estado', '/api/whatsapp/config', '/api/whatsapp/simular', '/api/whatsapp/log']);
+const ROTAS = new Set(['/api/whatsapp/webhook', '/api/whatsapp/ingest', '/api/whatsapp/estado', '/api/whatsapp/config', '/api/whatsapp/simular', '/api/whatsapp/log', '/api/whatsapp/sugestoes']);
 const TIPOS_SIMULADOR = ['text', 'audio', 'image', 'video', 'document', 'sticker', 'location', 'contacts', 'voice'];
 
 const iguaisSeguro = (a, b) => {
@@ -82,6 +83,33 @@ module.exports = function criar(d) {
     return 'excesso';
   };
 
+  /* ---------- aprendizado: o bot só anota; quem decide é o administrador ---------- */
+  let sugMem = null, sugSujo = false, sugGravadoEm = 0, sugLidoEm = 0;
+  const sugLer = async () => {
+    const t = agoraMs(); if (sugMem && t - sugLidoEm < 300000) return sugMem;
+    let a = null; try { a = await d.objLoad(OBJ_SUGESTOES); } catch { a = null; }
+    sugMem = { itens: {}, temas: {}, dias: {}, regras: [] }; if (a && typeof a === 'object') for (const k of Object.keys(sugMem)) if (a[k] && typeof a[k] === 'object') sugMem[k] = a[k];
+    sugLidoEm = t; return sugMem;
+  };
+  const sugGravar = async (forcar) => {
+    const t = agoraMs(); if (!sugMem || (!forcar && (!sugSujo || t - sugGravadoEm < 600000))) return; // grava no máximo a cada 10 min
+    try { await d.comFila('whatsapp-bot-sugestoes', async () => { await d.objSave(OBJ_SUGESTOES, sugMem); }); sugSujo = false; sugGravadoEm = t; } catch (e) { console.error('Bot de WhatsApp: falha ao gravar as sugestões:', e && e.message); }
+  };
+  const sugContar = async ({ intencoes, duvida }) => {
+    const s = await sugLer().catch(() => null); if (!s) return;
+    const t = agoraMs(), dia = B.diaSP(t), g = s.dias[dia] || (s.dias[dia] = { msgs: 0, naoEntendi: 0, temas: {} });
+    g.msgs += 1; for (const k of intencoes || []) { g.temas[k] = (g.temas[k] || 0) + 1; s.temas[k] = (s.temas[k] || 0) + 1; }
+    if (duvida) {
+      g.naoEntendi += 1;
+      const txt = B.limparTexto(duvida, 120).replace(/\d{5,}/g, '#'), chave = txt.toLowerCase().slice(0, 60);
+      if (chave.length >= 8) {
+        const it = s.itens[chave] || (s.itens[chave] = { t: txt, n: 0, primeira: new Date(t).toISOString() }); it.n += 1; it.ultima = new Date(t).toISOString();
+        const ks = Object.keys(s.itens); if (ks.length > 200) { ks.sort((a, b) => s.itens[a].n - s.itens[b].n || String(s.itens[a].ultima).localeCompare(String(s.itens[b].ultima))); for (const k of ks.slice(0, ks.length - 200)) delete s.itens[k]; }
+      }
+    }
+    for (const k of Object.keys(s.dias).sort().slice(0, -14)) delete s.dias[k];
+    sugSujo = true; await sugGravar(false);
+  };
   /* ---------- acompanhamento do fim do dia ---------- */
   const acompGravar = async (tel, pedidos, nome, agora) => {
     try {
@@ -170,7 +198,8 @@ module.exports = function criar(d) {
     if (msg.tipo !== 'text' && !x.pedidos.length) { tipo = 'midia'; resposta = B.TEXTOS.midia; } // imagem, PDF ou áudio sem número na legenda/nome do arquivo
     else {
       pedidos = x.pedidos; excedeu = x.excedeu;
-      intencoes = B.detectarIntencoes(textoMsg);
+      if (real && origem === 'ingest') await sugLer().catch(() => null);
+      intencoes = B.detectarIntencoes(textoMsg, sugMem && sugMem.regras);
       let classe = B.tipoSemPedido(textoMsg), confirmouPedido = false, negouPedido = false;
       if (real && pedidos.length && confirmacoes.has(chave)) { confirmacoes.delete(chave); await confirmacoesGravar(chave, null); } // mandou o número: a pergunta pendente perde o sentido
       if (real && !pedidos.length) { // resposta ("sim", "isso mesmo", "não é esse") à pergunta "é sobre o pedido X?": sempre tem retorno
@@ -205,6 +234,7 @@ module.exports = function criar(d) {
         else resposta = B.perguntaSemPedido(intencoes, x.ignorados) || (!intencoes.length && textoMsg.trim().split(/\s+/).length > 3 ? (alertar = 'duvida', B.TEXTOS.duvidaEquipe) : null) || (textoMsg.trim().split(/\s+/).length <= 3 ? B.TEXTOS.semNumeroGenerica : B.TEXTOS.semPedido);
       }
     }
+    if (real && origem === 'ingest' && tipo !== 'midia') await sugContar({ intencoes, duvida: alertar === 'duvida' ? textoMsg : '' });
     const novoItem = async (extra) => { // item na Central das solicitações (mesmo fluxo e lista das vendedoras), em nome da vendedora cadastrada
       if (!criarItem || !opc.ctx || !opc.ctx.solicitacoes) return null;
       try {
@@ -550,6 +580,24 @@ module.exports = function criar(d) {
         const fixar = corpo.fixar === true, criarItem = corpo.criarItem !== false;
         const r = await atender({ de: tel, id: '', tipo: tipo === 'voice' ? 'audio' : tipo, texto: String(corpo.mensagem == null ? '' : corpo.mensagem).slice(0, B.MAX_TEXTO) }, { origem: 'simulador', fixar, criarItem, ctx });
         return d.sendJson(res, 200, { simulacao: true, enviadoAoWhatsapp: false, fixouDeVerdade: r.fixou.length > 0, tipo: r.tipo, autorizada: Boolean(r.vendedora), vendedora: r.vendedora ? { nome: r.vendedora.nome, mascarado: r.vendedora.mascarado } : null, pedidos: r.pedidos, decisoes: r.decisoes, fixaria: r.fixaria, fixou: r.fixou, item: r.item ? { id: r.item.id, protocolo: r.item.protocolo } : null, resposta: r.resposta });
+      }
+      if (pathname === '/api/whatsapp/sugestoes') {
+        const s = await sugLer();
+        if (method === 'POST') {
+          const corpo = await d.readJsonBody(req).catch((e) => { throw Object.assign(e, { status: 400 }); });
+          if (corpo.acao === 'ignorar') { delete s.itens[String(corpo.chave || '')]; }
+          else if (corpo.acao === 'remover_regra') { s.regras = s.regras.filter((g) => g.id !== String(corpo.id || '')); }
+          else if (corpo.acao === 'regra') {
+            const palavras = (Array.isArray(corpo.palavras) ? corpo.palavras : String(corpo.palavras || '').split(',')).map((p) => B.limparTexto(p, 40).toLowerCase()).filter((p) => p.length >= 2).slice(0, 8);
+            if (!B.INTENCOES.includes(corpo.intencao) || !palavras.length) return d.sendJson(res, 400, { error: 'Escolha o assunto e informe ao menos uma palavra.' });
+            if (s.regras.length >= 50) return d.sendJson(res, 400, { error: 'Limite de 50 regras atingido: remova alguma antes.' });
+            s.regras.push({ id: 'r' + agoraMs().toString(36), intencao: corpo.intencao, palavras, por, em: new Date(agoraMs()).toISOString() });
+            if (corpo.chave) delete s.itens[String(corpo.chave)];
+          } else return d.sendJson(res, 400, { error: 'Ação desconhecida.' });
+          sugSujo = true; await sugGravar(true);
+        }
+        const itens = Object.entries(s.itens).map(([chave, v]) => Object.assign({ chave }, v)).sort((a, b) => b.n - a.n).slice(0, 60);
+        return d.sendJson(res, 200, { itens, temas: s.temas, dias: Object.keys(s.dias).sort().slice(-7).map((k) => Object.assign({ dia: k }, s.dias[k])), regras: s.regras, assuntos: B.INTENCOES });
       }
       if (pathname === '/api/whatsapp/log' && method === 'GET') {
         const q = new URL(req.url, 'http://x').searchParams, hoje = B.diaSP(agoraMs());
