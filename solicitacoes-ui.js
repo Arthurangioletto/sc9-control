@@ -300,6 +300,19 @@
     if (iniciado) return; iniciado = true;
     u.carregando = true; carregar(true);
     root.setInterval(() => { if (!root.document.hidden && u.ctx && u.ctx.sessao() && u.ctx.sessao().pode) { carregar(true); if (u.aba === 'dash') carregarDash(true); } }, 20000);
+    /* Alerta do bot: mensagem que ele não soube responder, ou pedido de entrada de peça. Enquanto ninguém olhar, toca e vibra a cada 45 s e o título da aba pisca. */
+    let ac = null; const tituloOriginal = root.document.title;
+    root.setInterval(() => {
+      const al = u.dados && u.ctx && u.ctx.sessao() && u.ctx.sessao().pode ? u.dados.ativos.filter((l) => ehNova(l) && l.origem === 'whatsapp' && l.zap && l.zap.alerta) : [];
+      root.document.title = al.length ? '🔔 (' + al.length + ') Responder no WhatsApp' : tituloOriginal;
+      if (!al.length) return;
+      try {
+        if (root.navigator.vibrate) root.navigator.vibrate([300, 120, 300, 120, 300]);
+        const AC = root.AudioContext || root.webkitAudioContext; if (!AC) return;
+        ac = ac || new AC(); if (ac.state === 'suspended') ac.resume();
+        [0, 0.35, 0.7].forEach((t0) => { const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime + t0; o.type = 'sine'; o.frequency.value = 880; g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.3, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.25); o.connect(g); g.connect(ac.destination); o.start(t); o.stop(t + 0.27); });
+      } catch (e) { /* o navegador pode bloquear o som até o primeiro clique: o banner e o título continuam */ }
+    }, 45000);
     root.document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && u.aberta) { u.aberta = null; u.gavAnim = null; redesenhar(); } });
   }
   // ctx: { pedir, redesenhar, sessao(), irPara(aba) }

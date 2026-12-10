@@ -125,6 +125,7 @@ const RE_INT = {
   cobranca: /(?<![a-z])tem como\s*\?|(?<![a-z])e ai\s*\?|(?<![a-z])(?:conseguiu|conseguiram|novidades?|posicao|retorno|ja (?:saiu|foi)|alguma (?:noticia|posicao)|ficou pronto)(?![a-z])|(?<![a-z])saiu(?![a-z])(?=[^.!]*\?)/,
   endereco: /(?<![a-z])endereco(?![a-z])|(?<![a-z])cep(?![a-z])[^.?!]{0,20}errad\w*|(?<![a-z])(?:outro|novo) local(?![a-z])|(?<![a-z])(?:mudar|trocar|alterar) (?:o )?(?:local|entrega)(?![a-z])/,
   cancelar: /(?<!\bnao (?:precisa |quero |vou |e |precisa mais )?)(?<![a-z])(?:cancel(?:a|ar|e|em|amento)|estorn(?:a|ar|e)|suspend(?:e|er)|segur(?:a|ar))(?![a-z])|(?<![a-z])desist\w*|(?<![a-z])nao quer(?:em)? mais(?![a-z])|(?<![a-z])nao vai (?:querer|levar)(?![a-z])/,
+  entrada: /(?<![a-z])(?:(?:da|dar|de|dah|faca|faz|fazer|lance|lancar|registr\w*) (?:a |uma )?entrada|entrada (?:d[aeo]s?|n[aeo]s?) (?:essa |esse |essas |esses )?(?:peca|pecas|produto|produtos|item|itens|material|mercadoria|nf|nota))(?![a-z])/,
   retirada: /(?<![a-z])(?:(?:vai|vem|vao|quer|querem|pode|ira|iram) (?:retirar|buscar|pegar)|(?:sera|vai ser|vai ficar) (?:uma )?retirad[oa]|retirada(?![a-z])(?! ?0\d)|retirar(?![a-z])|cliente (?:retira|busca|pega)(?![a-z])|retira ?0?1(?![0-9]))/,
   emergencia: /(?<![a-z])(?:emergenc\w*|carenc\w*)(?![a-z])/,
   estoque: /(?<![a-z])(?:transfer(?:e|ir|encia|encias)(?![a-z])(?![^.?!]*(?<![a-z])(?:pix|pagamento|bancaria|ted|boleto))|estoque|saldo|tem \d+ (?:pecas?|un\w*)|(?:preciso|precisamos) de \d+ pecas?|quantas pecas)(?![a-z])/,
@@ -173,6 +174,8 @@ const TEXTOS = Object.freeze({
   semNumeroRetirada: 'Anotei que o cliente vai retirar. Qual é o número do pedido? Eu aviso o pessoal da retirada.',
   semNumeroEmergencia: 'Posso pedir análise de emergência. Qual é o número do pedido?',
   retiradaEncaminhada: 'Encaminhei para o pessoal da retirada; passamos o aviso assim que possível.',
+  entradaAnotada: 'Anotei o pedido de entrada e já avisei a equipe; eles confirmam assim que fizerem.',
+  duvidaEquipe: 'Não consegui entender sozinho, então já passei a sua mensagem para a equipe. Alguém te responde em breve.',
   retiradaAnotada: 'Anotei que o cliente vai retirar; a equipe passa o aviso assim que possível.',
   emergenciaAnalise: 'Iremos fazer uma análise se o pedido pode ser como emergência, mas já estamos pedindo uma prioridade.',
   emergenciaJa: 'Ele já está como emergência; já estamos acompanhando.',
@@ -201,6 +204,7 @@ const TEXTOS = Object.freeze({
   falhaFixar: 'Não consegui registrar o pedido de prioridade agora. Tenta de novo daqui a pouco?'
 });
 const TEXTO_INTENCAO = Object.freeze({
+  entrada: 'Anotei o pedido de entrada e já avisei a equipe.',
   endereco: 'Anotei o pedido de mudança de endereço; a equipe confirma se ainda dá.',
   cancelar: 'Certo, vou solicitar o cancelamento. A equipe confirma se ainda dá tempo.',
   estoque: 'Anotei sua solicitação de estoque; o time de estoque confirma se tem como.',
@@ -312,7 +316,7 @@ function blocoPedido(r, pedido, opc) {
     if (r.bloqueio) L.push(TEXTOS.bloqueioParcial);
   }
   const achado = true, aberto = !concluido;
-  const pedidoAlteracao = ['endereco', 'cancelar', 'estoque', 'substituto'].filter((k) => ints.includes(k));
+  const pedidoAlteracao = ['endereco', 'cancelar', 'estoque', 'substituto', 'entrada'].filter((k) => ints.includes(k));
   const av = o.avisos || {}, tr = infoTransporte(r), quer = ints.includes('retirada'), emerg = ints.includes('emergencia');
   if (aberto) {
     if (ints.includes('rastreio') && !ints.includes('urgente')) L.push(TEXTOS.rastreioPendente);

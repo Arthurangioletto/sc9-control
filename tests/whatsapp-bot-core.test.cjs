@@ -299,3 +299,9 @@ test('acompanhamento do fim do dia: correio às 16:30, Brasil/SP às 17:30; só 
   const t = B.textoAcompanhamento('Maria Silva', ['1'], ['2', '3']);
   assert.match(t, /^Oi, Maria!/); assert.doesNotMatch(t, /atras/i);
 });
+
+test('intenção "entrada" (dar entrada na peça) é reconhecida', () => {
+  for (const t of ['preciso que você faça entrada nessa peça', 'pode dar entrada no produto 123?', 'faz a entrada da nf 4500', 'lança a entrada do material'])
+    assert.ok(B.detectarIntencoes(t).includes('entrada'), t);
+  assert.ok(!B.detectarIntencoes('a entrada do prédio está fechada').includes('entrada'));
+});

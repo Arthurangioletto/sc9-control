@@ -335,13 +335,13 @@ const mesmaVendedora = (a, b) => (a.conta ? a.conta === b.conta : !b.conta && a.
 
 // Itens que vieram do WhatsApp (origem 'whatsapp'): { tel (MASCARADO), hora (da mensagem), fonte, simulacao, tipoMsg ('pedidos'|'midia'), fx (pedido -> o que o bot fez), repeticoes }.
 // Nunca guarda o telefone inteiro nem o texto da mensagem: só os números de pedido citados (em pedidos[]).
-const INT_ZAP = ['urgente', 'rastreio', 'cobranca', 'endereco', 'cancelar', 'estoque', 'substituto', 'retirada', 'emergencia'];
+const INT_ZAP = ['urgente', 'rastreio', 'cobranca', 'endereco', 'cancelar', 'estoque', 'substituto', 'retirada', 'emergencia', 'entrada'];
 const ENC_ZAP = ['retira', 'expedicao']; // para quem o bot avisou por WhatsApp (Retira e Expedição)
 const FX = ['fixou', 'ja_fixado', 'ja_hoje', 'limite', 'lista_cheia', 'falha', 'nenhuma', 'concluido', 'nao_encontrado'];
 function zapDaLinha(z) {
   const o = z && typeof z === 'object' ? z : {}, fx = {};
   for (const [k, v] of Object.entries(o.fx && typeof o.fx === 'object' ? o.fx : {}).slice(0, MAX_PEDIDOS_LOTE)) { const n = numeroDoPedido(k); if (n && FX.includes(v)) fx[n] = v; }
-  return { tel: texto(o.tel, 24), hora: dataHora(o.hora), fonte: ['whatsapp', 'ingest', 'colagem', 'simulador'].includes(o.fonte) ? o.fonte : 'whatsapp', simulacao: Boolean(o.simulacao), tipoMsg: o.tipoMsg === 'midia' ? 'midia' : 'pedidos', fx, enc: (Array.isArray(o.enc) ? o.enc : []).filter((k) => ENC_ZAP.includes(k)).filter((k, i, a2) => a2.indexOf(k) === i), repeticoes: Math.min(999, Math.max(0, Math.floor(Number(o.repeticoes) || 0))), int: (Array.isArray(o.int) ? o.int : []).filter((k) => INT_ZAP.includes(k)).filter((k, i, a2) => a2.indexOf(k) === i) };
+  return { tel: texto(o.tel, 24), hora: dataHora(o.hora), fonte: ['whatsapp', 'ingest', 'colagem', 'simulador'].includes(o.fonte) ? o.fonte : 'whatsapp', simulacao: Boolean(o.simulacao), tipoMsg: o.tipoMsg === 'midia' ? 'midia' : 'pedidos', fx, enc: (Array.isArray(o.enc) ? o.enc : []).filter((k) => ENC_ZAP.includes(k)).filter((k, i, a2) => a2.indexOf(k) === i), repeticoes: Math.min(999, Math.max(0, Math.floor(Number(o.repeticoes) || 0))), alerta: ['duvida', 'entrada'].includes(o.alerta) ? o.alerta : '', int: (Array.isArray(o.int) ? o.int : []).filter((k) => INT_ZAP.includes(k)).filter((k, i, a2) => a2.indexOf(k) === i) };
 }
 function normalizarLinha(x) {
   if (!x || typeof x !== 'object') return null;
@@ -458,7 +458,7 @@ function criarDoWhatsapp(linhas, corpo, now, quando) {
   for (const b of Array.isArray(corpo.pedidos) ? corpo.pedidos : []) { const n = numeroDoPedido(b); if (n && !vistos.has(n)) { vistos.add(n); lista.push(n); if (lista.length >= MAX_PEDIDOS_LOTE) break; } }
   const info = new Map((Array.isArray(corpo.pedidosInfo) ? corpo.pedidosInfo : []).filter((i) => i && typeof i === 'object').map((i) => [numeroDoPedido(i.pedido), i]));
   const mesma = (l) => l.origem === 'whatsapp' && l.pedidoPor.toLowerCase() === nome.toLowerCase();
-  if (!zap.simulacao && lista.length) { // dedupe: pergunta repetida enquanto a anterior está aberta não vira outro item
+  if (!zap.simulacao && lista.length && !zap.alerta) { // dedupe: pergunta repetida enquanto a anterior está aberta não vira outro item
     const aberta = linhas.find((l) => mesma(l) && ATIVOS.includes(l.status) && l.zap && !l.zap.simulacao && l.zap.tipoMsg === 'pedidos' && lista.every((p) => l.pedidos.some((x) => x.pedido === p)));
     if (aberta) {
       aberta.zap.repeticoes = Math.min(999, aberta.zap.repeticoes + 1); aberta.atualizadoEm = quando;
@@ -471,12 +471,13 @@ function criarDoWhatsapp(linhas, corpo, now, quando) {
   if (!zap.simulacao && linhas.filter((l) => mesma(l) && Date.parse(l.criadoEm) >= desde).length >= LIMITE_WHATSAPP_POR_DIA) return { linhas, erro: 'Limite diário de itens do WhatsApp atingido para esta vendedora.', limite: true };
   if (linhas.length >= MAX_LINHAS) return { linhas, erro: 'A lista de solicitações está cheia no momento.' };
   const pedidos = lista.map((p) => ({ pedido: p, etapa: ETAPAS.includes((info.get(p) || {}).etapa) ? info.get(p).etapa : '', naoAchado: Boolean((info.get(p) || {}).naoAchado), concluido: false, concluidoEm: '', concluidoPor: '' }));
-  const ASSUNTO = { urgente: 'urgente', rastreio: 'rastreio', endereco: 'troca de endereço', retirada: 'cliente vai retirar', emergencia: 'pedido de emergência', cancelar: 'cancelamento', estoque: 'estoque/transferência', substituto: 'pedido errado/substituto' };
+  const ASSUNTO = { urgente: 'urgente', rastreio: 'rastreio', endereco: 'troca de endereço', retirada: 'cliente vai retirar', emergencia: 'pedido de emergência', entrada: 'entrada de peça', cancelar: 'cancelamento', estoque: 'estoque/transferência', substituto: 'pedido errado/substituto' };
   const assuntos = zap.int.filter((k) => ASSUNTO[k]).map((k) => ASSUNTO[k]);
-  const resumo = zap.tipoMsg === 'midia' ? 'Mensagem de mídia (áudio, imagem ou outro formato) recebida pelo WhatsApp; o conteúdo não é lido. Responder pedindo o número do pedido por escrito.' : 'Consulta pelo WhatsApp sobre o(s) pedido(s) ' + lista.join(', ') + (assuntos.length ? ' (' + assuntos.join(', ') + ')' : '') + '.';
+  const tm = zap.alerta ? texto(corpo.textoMsg, 300) : '';
+  const resumo = zap.alerta ? (zap.alerta === 'entrada' ? 'ALERTA · pedido de entrada de peça' : 'ALERTA · o bot não soube responder') + (lista.length ? ' (pedido ' + lista.join(', ') + ')' : '') + (tm ? ': "' + tm + '"' : '') + '. Responder a vendedora pelo WhatsApp.' : zap.tipoMsg === 'midia' ? 'Mensagem de mídia (áudio, imagem ou outro formato) recebida pelo WhatsApp; o conteúdo não é lido. Responder pedindo o número do pedido por escrito.' : 'Consulta pelo WhatsApp sobre o(s) pedido(s) ' + lista.join(', ') + (assuntos.length ? ' (' + assuntos.join(', ') + ')' : '') + '.';
   const status = corpo.statusInicial === 'concluida' && zap.simulacao ? 'concluida' : 'recebida';
   const nova = {
-    id: novoId(now), protocolo: novoProtocolo(linhas, now), tipo: 'consulta_pedido', pedido: lista[0] || '', dados: {}, texto: resumo, prioridade: zap.int.includes('urgente') ? 'urgente' : 'normal', etapa: '', aTempo: false,
+    id: novoId(now), protocolo: novoProtocolo(linhas, now), tipo: 'consulta_pedido', pedido: lista[0] || '', dados: {}, texto: resumo, prioridade: zap.alerta || zap.int.includes('urgente') ? 'urgente' : 'normal', etapa: '', aTempo: false,
     pedidoPor: nome, conta: '', filial: '', area: TIPOS.consulta_pedido.area, status, resposta: status === 'concluida' ? 'Simulação (teste): nenhuma ação necessária.' : '', responsavel: '', respondidoPor: '', naoAchado: pedidos.some((x) => x.naoAchado),
     criadoEm: quando, primeiraRespostaEm: status === 'concluida' ? quando : '', concluidaEm: status === 'concluida' ? quando : '', atualizadoEm: quando, paraQuando: PQ.normalizar(null), pedidos, historico: [],
     mensagens: [], anexos: [], reaberturas: 0, voltarPara: '', origem: 'whatsapp', zap
