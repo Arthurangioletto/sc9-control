@@ -206,6 +206,8 @@ const TEXTOS = Object.freeze({
   outraUnidade: 'Esse pedido sai de outra unidade e eu não vejo o despacho por aqui; pedi para a equipe confirmar.',
   bloqueioParcial: 'Uma parte dele está com pendência; o restante segue andando.',
   naoAchado: 'Não achei esse pedido. Confere o número? Se acabou de ser liberado, pode demorar a aparecer.',
+  naoAchadoPrioridade: 'Ainda não vejo esse pedido na base; pode ser que tenha acabado de ser lançado. Já pedi prioridade e avisei a equipe para atualizar os dados.',
+  naoAchadoJaPedido: 'Ainda não vejo esse pedido na base, e a prioridade já está pedida; a equipe acompanha e atualiza os dados.',
   registrou: 'Como ele ainda não desceu para a expedição, vou pedir prioridade.',
   registrouUrgente: 'Entendi a urgência: vou pedir prioridade.',
   prioridadeDespacho: 'Vou pedir prioridade na saída dele.',
@@ -332,7 +334,7 @@ function blocoPedido(r, pedido, opc) {
   const o = opc || {}, L = ['*Pedido ' + pedido + '*'];
   const ints = Array.isArray(o.intencoes) ? o.intencoes : [];
   if (!r || (!r.achado && !r.bloqueio)) {
-    L.push(o.baseEm ? TEXTOS.naoAchado : TEXTOS.semBase);
+    L.push(!o.baseEm ? TEXTOS.semBase : o.fixacao === 'fixou' ? TEXTOS.naoAchadoPrioridade : ['ja_fixado', 'ja_hoje'].includes(o.fixacao) ? TEXTOS.naoAchadoJaPedido : TEXTOS.naoAchado);
     return L.join('\n');
   }
   const totalBloq = !r.achado; // só está bloqueado: a vendedora digitou o número, então pode saber (a lista de bloqueados nunca é enviada)
@@ -426,7 +428,7 @@ function decidirEncaminhamentos({ resultados, intencoes, nome, textoMsg, destino
 /* ---------------------------------------------------------------- fixar */
 // itensFixados: lista atual de pedidos fixados; dia: registro do dia (fixacoes); vid: id da vendedora. Devolve { fixa, motivo }.
 function decidirFixacao({ resumo, pedido, itensFixados, dia, vid, limites, maxLista }) {
-  if (!resumo || !resumo.encontrado) return { fixa: false, motivo: 'nao_encontrado' };
+  if (!resumo) return { fixa: false, motivo: 'nao_encontrado' }; // pedido que não está na base (acabou de ser lançado ou o SC9 está desatualizado) também é fixado: a equipe confere
   if (resumo.concluido) return { fixa: false, motivo: 'concluido' };
   const fixados = Array.isArray(itensFixados) ? itensFixados : [];
   if (fixados.some((x) => x && x.pedido === pedido)) return { fixa: false, motivo: 'ja_fixado' };
