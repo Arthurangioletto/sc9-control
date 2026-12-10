@@ -40,6 +40,7 @@ function pegarTrava() {
   if (vivo) { log('erro', 'Já existe outro conector rodando (pid ' + outro + '). Saindo.'); process.exit(1); }
   fs.writeFileSync(TRAVA, String(process.pid));
 }
+try { fs.chmodSync(DIR, 0o700); } catch { /* disco sem permissão de chmod: segue */ }
 pegarTrava();
 const soltarTrava = () => { try { if (fs.readFileSync(TRAVA, 'utf8') === String(process.pid)) fs.unlinkSync(TRAVA); } catch { /* já removida */ } };
 process.on('exit', soltarTrava);
@@ -48,7 +49,7 @@ for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => { log('info', 'Encerr
 /* ---------- armazenamento em arquivo (gravação atômica) ---------- */
 const armazem = {
   async ler(nome) { try { return JSON.parse(await fs.promises.readFile(path.join(DIR, nome), 'utf8')); } catch (e) { if (e.code === 'ENOENT') return null; throw e; } },
-  async gravar(nome, obj) { const alvo = path.join(DIR, nome), tmp = alvo + '.tmp'; await fs.promises.writeFile(tmp, JSON.stringify(obj)); await fs.promises.rename(tmp, alvo); },
+  async gravar(nome, obj) { const alvo = path.join(DIR, nome), tmp = alvo + '.tmp'; await fs.promises.writeFile(tmp, JSON.stringify(obj), { mode: 0o600 }); await fs.promises.rename(tmp, alvo); },
 };
 
 /* ---------- cliente do SC9 ---------- */

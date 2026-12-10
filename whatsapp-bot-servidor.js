@@ -98,7 +98,7 @@ module.exports = function criar(d) {
     if (min < 990 || min > 1080) return [];
     return d.comFila('whatsapp-bot-acomp', async () => {
       const atual = (await d.objLoadParaGravar(OBJ_ACOMP)) || {}, itens = (atual.itens || []).filter((x) => x && x.dia === hoje), pend = itens.filter((x) => !x.avisado);
-      if (!pend.length) return [];
+      if (!pend.length) { if ((atual.itens || []).length !== itens.length) await d.objSave(OBJ_ACOMP, { itens }); return []; } // também apaga os telefones de dias anteriores
       const ocorr = await Promise.resolve(ctx.ocorrencias()).catch(() => []), por = new Map();
       for (const x of pend) {
         let r = null; try { r = await ctx.rastrear(x.pedido, ocorr); } catch { continue; }
@@ -217,7 +217,7 @@ module.exports = function criar(d) {
       let item = null, gravouLog = false;
       const trabalho1 = async () => {
         if (tipo === 'midia') item = await novoItem({ zap: {}, pedidosInfo: [] });
-        else if (alertar) item = await novoItem({ zap: { alerta: alertar }, textoMsg: textoMsg.slice(0, 300), pedidosInfo: [] }); // a equipe precisa LER a mensagem: só neste caso o texto vai para a Central
+        else if (alertar) item = await novoItem({ zap: { alerta: alertar }, textoMsg: B.limparTexto(textoMsg, 300), pedidosInfo: [] }); // a equipe precisa LER a mensagem: só neste caso o texto vai para a Central
         if (gravarLog) gravouLog = await registrar({ vid: v.id, quem: v.nome, telefone, tipo, pedidos: [], fixou: [], origem, mid: chaveMsg, agora, item: item && item.protocolo });
       };
       await trabalho1();
@@ -288,7 +288,7 @@ module.exports = function criar(d) {
       }
       // item na Central: pedidos citados, situação de cada um quando perguntou e o que o bot fez; a resposta sugerida é montada na hora de abrir o item
       const fx = {}; for (const y of decisoes) fx[y.pedido] = y.fixacao;
-      item = await novoItem({ textoMsg: intencoes.includes('entrada') ? textoMsg.slice(0, 300) : '', zap: { fx, alerta: intencoes.includes('entrada') ? 'entrada' : undefined, enc: Object.keys(enc.avisos).length ? [...new Set(Object.values(enc.avisos).flatMap((a) => Object.keys(a)))] : undefined }, pedidosInfo: resultados.map((x) => ({ pedido: x.pedido, etapa: x.r && x.r.etapa, naoAchado: !x.resumo || !x.resumo.encontrado })) });
+      item = await novoItem({ textoMsg: intencoes.includes('entrada') ? B.limparTexto(textoMsg, 300) : '', zap: { fx, alerta: intencoes.includes('entrada') ? 'entrada' : undefined, enc: Object.keys(enc.avisos).length ? [...new Set(Object.values(enc.avisos).flatMap((a) => Object.keys(a)))] : undefined }, pedidosInfo: resultados.map((x) => ({ pedido: x.pedido, etapa: x.r && x.r.etapa, naoAchado: !x.resumo || !x.resumo.encontrado })) });
       if (gravarLog) {
         try {
           const novo = B.registrarInteracao(dia, { em: agora, vid: v.id, quem: v.nome, telefone, tipo: 'pedidos', pedidos, fixou: fixados, origem, mid: chaveMsg, item: item && item.protocolo });
@@ -455,7 +455,8 @@ module.exports = function criar(d) {
    * Autenticação: cabeçalho X-Ingest-Token (ou Authorization: Bearer) = WHATSAPP_INGEST_TOKEN, comparado em tempo constante (exige BOT_WHATSAPP_ATIVO=1); ou administrador logado (colagem manual). */
   async function ingest(req, res, ctx) {
     const e = E(), cab = String(req.headers['x-ingest-token'] || '').trim() || (/^Bearer\s+(\S+)$/i.exec(String(req.headers.authorization || '')) || [])[1] || '';
-    let origem, ip = String((req.headers['x-forwarded-for'] || req.socket.remoteAddress || '')).split(',')[0].trim();
+    const xff = String(req.headers['x-forwarded-for'] || '').split(',').map((x) => x.trim()).filter(Boolean), saltos = Math.max(0, Number(e.TRUST_PROXY_HOPS) || 0); // o primeiro IP da lista o cliente forja; com TRUST_PROXY_HOPS vale o que o proxy anotou (contado do fim)
+    let origem, ip = !xff.length ? String(req.socket.remoteAddress || '') : saltos > 0 ? xff[Math.max(0, xff.length - saltos)] : xff[0];
     if (cab) {
       if (!ativo()) return d.sendJson(res, 404, { error: 'não encontrado' });
       if (tokenInvalidoDemais(ip)) return d.sendJson(res, 429, { error: 'Muitas tentativas com token inválido. Aguarde alguns minutos.' });

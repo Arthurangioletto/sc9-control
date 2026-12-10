@@ -312,3 +312,9 @@ test('educação: "tudo bem, e você?" responde ao cumprimento; "oi, tudo bem?" 
   assert.match(B.TEXTOS.bem, /^Também estou bem/);
   assert.match(B.textoSaudacao('Boa tarde'), /^Boa tarde! Tudo bem\?/);
 });
+
+test('limparTexto: tira links, formatação e dados sensíveis, mas preserva número de pedido', () => {
+  const t = B.limparTexto('*urgente* pedido 400123, cliente 123.456.789-09 tel (11) 99999-1234 a@b.com veja https://x.com/a', 220);
+  assert.ok(/400123/.test(t) && !/123\.456|99999|a@b|https|\*/.test(t), t);
+  assert.match(t, /\[CPF\]/); assert.match(t, /\[telefone\]/); assert.match(t, /\[e-mail\]/);
+});
