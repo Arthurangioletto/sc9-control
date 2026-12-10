@@ -105,7 +105,7 @@ test('fixar: só o que não está feito, uma vez, com limite diário e sem dupli
   const base = { itensFixados: [], dia, vid: 'v1', limites: B.LIMITES_PADRAO };
   assert.equal(B.decidirFixacao(Object.assign({ resumo: res('355386'), pedido: '355386' }, base)).motivo, 'fixou');
   assert.equal(B.decidirFixacao(Object.assign({ resumo: res('400002'), pedido: '400002' }, base)).motivo, 'concluido');
-  assert.equal(B.decidirFixacao(Object.assign({ resumo: res('999999'), pedido: '999999' }, base)).motivo, 'nao_encontrado');
+  assert.deepEqual(B.decidirFixacao(Object.assign({ resumo: res('999999'), pedido: '999999' }, base)), { fixa: true, motivo: 'fixou' }); // pedido fora da base também é fixado: a equipe confere
   assert.equal(B.decidirFixacao(Object.assign({}, base, { resumo: res('355386'), pedido: '355386', itensFixados: [{ pedido: '355386' }] })).motivo, 'ja_fixado');
   const comHoje = Object.assign({}, dia, { fixacoes: [{ vid: 'v1', pedido: '355386' }] });
   assert.equal(B.decidirFixacao(Object.assign({}, base, { resumo: res('355386'), pedido: '355386', dia: comHoje })).motivo, 'ja_hoje');

@@ -167,9 +167,9 @@ test('a caixa na Central: resposta sugerida com a situação atual, sem nomes de
   assert.match(t, /\*Pedido 400003\*\n(?:[^\n]*→[^\n]*\n)?[\s\S]*vou pedir prioridade\./);
   assert.match(t, /\*Pedido 400004\*[\s\S]*ainda não desceu para a expedição/); assert.ok(!/\*Pedido 400004\*[^*]*pronto/i.test(t), '"só a saída prova": nota emitida sem saída não é "pronto"');
   assert.match(t, /\*Pedido 830001\*\n(?:[^\n]*→[^\n]*\n)?Está parado por uma pendência de crédito/, 'bloqueio só porque ela digitou o número'); assert.ok(!/Protheus|código 01/.test(t));
-  assert.match(t, /Não achei esse pedido\. Confere o número\?/); assert.ok(!/SC9|Posição de/.test(t));
+  assert.match(t, /Ainda não vejo esse pedido na base.*Já pedi prioridade e avisei a equipe/); assert.ok(!/SC9|Posição de/.test(t));
   const fx = (await fixados()).map((x) => x.pedido);
-  assert.ok(fx.includes('400003') && fx.includes('400004') && fx.includes('830001')); assert.ok(!fx.includes('400002') && !fx.includes('999999'), 'despachado e não localizado não fixam');
+  assert.ok(fx.includes('400003') && fx.includes('400004') && fx.includes('830001') && fx.includes('999999'), 'em aberto e não localizado são fixados'); assert.ok(!fx.includes('400002'), 'despachado não fixa');
   // filtro por origem e lista de bloqueados continua fechada para outros pedidos
   assert.equal((await S.call('/api/solicitacoes?origem=whatsapp', undefined, { cookie: S.admin })).data.ativos.length, 2);
   assert.equal((await S.call('/api/solicitacoes?origem=app', undefined, { cookie: S.admin })).data.ativos.length, 0);

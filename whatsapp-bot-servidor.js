@@ -281,10 +281,10 @@ module.exports = function criar(d) {
     }
 
     // decide e (quando fixar) fixa, dentro da fila: nada de dois pedidos iguais fixados ao mesmo tempo
-    const decisoes = resultados.map((x) => ({ pedido: x.pedido, situacao: x.resumo ? x.resumo.situacao : 'erro', fixacao: !x.resumo ? 'nenhuma' : !x.resumo.encontrado ? 'nao_encontrado' : x.resumo.concluido ? 'concluido' : 'nenhuma' }));
+    const decisoes = resultados.map((x) => ({ pedido: x.pedido, situacao: x.resumo ? x.resumo.situacao : 'erro', fixacao: !x.resumo ? 'nenhuma' : x.resumo.concluido ? 'concluido' : 'nenhuma' }));
     const fixados = [], fixaria = []; let gravouLog = false, item = null, saiu = '';
     const trabalho = async () => {
-      const candidatos = resultados.filter((x) => x.resumo && x.resumo.encontrado && !x.resumo.concluido); // todo pedido em aberto citado é fixado (cancelamento também: a equipe precisa ver)
+      const candidatos = resultados.filter((x) => x.resumo && !x.resumo.concluido && (x.resumo.encontrado || x.resumo.situacao === 'nao_achado')); // todo pedido em aberto citado é fixado (cancelamento também: a equipe precisa ver)
       const dia = fixar || gravarLog ? B.normalizarDia(await d.objLoadParaGravar(arquivoDoDia(hoje)), hoje) : await diaLer(hoje);
       if (real && chaveMsg && await idJaGravado(dia, chaveMsg, hoje, agora)) return 'duplicada';
       if (candidatos.length) {
@@ -303,7 +303,7 @@ module.exports = function criar(d) {
             }
             fixaria.push(x.pedido);
             if (!fixar) { atuais = atuais.concat([{ pedido: x.pedido }]); diaTemp = Object.assign({}, diaTemp, { fixacoes: diaTemp.fixacoes.concat([{ vid: v.id, pedido: x.pedido }]) }); continue; } // simulação: conta como se tivesse fixado (limite do dia e repetidos na mesma mensagem)
-            const res = Fixados.fixarDeOrigem(atuais, { pedido: x.pedido, nota: (intencoes.includes('cancelar') ? 'CANCELAR · ' : intencoes.includes('emergencia') ? 'EMERGÊNCIA? · ' : intencoes.includes('entrada') ? 'ENTRADA · ' : intencoes.includes('retirada') ? 'RETIRADA · ' : intencoes.includes('urgente') ? 'URGENTE · ' : '') + 'Solicitado por ' + v.nome + ' via WhatsApp', por: 'WhatsApp · ' + v.nome, origem: 'whatsapp', vid: v.id }, agora, B.MAX_FIXADOS_BOT);
+            const res = Fixados.fixarDeOrigem(atuais, { pedido: x.pedido, nota: (x.resumo.encontrado ? '' : 'NÃO ACHADO NO SC9 · ') + (intencoes.includes('cancelar') ? 'CANCELAR · ' : intencoes.includes('emergencia') ? 'EMERGÊNCIA? · ' : intencoes.includes('entrada') ? 'ENTRADA · ' : intencoes.includes('retirada') ? 'RETIRADA · ' : intencoes.includes('urgente') ? 'URGENTE · ' : '') + 'Solicitado por ' + v.nome + ' via WhatsApp', por: 'WhatsApp · ' + v.nome, origem: 'whatsapp', vid: v.id }, agora, B.MAX_FIXADOS_BOT);
             if (res.fixou) { atuais = res.itens; mudou = true; fixados.push(x.pedido); diaTemp = Object.assign({}, diaTemp, { fixacoes: diaTemp.fixacoes.concat([{ vid: v.id, pedido: x.pedido }]) }); } else alvo.fixacao = res.motivo === 'lista_cheia' ? 'lista_cheia' : 'ja_fixado';
           }
           return { itens: atuais, mudou };
