@@ -440,3 +440,15 @@ test('/ingest acao acompanhar: só com o token do conector; responde lista de av
   const r = await S.call('/api/whatsapp/ingest', { acao: 'acompanhar' }, { headers: { 'X-Ingest-Token': INGEST } });
   assert.equal(r.data.ok, true); assert.ok(Array.isArray(r.data.avisos));
 });
+
+test('/ingest: mensagem que o bot não entende e pedido de entrada viram alerta urgente na Central (com o texto), e a vendedora é avisada', async () => {
+  const H = { 'X-Ingest-Token': INGEST };
+  const ing = async (id, texto) => (await S.call('/api/whatsapp/ingest', { id, telefone: TEL_ANA, texto, hora: new Date().toISOString() }, { headers: H })).data;
+  let r = await ing('alerta-1', 'o sistema ficou estranho aqui com aquele cliente ontem de tarde');
+  assert.match(r.respostaSugerida, /passei a sua mensagem para a equipe/);
+  let it = (await todasZap()).find((l) => l.zap.alerta === 'duvida'); assert.ok(it, 'item de alerta'); assert.equal(it.prioridade, 'urgente'); assert.match(it.texto, /sistema ficou estranho/);
+  r = await ing('alerta-2', 'preciso que você faça entrada nessa peça por favor');
+  if (/É sobre o pedido/.test(r.respostaSugerida)) r = await ing('alerta-3', 'sim'); // a vendedora já tinha um pedido recente: o bot confirma de qual
+  assert.match(r.respostaSugerida, /Anotei o pedido de entrada/);
+  it = (await todasZap()).find((l) => l.zap.alerta === 'entrada'); assert.ok(it); assert.equal(it.prioridade, 'urgente');
+});

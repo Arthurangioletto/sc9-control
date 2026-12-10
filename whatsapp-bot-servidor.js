@@ -164,7 +164,7 @@ module.exports = function criar(d) {
       if (lim === 'primeiro_excesso') { const g = await registrar({ vid: v.id, quem: v.nome, telefone, tipo: 'limite', pedidos: [], fixou: [], origem, mid: chaveMsg, agora }); return Object.assign(base, { tipo: 'limite', resposta: B.TEXTOS.limiteMensagens, gravou: g }); }
     }
 
-    let tipo = '', resposta = '', pedidos = [], excedeu = false, intencoes = [], reaproveitou = false;
+    let alertar = '', tipo = '', resposta = '', pedidos = [], excedeu = false, intencoes = [], reaproveitou = false;
     const textoMsg = String(msg.texto || '');
     const x = B.extrairPedidos(textoMsg);
     if (msg.tipo !== 'text' && !x.pedidos.length) { tipo = 'midia'; resposta = B.TEXTOS.midia; } // imagem, PDF ou áudio sem número na legenda/nome do arquivo
@@ -180,7 +180,7 @@ module.exports = function criar(d) {
         else if (pend && sn === 'nao') negouPedido = true;
         if (pend) { confirmacoes.delete(chave); await confirmacoesGravar(chave, null); }
       }
-      const leitura = ['cobranca', 'rastreio', 'urgente'].some((k) => intencoes.includes(k)), alteracao = ['endereco', 'cancelar', 'estoque', 'substituto', 'retirada', 'emergencia'].some((k) => intencoes.includes(k));
+      const leitura = ['cobranca', 'rastreio', 'urgente'].some((k) => intencoes.includes(k)), alteracao = ['endereco', 'cancelar', 'estoque', 'substituto', 'retirada', 'emergencia', 'entrada'].some((k) => intencoes.includes(k));
       let confirmar = null;
       if (negouPedido) { tipo = 'sem_pedido'; resposta = B.TEXTOS.confirmaNao; }
       else if (!pedidos.length && (leitura || alteracao)) { // "Conseguiu??", "coloca emergência": só consulta vale para o último pedido (até 2 h); alterar algo exige confirmar o pedido
@@ -200,13 +200,14 @@ module.exports = function criar(d) {
         else if (classe === 'ciente') resposta = '';
         else if (classe === 'agradecimento') resposta = B.TEXTOS.agradecimento;
         else if (classe === 'saudacao') resposta = B.textoSaudacao(B.saudacaoDaMensagem(textoMsg, agora));
-        else resposta = B.perguntaSemPedido(intencoes, x.ignorados) || (textoMsg.trim().split(/\s+/).length <= 3 ? B.TEXTOS.semNumeroGenerica : B.TEXTOS.semPedido);
+        else if (intencoes.includes('entrada')) { resposta = B.TEXTOS.entradaAnotada; alertar = 'entrada'; }
+        else resposta = B.perguntaSemPedido(intencoes, x.ignorados) || (!intencoes.length && textoMsg.trim().split(/\s+/).length > 3 ? (alertar = 'duvida', B.TEXTOS.duvidaEquipe) : null) || (textoMsg.trim().split(/\s+/).length <= 3 ? B.TEXTOS.semNumeroGenerica : B.TEXTOS.semPedido);
       }
     }
     const novoItem = async (extra) => { // item na Central das solicitações (mesmo fluxo e lista das vendedoras), em nome da vendedora cadastrada
       if (!criarItem || !opc.ctx || !opc.ctx.solicitacoes) return null;
       try {
-        const r = await opc.ctx.solicitacoes({ acao: 'whatsapp', pedidoPor: v.nome, pedidos, texto: '', zap: Object.assign({ tel: B.mascararTelefone(telefone), hora, fonte: origem, simulacao: simulando, tipoMsg: tipo === 'midia' ? 'midia' : 'pedidos', int: intencoes }, extra.zap), pedidosInfo: extra.pedidosInfo, statusInicial: simulando ? 'concluida' : '' });
+        const r = await opc.ctx.solicitacoes({ acao: 'whatsapp', pedidoPor: v.nome, pedidos, texto: '', textoMsg: extra.textoMsg || '', zap: Object.assign({ tel: B.mascararTelefone(telefone), hora, fonte: origem, simulacao: simulando, tipoMsg: tipo === 'midia' ? 'midia' : 'pedidos', int: intencoes }, extra.zap), pedidosInfo: extra.pedidosInfo, statusInicial: simulando ? 'concluida' : '' });
         if (r && r.erro) { console.error('Bot de WhatsApp: item não criado na Central: ' + r.erro); return { erro: r.erro }; }
         return r;
       } catch (e) { console.error('Bot de WhatsApp: falha ao criar o item na Central:', e && e.message); return { erro: 'falha' }; }
@@ -215,6 +216,7 @@ module.exports = function criar(d) {
       let item = null, gravouLog = false;
       const trabalho1 = async () => {
         if (tipo === 'midia') item = await novoItem({ zap: {}, pedidosInfo: [] });
+        else if (alertar) item = await novoItem({ zap: { alerta: alertar }, textoMsg: textoMsg.slice(0, 300), pedidosInfo: [] }); // a equipe precisa LER a mensagem: só neste caso o texto vai para a Central
         if (gravarLog) gravouLog = await registrar({ vid: v.id, quem: v.nome, telefone, tipo, pedidos: [], fixou: [], origem, mid: chaveMsg, agora, item: item && item.protocolo });
       };
       await trabalho1();
@@ -269,7 +271,7 @@ module.exports = function criar(d) {
             }
             fixaria.push(x.pedido);
             if (!fixar) { atuais = atuais.concat([{ pedido: x.pedido }]); diaTemp = Object.assign({}, diaTemp, { fixacoes: diaTemp.fixacoes.concat([{ vid: v.id, pedido: x.pedido }]) }); continue; } // simulação: conta como se tivesse fixado (limite do dia e repetidos na mesma mensagem)
-            const res = Fixados.fixarDeOrigem(atuais, { pedido: x.pedido, nota: (intencoes.includes('cancelar') ? 'CANCELAR · ' : intencoes.includes('emergencia') ? 'EMERGÊNCIA? · ' : intencoes.includes('retirada') ? 'RETIRADA · ' : intencoes.includes('urgente') ? 'URGENTE · ' : '') + 'Solicitado por ' + v.nome + ' via WhatsApp', por: 'WhatsApp · ' + v.nome, origem: 'whatsapp', vid: v.id }, agora, B.MAX_FIXADOS_BOT);
+            const res = Fixados.fixarDeOrigem(atuais, { pedido: x.pedido, nota: (intencoes.includes('cancelar') ? 'CANCELAR · ' : intencoes.includes('emergencia') ? 'EMERGÊNCIA? · ' : intencoes.includes('entrada') ? 'ENTRADA · ' : intencoes.includes('retirada') ? 'RETIRADA · ' : intencoes.includes('urgente') ? 'URGENTE · ' : '') + 'Solicitado por ' + v.nome + ' via WhatsApp', por: 'WhatsApp · ' + v.nome, origem: 'whatsapp', vid: v.id }, agora, B.MAX_FIXADOS_BOT);
             if (res.fixou) { atuais = res.itens; mudou = true; fixados.push(x.pedido); diaTemp = Object.assign({}, diaTemp, { fixacoes: diaTemp.fixacoes.concat([{ vid: v.id, pedido: x.pedido }]) }); } else alvo.fixacao = res.motivo === 'lista_cheia' ? 'lista_cheia' : 'ja_fixado';
           }
           return { itens: atuais, mudou };
@@ -285,7 +287,7 @@ module.exports = function criar(d) {
       }
       // item na Central: pedidos citados, situação de cada um quando perguntou e o que o bot fez; a resposta sugerida é montada na hora de abrir o item
       const fx = {}; for (const y of decisoes) fx[y.pedido] = y.fixacao;
-      item = await novoItem({ zap: { fx, enc: Object.keys(enc.avisos).length ? [...new Set(Object.values(enc.avisos).flatMap((a) => Object.keys(a)))] : undefined }, pedidosInfo: resultados.map((x) => ({ pedido: x.pedido, etapa: x.r && x.r.etapa, naoAchado: !x.resumo || !x.resumo.encontrado })) });
+      item = await novoItem({ textoMsg: intencoes.includes('entrada') ? textoMsg.slice(0, 300) : '', zap: { fx, alerta: intencoes.includes('entrada') ? 'entrada' : undefined, enc: Object.keys(enc.avisos).length ? [...new Set(Object.values(enc.avisos).flatMap((a) => Object.keys(a)))] : undefined }, pedidosInfo: resultados.map((x) => ({ pedido: x.pedido, etapa: x.r && x.r.etapa, naoAchado: !x.resumo || !x.resumo.encontrado })) });
       if (gravarLog) {
         try {
           const novo = B.registrarInteracao(dia, { em: agora, vid: v.id, quem: v.nome, telefone, tipo: 'pedidos', pedidos, fixou: fixados, origem, mid: chaveMsg, item: item && item.protocolo });
