@@ -18,7 +18,7 @@ function base() {
     ordem('400003', { status: 'Atrasado', dtLiberacaoHora: iso(agora - 7 * 864e5), dt: iso(agora - 7 * 864e5), pickEnd: iso(agora - 6 * 864e5), confEnd: iso(agora - 5 * 864e5), separador: 'CARLOS SEPARADOR', conferente: 'ANA CONFERENTE' }),
     ordem('400004', { nf: '885004', pickEnd: iso(agora - 3600e3), confEnd: iso(agora - 3000e3), separador: 'JOSE SEPARADOR', conferente: 'MARIA SEPARADORA' })
   ];
-  for (let i = 5; i <= 13; i++) orders.push(ordem((i < 10 ? '40000' : '4000') + i, {}));
+  for (let i = 5; i <= 16; i++) orders.push(ordem((i < 10 ? '40000' : '4000') + i, {}));
   return { orders, items: [], itemNames: [], saldoPorLote: [], warehousesPresent: ['Cambuci'], cutoff: diaSP(agora), faturamento: [['885004', iso(agora - 2700e3)]], entregaInfo: [['400002', { data: iso(agora - 3600e3) }]], valores: [], sc5PorPedido: [], bloqueioPorPedido: [['830001', { c: ['01'], e: [], n: 2 }]] };
 }
 const TEL_VERA = '+5511900000001', TEL_ANA = '+5511900000002', TEL_X = '+5511977770000';
@@ -416,4 +416,22 @@ test('auditoria só acrescenta e o log nunca mostra telefone inteiro nem texto d
   const bruto = fs.readdirSync(path.join(S.dir, 'data')).filter((f) => /^whatsapp-bot-\d{4}-/.test(f)).map((f) => fs.readFileSync(path.join(S.dir, 'data', f), 'utf8')).join('');
   for (const proibido of [TEL_VERA.slice(1), 'como está o pedido', 'cadê o 400010']) assert.ok(!bruto.includes(proibido), 'arquivos do bot não guardam: ' + proibido);
   assert.ok(!fs.readFileSync(path.join(S.dir, 'data', 'solicitacoes-vendedoras.json'), 'utf8').includes(TEL_VERA.slice(1)));
+});
+
+test('/ingest: retirada e emergência — aviso ao telefone do Retira (uma vez), texto à vendedora e item na Central; sem telefone configurado só anota', async () => {
+  const H = { 'X-Ingest-Token': INGEST }; let n = 0;
+  const ing = async (texto) => (await S.call('/api/whatsapp/ingest', { id: 'ret-' + (++n), telefone: TEL_VERA, texto, hora: new Date().toISOString() }, { headers: H })).data;
+  let r = await ing('o cliente vai retirar o pedido 400014'); assert.equal(r.ok, true);
+  assert.match(r.respostaSugerida, /Anotei que o cliente vai retirar/); assert.deepEqual(r.encaminhar, [], 'sem BOT_RETIRA_TELEFONE nada é encaminhado');
+  process.env.BOT_RETIRA_TELEFONE = '+55 11 96611-9549'; process.env.BOT_EXPEDICAO_TELEFONE = '+55 11 99496-2930';
+  r = await ing('o cliente vai retirar o pedido 400015');
+  assert.match(r.respostaSugerida, /Encaminhei para o pessoal da retirada; passamos o aviso assim que possível\./);
+  assert.equal(r.encaminhar.length, 1); assert.equal(r.encaminhar[0].para, '+5511966119549'); assert.match(r.encaminhar[0].texto, /pedido 400015.*o cliente vai retirar/s);
+  r = await ing('o cliente vai retirar o pedido 400015 de novo');
+  assert.deepEqual(r.encaminhar, [], 'o mesmo pedido não é avisado duas vezes em 3 horas'); assert.match(r.respostaSugerida, /Encaminhei para o pessoal da retirada/);
+  const it = (await todasZap()).find((l) => l.pedido === '400015' && (l.zap.int || []).includes('retirada')); assert.ok(it, 'item da retirada na Central'); assert.deepEqual(it.zap.enc, ['retira']);
+  r = await ing('preciso do pedido 400016 como emergência');
+  assert.match(r.respostaSugerida, /Iremos fazer uma análise se o pedido pode ser como emergência, mas já estamos pedindo uma prioridade\./);
+  assert.match((await fixados()).find((x) => x.pedido === '400016').nota, /EMERGÊNCIA\? · Solicitado por/);
+  delete process.env.BOT_RETIRA_TELEFONE; delete process.env.BOT_EXPEDICAO_TELEFONE;
 });

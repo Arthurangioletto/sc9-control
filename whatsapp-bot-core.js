@@ -123,8 +123,10 @@ const RE_INT = {
   urgente: /(?<![a-z])(?:urgen\w*|emergenc\w*|priori[zd]\w*|prioridade|asap|sem falta(?! de)|o mais rapido|pra ontem|para ontem|quanto antes|com pressa)(?![a-z])|(?<!\b(?:vou|vamos|irei|nao) )(?<![a-z])(?:sair|sai|saia|saindo|saida|enviar|envie|envia|enviado|entregar|entregue|entrega|despachar|despache|despacha|mandar|mande|manda|embarcar|embarque)(?![a-z])(?:\W+\w+){0,4}?\W+(?:hoje|hj)(?![a-z])|(?<![a-z])(?:preciso|precisa|precisamos|tem que (?:chegar|sair))(?![a-z])[^.?!]{0,25}(?<![a-z])(?:hoje|hj|amanha cedo)(?![a-z])/,
   rastreio: /(?<![a-z])rastre\w*|(?<![a-z])onde (?:esta|ta)(?![a-z])|(?<![a-z])cade(?![a-z])|(?<![a-z])quando chega(?![a-z])|(?<![a-z])(?:ja )?chegou(?![a-z])(?=[^.!]*\?)/,
   cobranca: /(?<![a-z])tem como\s*\?|(?<![a-z])e ai\s*\?|(?<![a-z])(?:conseguiu|conseguiram|novidades?|posicao|retorno|ja (?:saiu|foi)|alguma (?:noticia|posicao)|ficou pronto)(?![a-z])|(?<![a-z])saiu(?![a-z])(?=[^.!]*\?)/,
-  endereco: /(?<![a-z])endereco(?![a-z])|(?<![a-z])cep(?![a-z])[^.?!]{0,20}errad\w*|(?<![a-z])(?:outro|novo) local(?![a-z])|(?<![a-z])(?:mudar|trocar|alterar) (?:o )?(?:local|entrega)(?![a-z])|(?<![a-z])(?:vai|vem|quer|pode) (?:retirar|buscar|pegar)(?![a-z])|(?<![a-z])retirada(?![a-z])(?! ?0\d)/,
+  endereco: /(?<![a-z])endereco(?![a-z])|(?<![a-z])cep(?![a-z])[^.?!]{0,20}errad\w*|(?<![a-z])(?:outro|novo) local(?![a-z])|(?<![a-z])(?:mudar|trocar|alterar) (?:o )?(?:local|entrega)(?![a-z])/,
   cancelar: /(?<!\bnao (?:precisa |quero |vou |e |precisa mais )?)(?<![a-z])(?:cancel(?:a|ar|e|em|amento)|estorn(?:a|ar|e)|suspend(?:e|er)|segur(?:a|ar))(?![a-z])|(?<![a-z])desist\w*|(?<![a-z])nao quer(?:em)? mais(?![a-z])|(?<![a-z])nao vai (?:querer|levar)(?![a-z])/,
+  retirada: /(?<![a-z])(?:(?:vai|vem|vao|quer|querem|pode|ira|iram) (?:retirar|buscar|pegar)|(?:sera|vai ser|vai ficar) (?:uma )?retirad[oa]|retirada(?![a-z])(?! ?0\d)|retirar(?![a-z])|cliente (?:retira|busca|pega)(?![a-z])|retira ?0?1(?![0-9]))/,
+  emergencia: /(?<![a-z])(?:emergenc\w*|carenc\w*)(?![a-z])/,
   estoque: /(?<![a-z])(?:transfer(?:e|ir|encia|encias)(?![a-z])(?![^.?!]*(?<![a-z])(?:pix|pagamento|bancaria|ted|boleto))|estoque|saldo|tem \d+ (?:pecas?|un\w*)|(?:preciso|precisamos) de \d+ pecas?|quantas pecas)(?![a-z])/,
   substituto: /(?<![a-z])(?:pedido anterior|veio (?:errado|trocado|faltando|incompleto)|foi errado|esta errado|errou|refaz\w*|substitu\w*|faltou \w+|faltando)(?![a-z])/,
   documento: /(?<![a-z])(?:nota fiscal|danfe|nf-?e?|boleto|segunda via|comprovante|xml)(?![a-z])/,
@@ -168,6 +170,13 @@ const TEXTOS = Object.freeze({
   semNumeroSubstituto: 'Qual é o número do pedido que precisa de correção?',
   numeroDuvida: 'Vi um número aqui, mas não sei se é do pedido ou da nota. Qual é o número do pedido?',
   confirmaNao: 'Sem problema! Me manda o número do pedido certo que eu olho para você.',
+  semNumeroRetirada: 'Anotei que o cliente vai retirar. Qual é o número do pedido? Eu aviso o pessoal da retirada.',
+  semNumeroEmergencia: 'Posso pedir análise de emergência. Qual é o número do pedido?',
+  retiradaEncaminhada: 'Encaminhei para o pessoal da retirada; passamos o aviso assim que possível.',
+  retiradaAnotada: 'Anotei que o cliente vai retirar; a equipe passa o aviso assim que possível.',
+  emergenciaAnalise: 'Iremos fazer uma análise se o pedido pode ser como emergência, mas já estamos pedindo uma prioridade.',
+  emergenciaJa: 'Ele já está como emergência; já estamos acompanhando.',
+  expedicaoAvisada: 'Mandei mensagem para a expedição verificar.',
   naoLocalizeiEla: 'Me manda o número que você está procurando que eu busco aqui.',
   documento: 'Nota fiscal, boleto e segunda via a equipe resolve direto; fale com a logística.',
   humano: 'Para falar com a equipe, chame a logística direto; por aqui eu só olho o andamento dos pedidos.',
@@ -204,6 +213,8 @@ const textoConfirmaPedido = (pedidos) => 'É sobre ' + (pedidos.length > 1 ? 'os
 function perguntaSemPedido(intencoes, ignorados) {
   const i = intencoes || [];
   if (i.includes('cancelar')) return TEXTOS.semNumeroCancelar;
+  if (i.includes('retirada')) return TEXTOS.semNumeroRetirada;
+  if (i.includes('emergencia')) return TEXTOS.semNumeroEmergencia;
   if (i.includes('estoque')) return TEXTOS.semNumeroEstoque;
   if (i.includes('endereco')) return TEXTOS.semNumeroEndereco;
   if (i.includes('substituto')) return TEXTOS.semNumeroSubstituto;
@@ -227,6 +238,15 @@ const frase = (s) => { const t = texto(s, 400); return t && !/[.!?]$/.test(t) ? 
 
 /* r = resultado do rastreio da Central das vendedoras (rastreio.js, com a etapa). Devolve { linhas, concluido, encontrado, bloqueado, situacao }.
  * Só entram textos prontos do rastreio e dados sem pessoa: nunca nome de separador/conferente, cliente, valor ou observação de ocorrência. */
+const semAc = (t) => String(t == null ? '' : t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+// Transportadora do pedido (nome do SC9): Retira 01 é a retirada NO LOCAL; Retira 02, 03 e 04 são correio; Emergência é uma transportadora própria.
+function infoTransporte(r) {
+  const nome = String((r && r.detalhes && r.detalhes.transportadora) || ''), n = semAc(nome);
+  const etapas = r && Array.isArray(r.etapas) ? r.etapas : [];
+  const feita = (c) => (etapas.find((x) => x.cod === c) || {}).estado === 'feita';
+  const concluido = Boolean(r && r.achado && r.resumo && r.resumo.nivel === 'concluido');
+  return { nome, retira01: /^retira 0?1$/.test(n), emergencia: n === 'emergencia', concluido, naExpedicao: !concluido && feita('saida'), separadoConferido: feita('sep') && feita('conf') };
+}
 function resumoDoPedido(r, pedido) {
   if (!r || (!r.achado && !r.bloqueio)) return { encontrado: false, concluido: false, bloqueado: false, situacao: 'nao_achado', pedido };
   if (!r.achado) return { encontrado: true, concluido: false, bloqueado: true, situacao: 'bloqueado', pedido };
@@ -276,15 +296,20 @@ function blocoPedido(r, pedido, opc) {
   }
   const achado = true, aberto = !concluido;
   const pedidoAlteracao = ['endereco', 'cancelar', 'estoque', 'substituto'].filter((k) => ints.includes(k));
+  const av = o.avisos || {}, tr = infoTransporte(r), quer = ints.includes('retirada'), emerg = ints.includes('emergencia');
   if (aberto) {
     if (ints.includes('rastreio') && !ints.includes('urgente')) L.push(TEXTOS.rastreioPendente);
     for (const k of pedidoAlteracao) L.push(TEXTO_INTENCAO[k]);
-  } else if (achado && pedidoAlteracao.length) L.push(TEXTOS.jaDespachado);
+    if (quer) L.push(av.retira ? TEXTOS.retiradaEncaminhada : TEXTOS.retiradaAnotada);
+    else if (av.retira) L.push(TEXTOS.retiradaEncaminhada);
+    if (emerg) L.push(tr.emergencia ? TEXTOS.emergenciaJa : TEXTOS.emergenciaAnalise);
+  } else if (achado && (pedidoAlteracao.length || quer || emerg)) L.push(TEXTOS.jaDespachado);
   else if (ints.includes('rastreio')) L.push(TEXTOS.rastreioDespachado);
+  if (av.expedicao) L.push(TEXTOS.expedicaoAvisada);
   // Prioridade (a fixação para a equipe acontece por trás, sem expor controle interno): não se promete para cancelamento nem para pedido de outra unidade.
   const desceu = Array.isArray(r.etapas) && r.etapas.some((e) => e.cod === 'saida' && e.estado === 'feita');
-  if (aberto && !desceu && !outraUnidade && !ints.includes('cancelar')) L.push(totalBloq ? TEXTOS.prioridadeBloqueio : ints.includes('urgente') ? TEXTOS.registrouUrgente : TEXTOS.registrou);
-  else if (aberto && desceu && ints.includes('urgente') && !ints.includes('cancelar')) L.push(TEXTOS.prioridadeDespacho);
+  if (aberto && !desceu && !outraUnidade && !ints.includes('cancelar') && !emerg) L.push(totalBloq ? TEXTOS.prioridadeBloqueio : ints.includes('urgente') ? TEXTOS.registrouUrgente : TEXTOS.registrou);
+  else if (aberto && desceu && ints.includes('urgente') && !ints.includes('cancelar') && !emerg) L.push(TEXTOS.prioridadeDespacho);
   else if (aberto && o.fixacao === 'ja_fixado' && !ints.includes('cancelar')) L.push(TEXTOS.jaAcompanhado);
   return L.join('\n');
 }
@@ -303,6 +328,30 @@ function montarResposta({ blocos, excedeu, baseEm, agora, algumEncontrado, sauda
   let t = partes.join('\n\n');
   if (t.length > MAX_RESPOSTA) t = t.slice(0, MAX_RESPOSTA - 1).replace(/\s+\S*$/, '') + '…';
   return t;
+}
+
+/* ---------------------------------------------------------------- avisos a outros telefones (Retira e Expedição) */
+// resultados: [{ pedido, r, resumo }]; destinos: { retira: '+55...', expedicao: '+55...' } (só os configurados). Puro: não envia nada.
+// Devolve { envios: [{ destino, para, pedido, texto }], avisos: { pedido: { retira, expedicao } } }.
+// Retira: o cliente vai retirar (qualquer pedido em aberto) ou o pedido é Retira 01 (retirada no local) e ela está cobrando.
+// Expedição: ela está cobrando/pedindo urgência/rastreio e o pedido consta despachado ou já na expedição para despachar (e não é caso da retirada).
+function decidirEncaminhamentos({ resultados, intencoes, nome, textoMsg, destinos }) {
+  const ints = Array.isArray(intencoes) ? intencoes : [], dst = destinos || {}, envios = [], avisos = {};
+  const cobra = ['cobranca', 'urgente', 'rastreio'].some((k) => ints.includes(k)) || ints.includes('emergencia');
+  const quem = texto(nome, 40) || 'A vendedora', dela = texto(textoMsg, 220);
+  for (const x of resultados || []) {
+    if (!x || !x.resumo || !x.resumo.encontrado) continue;
+    const t = infoTransporte(x.r), p = x.pedido, a = {};
+    if (dst.retira && !t.concluido && (ints.includes('retirada') || (t.retira01 && cobra))) {
+      a.retira = true;
+      envios.push({ destino: 'retira', para: dst.retira, pedido: p, texto: 'Oi, retirada! ' + quem + ' avisou do pedido ' + p + (t.retira01 ? ' (Retira 01, retirada no local)' : '') + (ints.includes('retirada') ? ': o cliente vai retirar.' : ': está cobrando o andamento.') + (dela ? ' Mensagem dela: "' + dela + '"' : '') + ' Podem verificar e avisar por aqui assim que possível? Obrigado!' });
+    } else if (dst.expedicao && cobra && (t.concluido || t.naExpedicao)) {
+      a.expedicao = true;
+      envios.push({ destino: 'expedicao', para: dst.expedicao, pedido: p, texto: 'Oi, expedição! ' + quem + ' perguntou pelo pedido ' + p + '. No SC9 consta ' + (t.concluido ? 'despachado' : 'separado, conferido e na expedição para despachar') + (t.nome ? ' (' + t.nome + ')' : '') + '. Podem verificar, por favor?' });
+    }
+    if (a.retira || a.expedicao) avisos[p] = a;
+  }
+  return { envios, avisos };
 }
 
 /* ---------------------------------------------------------------- fixar */
@@ -427,7 +476,7 @@ function registrarInteracao(diaAntigo, { em, vid, quem, telefone, tipo, pedidos,
 
 module.exports = {
   ErroBot, FUSO, VERSAO_FORMATO, LIMITES_PADRAO, FAIXAS, MAX_PEDIDOS, MAX_TEXTO, MAX_RESPOSTA, MAX_VENDEDORAS, MAX_ALTERACOES, MAX_INTERACOES_DIA, MAX_FIXADOS_BOT, BASE_VELHA_H, TEXTOS, TEXTO_INTENCAO, INTENCOES,
-  detectarIntencoes, saudacaoDoDia, saudacaoDaMensagem, textoSaudacao, textoAbertura, textoConfirmaPedido, respostaConfirmacao, perguntaSemPedido,
+  detectarIntencoes, saudacaoDoDia, saudacaoDaMensagem, textoSaudacao, textoAbertura, textoConfirmaPedido, respostaConfirmacao, infoTransporte, decidirEncaminhamentos, perguntaSemPedido,
   telefoneE164, chaveTelefone, mascararTelefone, horaDaMensagem, numeroDoPedido, extrairPedidos, tipoSemPedido,
   resumoDoPedido, blocoPedido, montarResposta, textoLimiteDia, decidirFixacao,
   novaConfig, normalizarConfig, limitesValidos, etagDe, aplicarAcao, cadastrarAutomatico, MAX_AUTO_DIA, acharVendedora, visaoVendedora,

@@ -203,3 +203,17 @@ test('envio que falha (WhatsApp desconectado): a mensagem volta para a fila e na
     enviar: async () => { throw new Error('sem conexão com o WhatsApp'); }, presenca: { digitando: async () => {}, parou: async () => {} } });
   assert.equal(await o2.receber(m.msg('e1')), 'adiada'); assert.equal(o2.estado().fila, 1); assert.equal(o2.estado().enviosHoje, 0);
 });
+
+test('avisos internos (Retira/Expedição): vão depois da resposta, só para números liberados, no mesmo ritmo; sombra não envia', async () => {
+  const ingest = async () => ({ ok: true, status: 200, dados: { autorizada: true, respostaSugerida: 'Encaminhei para o pessoal da retirada.', item: { id: 'it-9' }, encaminhar: [{ para: '+5511966119549', texto: 'Oi, retirada! pedido 400001' }, { para: '+5511999999999', texto: 'fora da lista' }] } });
+  const a = montar({ ingest, cfg: { encaminharPermitidos: ['5511966119549'] } });
+  await a.o.receber(a.msg('av1'));
+  assert.equal(a.mundo.enviados.length, 2, 'resposta + um aviso (o número fora da lista é recusado)');
+  assert.equal(a.mundo.enviados[0].jid, '5511900000001@s.whatsapp.net');
+  assert.equal(a.mundo.enviados[1].jid, '5511966119549@s.whatsapp.net'); assert.match(a.mundo.enviados[1].texto, /pedido 400001/);
+  assert.ok(a.mundo.enviados[1].em - a.mundo.enviados[0].em >= 6000, 'nunca duas mensagens com menos de 6 s');
+  assert.ok(a.mundo.logs.some((l) => /fora de ENCAMINHAR_PERMITIDOS/.test(l)));
+  const b = montar({ ingest, cfg: { modo: 'sombra', encaminharPermitidos: ['5511966119549'] } });
+  await b.o.receber(b.msg('av2')); assert.equal(b.mundo.enviados.length, 0, 'sombra não envia nada');
+  const c = montar({ ingest }); await c.o.receber(c.msg('av3')); assert.equal(c.mundo.enviados.length, 1, 'sem lista liberada, nenhum aviso sai');
+});
