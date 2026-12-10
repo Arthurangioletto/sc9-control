@@ -81,7 +81,7 @@ test('resposta: atrasado, despachado, não localizado e bloqueado só por digita
   const desp = bloco(snap([linha({ status: 'Enviado', nf: '885234', pickEnd: '2026-11-18T15:00:00.000Z', confEnd: '2026-11-19T11:00:00.000Z' })], { entregaInfo: [['0355386', { data: '2026-11-22T03:00:00.000Z' }]] }), '355386');
   assert.match(desp, /Saiu em 22\/11 pela transportadora/); assert.doesNotMatch(desp, /O que falta/); semNomes(desp);
   const nao = bloco(snap([linha()]), '999999');
-  assert.match(nao, /Não achei esse pedido por aqui; confere o número para mim\?/);
+  assert.match(nao, /Não achei esse pedido\. Confere o número\?/);
   const bq = bloco(snap([linha()], { bloqueioPorPedido: [['830001', { c: ['01'], e: [], n: 2 }]] }), '830001');
   assert.match(bq, /parado por uma pendência de crédito, então ainda não foi separado\. Quem libera é o financeiro\./); assert.match(bq, /Assim que o bloqueio sair, peço prioridade\./); assert.doesNotMatch(bq, /Protheus|código 01/);
   // o bloqueio de OUTRO pedido nunca aparece na resposta de um pedido consultado
@@ -304,4 +304,11 @@ test('intenção "entrada" (dar entrada na peça) é reconhecida', () => {
   for (const t of ['preciso que você faça entrada nessa peça', 'pode dar entrada no produto 123?', 'faz a entrada da nf 4500', 'lança a entrada do material'])
     assert.ok(B.detectarIntencoes(t).includes('entrada'), t);
   assert.ok(!B.detectarIntencoes('a entrada do prédio está fechada').includes('entrada'));
+});
+
+test('educação: "tudo bem, e você?" responde ao cumprimento; "oi, tudo bem?" continua sendo cumprimento', () => {
+  for (const t of ['tudo bem, e você?', 'Tudo bem', 'estou bem, obrigada', 'tudo ótimo graças a Deus']) assert.equal(B.tipoSemPedido(t), 'bem', t);
+  for (const t of ['oi, tudo bem?', 'bom dia, tudo bem?', 'tudo bem?', 'Boa tarde']) assert.equal(B.tipoSemPedido(t), 'saudacao', t);
+  assert.match(B.TEXTOS.bem, /^Também estou bem/);
+  assert.match(B.textoSaudacao('Boa tarde'), /^Boa tarde! Tudo bem\?/);
 });
