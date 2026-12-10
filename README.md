@@ -1253,6 +1253,8 @@ Ficou de fora de propósito (segue na lista acima): "coloca valor"; significado 
 
 **Melhorias de estabilidade e cuidado (conector):** mensagens que chegam enquanto o conector reinicia (deploy) agora são aceitas se tiverem menos de 6 h; a chamada ao SC9 espera até 70 s (partida a frio); o aviso do fim do dia só vai a quem já falou com o bot e nunca em modo sombra; avisos internos têm teto de 10 por dia por destino e não se repetem por 3 h. O bot também responde "Também estou bem" quando a vendedora responde ao "tudo bem?".
 
+**Humano na conversa:** quando alguém da equipe escreve na conversa (pelo celular ou pelo WhatsApp Web, mensagem do próprio número que não foi enviada pelo bot), o conector fica quieto nessa conversa por 1 hora depois da última fala do humano (60 min, fixo). Nesse tempo a mensagem da vendedora ainda vai para o SC9 (pedido fixado e item na Central), mas o bot não responde, não manda ausência nem aviso do fim do dia para ela. Passada 1 hora, volta a responder. Fala antiga (histórico) não pausa.
+
 **Alerta no celular (opcional):** defina `NTFY_TOPIC` no worker com um nome longo e secreto (16 a 64 letras, números, `-` ou `_`), instale o app ntfy e assine o mesmo tópico. Se o conector parar ou ficar mais de 10 min sem conexão, chega um aviso curto (nunca mensagem, nome ou telefone), no máximo um a cada 30 min.
 
 **Painel "O que o bot está aprendendo"** (na tela do Bot de WhatsApp, só administrador): lista os trechos de mensagens que o bot não entendeu (sem telefone nem nome) e os assuntos mais perguntados. Você escolhe o assunto e as palavras e clica em *Ensinar*; a palavra passa a valer como aquele assunto. Nada muda sozinho. Limites: 200 trechos, 50 regras, 14 dias de contagem.

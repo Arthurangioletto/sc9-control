@@ -19,22 +19,24 @@ function criarOrquestrador(d) {
   const ler = async (nome, padrao) => { try { const v = await d.armazem.ler(nome); return v == null ? padrao : v; } catch { return padrao; } };
   const gravar = async (nome, obj) => { try { await d.armazem.gravar(nome, obj); } catch (e) { log('erro', 'Não consegui gravar ' + nome + ': ' + (e && e.message)); } };
 
-  let carregado = false, fila = [], vistos = [], conhecidos = [], ausencias = {}, envios = L.estadoNovo(''), ultimoEnvio = 0, fechado = false;
+  let carregado = false, fila = [], vistos = [], conhecidos = [], ausencias = {}, pausas = {}, envios = L.estadoNovo(''), ultimoEnvio = 0, fechado = false;
   let corrente = Promise.resolve();
   const serial = (fn) => { const p = corrente.then(fn, fn); corrente = p.catch(() => {}); return p; };
 
   async function carregar() {
     if (carregado) return;
     fila = await ler('fila.json', []); vistos = await ler('vistos.json', []); conhecidos = await ler('conhecidos.json', []);
-    const est = await ler('estado.json', {}); ausencias = est.ausencias || {}; envios = est.envios || L.estadoNovo('');
+    const est = await ler('estado.json', {}); ausencias = est.ausencias || {}; pausas = est.pausas && typeof est.pausas === 'object' ? est.pausas : {}; envios = est.envios || L.estadoNovo('');
     if (!Array.isArray(fila)) fila = []; if (!Array.isArray(vistos)) vistos = []; if (!Array.isArray(conhecidos)) conhecidos = [];
     carregado = true;
   }
   const salvarFila = () => gravar('fila.json', fila);
-  const salvarEstado = () => gravar('estado.json', { envios, ausencias });
+  const salvarEstado = () => gravar('estado.json', { envios, ausencias, pausas });
   const marcarVisto = async (id) => { vistos.push(id); if (vistos.length > MAX_VISTOS) vistos = vistos.slice(vistos.length - MAX_VISTOS); await gravar('vistos.json', vistos); };
   const hoje = () => L.partesSP(agora()).dia;
   const LIMITE_AVISOS_INTERNOS_DIA = 10, avisosInternos = { dia: '', n: {}, vistos: {} };
+  const PAUSA_HUMANO_MS = Math.max(1, Math.round(Number(cfg.pausaHumanoMin) || 60)) * 60e3; // um humano da equipe falou na conversa: o bot fica quieto por 1 h depois da última fala dele
+  const pausado = (tel) => Number(pausas[tel]) > agora();
   const iso = (ms) => new Date(ms).toISOString();
 
   /* envio com ritmo humano; devolve true se enviou */
@@ -68,6 +70,7 @@ function criarOrquestrador(d) {
     if (x.autorizada && !conhecidos.includes(m.telefone)) { conhecidos.push(m.telefone); await gravar('conhecidos.json', conhecidos); }
     const resposta = String(x.respostaSugerida || '').trim();
     if (x.duplicada || !resposta) return 'ok';
+    if (pausado(m.telefone)) { log('info', 'Humano na conversa com ***' + m.telefone.slice(-4) + ': não respondo até ' + new Date(pausas[m.telefone]).toISOString().slice(11, 16) + ' UTC (a mensagem já foi para a Central).'); return 'ok'; }
     if (!x.autorizada && !cfg.responderDesconhecidos) { log('info', 'Número não cadastrado: sem resposta (RESPONDER_DESCONHECIDOS desligado).'); return 'ok'; }
     if (cfg.modo !== 'responde') { log('info', 'SOMBRA: responderia a ***' + m.telefone.slice(-4) + ' com ' + resposta.length + ' caracteres (nada foi enviado).'); return 'ok'; }
     const enviou = await enviarComRitmo(m.jid, resposta, m.telefone, 'resposta');
@@ -90,6 +93,7 @@ function criarOrquestrador(d) {
 
   async function ausencia(m) {
     if (!cfg.ausenciaAtiva) return;
+    if (pausado(m.telefone)) return;
     if (!conhecidos.includes(m.telefone) && !cfg.ausenciaParaTodos) return; // só para quem já foi reconhecido como cadastrado
     const janela = L.chaveJanelaFechada(agora(), cfg.horario);
     if (ausencias[m.telefone] === janela) return;
@@ -121,6 +125,19 @@ function criarOrquestrador(d) {
     return 'enfileirada';
   }
 
+  /* Um humano da equipe escreveu na conversa (pelo celular ou pelo WhatsApp Web): o bot só volta a responder 1 h depois da última fala dele. Só vale fala recente. */
+  async function humanoEntrou({ telefone, hora }) {
+    await carregar();
+    if (!telefone) return false;
+    const quando = Number(hora) || agora(), ate = quando + PAUSA_HUMANO_MS;
+    if (ate <= agora() || ate <= (Number(pausas[telefone]) || 0)) return false; // fala antiga (histórico) ou que não estende a pausa
+    pausas[telefone] = ate;
+    for (const k of Object.keys(pausas)) if (Number(pausas[k]) <= agora()) delete pausas[k];
+    await salvarEstado();
+    log('info', 'Humano entrou na conversa com ***' + String(telefone).slice(-4) + ': o bot fica quieto nesta conversa por 1 h.');
+    return true;
+  }
+
   /* Fim do dia (16:25 às 18:05): pergunta ao SC9 quais vendedoras que pediram prioridade têm boa notícia (já saiu / vai sair) e avisa cada uma uma vez. */
   async function acompanhar() {
     const t = L.partesSP(agora()), min = t.hh * 60 + t.mm;
@@ -132,6 +149,7 @@ function criarOrquestrador(d) {
       for (const a of avisos) {
         const tel = String(a && a.tel || '').replace(/\D/g, ''), txt = String(a && a.texto || '').slice(0, 900);
         if (!tel || !txt) continue;
+        if (pausado(tel)) { log('info', 'Aviso do fim do dia não enviado a ***' + tel.slice(-4) + ': há um humano na conversa.'); continue; }
         if (!conhecidos.includes(tel)) { log('aviso', 'Aviso do fim do dia ignorado: ***' + tel.slice(-4) + ' nunca falou com o bot.'); continue; }
         if (cfg.modo !== 'responde') { log('info', 'SOMBRA: avisaria ***' + tel.slice(-4) + ' do fim do dia (nada foi enviado).'); continue; }
         if (await enviarComRitmo(tel + '@s.whatsapp.net', txt, tel, 'aviso do fim do dia')) n++;
@@ -160,7 +178,7 @@ function criarOrquestrador(d) {
     });
   }
 
-  return { receber, tick, acompanhar, carregar, estado: () => ({ fila: fila.length, enviosHoje: L.estadoDoDia(envios, hoje()).total, conhecidos: conhecidos.length, aberto: L.aberto(agora(), cfg.horario) }) };
+  return { receber, humanoEntrou, tick, acompanhar, carregar, estado: () => ({ fila: fila.length, enviosHoje: L.estadoDoDia(envios, hoje()).total, conhecidos: conhecidos.length, aberto: L.aberto(agora(), cfg.horario) }) };
 }
 
 module.exports = { criarOrquestrador };
