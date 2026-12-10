@@ -355,3 +355,19 @@ test('"pelo correio" vai para a retirada; "não precisa mais" é cancelamento (m
   assert.equal(B.opcaoDoMenu('3'), 3); assert.equal(B.opcaoDoMenu('opção 6'), 6); assert.equal(B.opcaoDoMenu('370936'), 0); assert.equal(B.opcaoDoMenu('7'), 0); assert.equal(B.opcaoDoMenu('2 peças'), 0);
   assert.match(B.textoMenu('Bom dia'), /^Bom dia! Me manda o número do pedido/);
 });
+
+test('conversas reais: "será enviado hoje?" é cobrança, não prioridade; "ainda não saiu" é cobrança', () => {
+  const B = require('../whatsapp-bot-core.js');
+  const i1 = B.detectarIntencoes('Será enviado hj esse pedido?');
+  assert.ok(!i1.includes('urgente'), String(i1));
+  assert.ok(i1.includes('cobranca'), String(i1));
+  const i2 = B.detectarIntencoes('Esse pedido tirei anteontem e ainda não saiu da empresa.');
+  assert.ok(i2.includes('cobranca'), String(i2));
+  assert.ok(B.detectarIntencoes('preciso que saia hoje, é urgente').includes('urgente'));
+});
+
+test('agradecimento varia o texto', () => {
+  const B = require('../whatsapp-bot-core.js');
+  const set = new Set(['a1', 'b22', 'c333', 'd4444', 'e55555', 'f1'].map((x) => B.agradecer(x)));
+  assert.ok(set.size >= 2);
+});
