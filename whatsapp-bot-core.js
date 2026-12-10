@@ -139,9 +139,14 @@ const RE_INT = {
   itens: /(?<![a-z])(?:incluir|adicionar|acrescentar|tirar|retirar|remover) (?:mais )?(?:um|uma|\d+)?\s*(?:item|produto|peca)(?![a-z])|(?<![a-z])(?:mudar|alterar|trocar) (?:a )?(?:quantidade|produto|item)(?![a-z])/
 };
 const INTENCOES = Object.freeze(Object.keys(RE_INT));
-function detectarIntencoes(t) {
-  const s = sa(t);
-  return INTENCOES.filter((k) => RE_INT[k].test(s));
+function detectarIntencoes(t, regras) {
+  const s = sa(t), r = INTENCOES.filter((k) => RE_INT[k].test(s));
+  // regras aprovadas pelo administrador no painel de sugestões: palavra inteira -> assunto que o bot já conhece
+  for (const g of Array.isArray(regras) ? regras : []) {
+    if (!g || !INTENCOES.includes(g.intencao) || r.includes(g.intencao)) continue;
+    if ((Array.isArray(g.palavras) ? g.palavras : []).some((p) => { const q = sa(p).trim(); return q.length >= 2 && new RegExp('(?<![a-z])' + q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![a-z])').test(s); })) r.push(g.intencao);
+  }
+  return r;
 }
 function saudacaoDoDia(agora) {
   const h = Number(new Date(agora || Date.now()).toLocaleTimeString('en-GB', { timeZone: FUSO, hour: '2-digit', hour12: false }).slice(0, 2));
@@ -301,6 +306,20 @@ function fraseDeAndamento(r) {
   return 'Já está na expedição, com a nota emitida, esperando a coleta da transportadora.';
 }
 
+/* Linha de etapas em texto (✓ feita, … em andamento): a vendedora vê de relance onde o pedido está. Só usa etapas que o rastreio já informa. */
+const ETAPAS_LINHA = [['sep', 'Separado'], ['conf', 'Conferido'], ['fat', 'Nota'], ['saida', 'Expedição'], ['desp', 'Despachado']];
+function linhaEtapas(r) {
+  const et = Array.isArray(r && r.etapas) ? r.etapas : [];
+  if (!et.length) return '';
+  const feita = (cod) => (et.find((x) => x.cod === cod) || {}).estado === 'feita';
+  const concluido = Boolean(r.resumo && r.resumo.nivel === 'concluido');
+  let marcou = false;
+  return ETAPAS_LINHA.map(([cod, nome]) => {
+    if (concluido || feita(cod)) return nome + ' ✓';
+    if (!marcou) { marcou = true; return nome + ' …'; }
+    return nome;
+  }).join(' → ');
+}
 function blocoPedido(r, pedido, opc) {
   const o = opc || {}, L = ['*Pedido ' + pedido + '*'];
   const ints = Array.isArray(o.intencoes) ? o.intencoes : [];
@@ -316,8 +335,11 @@ function blocoPedido(r, pedido, opc) {
     L.push('Está parado por uma pendência ' + (b.credito && b.credito.length ? 'de crédito' : b.estoque && b.estoque.length ? 'de estoque' : 'no pedido') + ', então ainda não foi separado. ' + (b.credito && b.credito.length ? 'Quem libera é o financeiro.' : b.estoque && b.estoque.length ? 'Quem resolve é o estoque.' : 'A logística avisa quem precisa liberar.'));
   } else if (concluido) {
     const d = r.detalhes || {}, m = /\d{2}\/\d{2}/.exec(String((r.resumo && r.resumo.texto) || ''));
-    L.push('Saiu' + (m ? ' em ' + m[0] : '') + (d.transportadora ? ' pela transportadora ' + texto(d.transportadora, 40) : '') + '.');
+    const le = linhaEtapas(r); if (le) L.push(le);
+    const tn = texto(d.transportadora, 40), correio = /^retira 0?[234]$/.test(semAc(tn));
+    L.push('Saiu' + (m ? ' em ' + m[0] : '') + (correio ? ' pelo correio (' + tn + ')' : tn ? ' pela transportadora ' + tn : '') + '.');
   } else {
+    const le = linhaEtapas(r); if (le) L.push(le);
     L.push(fraseDeAndamento(r));
     if (r.bloqueio) L.push(TEXTOS.bloqueioParcial);
   }
@@ -362,10 +384,18 @@ function montarResposta({ blocos, excedeu, baseEm, agora, algumEncontrado, sauda
 // Devolve { envios: [{ destino, para, pedido, texto }], avisos: { pedido: { retira, expedicao } } }.
 // Retira: o cliente vai retirar (qualquer pedido em aberto) ou o pedido é Retira 01 (retirada no local) e ela está cobrando.
 // Expedição: ela está cobrando/pedindo urgência/rastreio e o pedido consta despachado ou já na expedição para despachar (e não é caso da retirada).
+/* Texto de terceiro que vai para outra pessoa ou para a Central: sem links, sem formatação do WhatsApp e sem dados sensíveis (CPF, CNPJ, e-mail, telefone). */
+const limparTexto = (t, max) => texto(String(t == null ? '' : t)
+  .replace(/https?:\/\/\S+|www\.\S+/gi, ' ')
+  .replace(/[*_~`]/g, '')
+  .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, '[e-mail]')
+  .replace(/(?<!\d)\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}(?!\d)/g, '[CNPJ]')
+  .replace(/(?<!\d)\d{3}\.?\d{3}\.?\d{3}-?\d{2}(?!\d)/g, '[CPF]')
+  .replace(/(?<!\d)(?:\+?55\s?)?\(?\d{2}\)?\s?9?\d{4}[-\s]?\d{4}(?!\d)/g, '[telefone]'), max);
 function decidirEncaminhamentos({ resultados, intencoes, nome, textoMsg, destinos }) {
   const ints = Array.isArray(intencoes) ? intencoes : [], dst = destinos || {}, envios = [], avisos = {};
   const cobra = ['cobranca', 'urgente', 'rastreio'].some((k) => ints.includes(k)) || ints.includes('emergencia');
-  const quem = texto(nome, 40) || 'A vendedora', dela = texto(textoMsg, 220);
+  const quem = limparTexto(nome, 40) || 'A vendedora', dela = limparTexto(textoMsg, 220);
   for (const x of resultados || []) {
     if (!x || !x.resumo || !x.resumo.encontrado) continue;
     const t = infoTransporte(x.r), p = x.pedido, a = {};
@@ -502,8 +532,8 @@ function registrarInteracao(diaAntigo, { em, vid, quem, telefone, tipo, pedidos,
 }
 
 module.exports = {
-  ErroBot, FUSO, VERSAO_FORMATO, LIMITES_PADRAO, FAIXAS, MAX_PEDIDOS, MAX_TEXTO, MAX_RESPOSTA, MAX_VENDEDORAS, MAX_ALTERACOES, MAX_INTERACOES_DIA, MAX_FIXADOS_BOT, BASE_VELHA_H, TEXTOS, TEXTO_INTENCAO, INTENCOES,
-  detectarIntencoes, saudacaoDoDia, saudacaoDaMensagem, textoSaudacao, textoAbertura, textoConfirmaPedido, respostaConfirmacao, infoTransporte, decidirAcompanhamento, textoAcompanhamento, decidirEncaminhamentos, perguntaSemPedido,
+  INTENCOES, ErroBot, FUSO, VERSAO_FORMATO, LIMITES_PADRAO, FAIXAS, MAX_PEDIDOS, MAX_TEXTO, MAX_RESPOSTA, MAX_VENDEDORAS, MAX_ALTERACOES, MAX_INTERACOES_DIA, MAX_FIXADOS_BOT, BASE_VELHA_H, TEXTOS, TEXTO_INTENCAO, INTENCOES,
+  detectarIntencoes, saudacaoDoDia, saudacaoDaMensagem, textoSaudacao, textoAbertura, textoConfirmaPedido, respostaConfirmacao, infoTransporte, decidirAcompanhamento, textoAcompanhamento, decidirEncaminhamentos, limparTexto, perguntaSemPedido,
   telefoneE164, chaveTelefone, mascararTelefone, horaDaMensagem, numeroDoPedido, extrairPedidos, tipoSemPedido,
   resumoDoPedido, blocoPedido, montarResposta, textoLimiteDia, decidirFixacao,
   novaConfig, normalizarConfig, limitesValidos, etagDe, aplicarAcao, cadastrarAutomatico, MAX_AUTO_DIA, acharVendedora, visaoVendedora,

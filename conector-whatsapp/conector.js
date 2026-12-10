@@ -40,6 +40,7 @@ function pegarTrava() {
   if (vivo) { log('erro', 'Já existe outro conector rodando (pid ' + outro + '). Saindo.'); process.exit(1); }
   fs.writeFileSync(TRAVA, String(process.pid));
 }
+try { fs.chmodSync(DIR, 0o700); } catch { /* disco sem permissão de chmod: segue */ }
 pegarTrava();
 const soltarTrava = () => { try { if (fs.readFileSync(TRAVA, 'utf8') === String(process.pid)) fs.unlinkSync(TRAVA); } catch { /* já removida */ } };
 process.on('exit', soltarTrava);
@@ -48,7 +49,7 @@ for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => { log('info', 'Encerr
 /* ---------- armazenamento em arquivo (gravação atômica) ---------- */
 const armazem = {
   async ler(nome) { try { return JSON.parse(await fs.promises.readFile(path.join(DIR, nome), 'utf8')); } catch (e) { if (e.code === 'ENOENT') return null; throw e; } },
-  async gravar(nome, obj) { const alvo = path.join(DIR, nome), tmp = alvo + '.tmp'; await fs.promises.writeFile(tmp, JSON.stringify(obj)); await fs.promises.rename(tmp, alvo); },
+  async gravar(nome, obj) { const alvo = path.join(DIR, nome), tmp = alvo + '.tmp'; await fs.promises.writeFile(tmp, JSON.stringify(obj), { mode: 0o600 }); await fs.promises.rename(tmp, alvo); },
 };
 
 /* ---------- cliente do SC9 ---------- */
@@ -100,8 +101,17 @@ async function aoReceber(lote) {
   }
 }
 
+/* Alerta no celular do dono quando o conector cai (opcional: só com NTFY_TOPIC, um nome longo e secreto de tópico no ntfy.sh). Leva só o texto abaixo: nunca mensagem, nome ou telefone. No máximo um aviso a cada 30 min. */
+let ultimoAvisoDono = 0, caiuEm = 0;
+async function avisarDono(texto) {
+  const topico = String(process.env.NTFY_TOPIC || '').trim();
+  if (!/^[A-Za-z0-9_-]{16,64}$/.test(topico) || Date.now() - ultimoAvisoDono < 30 * 60e3) return;
+  ultimoAvisoDono = Date.now();
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 10000);
+  try { await fetch('https://ntfy.sh/' + topico, { method: 'POST', body: String(texto).slice(0, 200), headers: { Title: 'Conector do WhatsApp', Priority: 'high' }, signal: ctl.signal }); } catch { /* sem aviso: o log continua */ } finally { clearTimeout(t); }
+}
 function parar(motivo) {
-  parado = true; motivoParada = motivo;
+  parado = true; motivoParada = motivo; avisarDono('Parado: ' + String(motivo).slice(0, 120));
   log('erro', 'PARADO: ' + motivo);
   try { if (sock) sock.end(undefined); } catch { /* já fechado */ }
   sock = null;
@@ -136,10 +146,10 @@ async function conectar() {
         sock.requestPairingCode(telefonePareamento).then((codigo) => log('info', 'CÓDIGO DE PAREAMENTO: ' + codigo + '  (no celular: WhatsApp Business > Configurações > Aparelhos conectados > Conectar um aparelho > Conectar com número de telefone)')).catch((e) => log('erro', 'Não consegui gerar o código de pareamento: ' + e.message));
       }
       if (u.qr && !telefonePareamento) { log('info', 'Escaneie este QR no celular (WhatsApp Business > Configurações > Aparelhos conectados > Conectar um aparelho):'); require('qrcode-terminal').generate(u.qr, { small: true }); }
-      if (u.connection === 'open') { tentativas = 0; log('info', 'Conectado ao WhatsApp. Modo: ' + modo.toUpperCase() + (modo === 'sombra' ? ' (não envia nada).' : ' (responde).')); }
+      if (u.connection === 'open') { tentativas = 0; caiuEm = 0; log('info', 'Conectado ao WhatsApp. Modo: ' + modo.toUpperCase() + (modo === 'sombra' ? ' (não envia nada).' : ' (responde).')); }
       if (u.connection === 'close') {
         const codigo = u.lastDisconnect && u.lastDisconnect.error && u.lastDisconnect.error.output ? u.lastDisconnect.error.output.statusCode : 0;
-        sock = null;
+        sock = null; if (!caiuEm) caiuEm = Date.now();
         const dec = L.decidirReconexao(codigo, tentativas);
         if (dec.acao === 'parar') { if (codigo === DisconnectReason.loggedOut) guardarSessaoInvalida(); parar(dec.motivo); return; }
         tentativas += 1; log('aviso', 'Reconectando em ' + Math.round(dec.esperaMs / 1000) + ' s — ' + dec.motivo);
@@ -157,6 +167,7 @@ async function conectar() {
 log('info', 'Iniciando. Modo ' + modo.toUpperCase() + ' · horário ' + String(Math.floor(cfg.horario.ini / 60)).padStart(2, '0') + ':' + String(cfg.horario.ini % 60).padStart(2, '0') + '–' + String(Math.floor(cfg.horario.fim / 60)).padStart(2, '0') + ':' + String(cfg.horario.fim % 60).padStart(2, '0') + ' (Brasília) · tetos ' + cfg.limites.porDia + '/dia, ' + cfg.limites.porContatoDia + '/contato.');
 orq.carregar().then(() => conectar());
 setInterval(() => { orq.tick().catch((e) => log('erro', 'tick: ' + (e && e.message))); }, 60000).unref();
+setInterval(() => { if (caiuEm && Date.now() - caiuEm > 10 * 60e3) avisarDono('Sem conexão com o WhatsApp há mais de 10 minutos.'); }, 60000).unref();
 setInterval(() => { if (modo !== 'responde') return; orq.acompanhar().catch((e) => log('erro', 'acompanhar: ' + (e && e.message))); }, 300000).unref();
 setInterval(() => { const e = orq.estado(); log('info', (parado ? 'PARADO (' + motivoParada.slice(0, 60) + ')' : 'ativo') + ' · ' + (e.aberto ? 'aberto' : 'fechado') + ' · fila ' + e.fila + ' · envios hoje ' + e.enviosHoje); }, 30 * 60000).unref();
 setInterval(() => {}, 1 << 30); // mantém o processo vivo mesmo parado (um serviço que sai é reiniciado sozinho pela hospedagem e voltaria a tentar conectar)

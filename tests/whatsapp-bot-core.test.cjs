@@ -57,7 +57,7 @@ test('telefone: E.164, 9º dígito do Brasil, máscara', () => {
 test('resposta: situação, etapa atual, o que falta e base; nunca cita separador, conferente nem cliente', () => {
   const s = snap([linha({ pickStart: '2026-11-24T13:00:00.000Z', separador: '', conferente: '' })]);
   const t = bloco(s, '355386');
-  assert.match(t, /^\*Pedido 355386\*\nEstá sendo separado agora\./); assert.doesNotMatch(t, /Situação:|Etapa atual:|O que falta:|Previsão:/);
+  assert.match(t, /^\*Pedido 355386\*\n(?:[^\n]*→[^\n]*\n)?Está sendo separado agora\./); assert.doesNotMatch(t, /Situação:|Etapa atual:|O que falta:|Previsão:/);
   semNomes(t);
   const r = B.montarResposta({ blocos: [t], baseEm: s.savedAt, agora: AGORA.getTime(), algumEncontrado: true });
   assert.doesNotMatch(r, /Posição de|SC9|10 horas/, 'base em dia: nenhum rodapé');
@@ -311,4 +311,18 @@ test('educação: "tudo bem, e você?" responde ao cumprimento; "oi, tudo bem?" 
   for (const t of ['oi, tudo bem?', 'bom dia, tudo bem?', 'tudo bem?', 'Boa tarde']) assert.equal(B.tipoSemPedido(t), 'saudacao', t);
   assert.match(B.TEXTOS.bem, /^Também estou bem/);
   assert.match(B.textoSaudacao('Boa tarde'), /^Boa tarde! Tudo bem\?/);
+});
+
+test('limparTexto: tira links, formatação e dados sensíveis, mas preserva número de pedido', () => {
+  const t = B.limparTexto('*urgente* pedido 400123, cliente 123.456.789-09 tel (11) 99999-1234 a@b.com veja https://x.com/a', 220);
+  assert.ok(/400123/.test(t) && !/123\.456|99999|a@b|https|\*/.test(t), t);
+  assert.match(t, /\[CPF\]/); assert.match(t, /\[telefone\]/); assert.match(t, /\[e-mail\]/);
+});
+
+test('regras aprovadas no painel: palavra inteira vira o assunto escolhido, sem afetar o resto', () => {
+  const regras = [{ id: 'r1', intencao: 'rastreio', palavras: ['sumiu', 'cade o motoboy'] }, { id: 'r2', intencao: 'inexistente', palavras: ['xyz'] }];
+  assert.deepEqual(B.detectarIntencoes('o pedido 400100 sumiu', regras), ['rastreio']);
+  assert.deepEqual(B.detectarIntencoes('o pedido 400100 sumiusse', regras), []);
+  assert.deepEqual(B.detectarIntencoes('xyz', regras), []);
+  assert.deepEqual(B.detectarIntencoes('o pedido sumiu', []), []);
 });

@@ -27,8 +27,8 @@
   async function carregarTudo() {
     est.carregando = true; est.erro = ''; desenhar();
     try {
-      const [e, c, l] = await Promise.all([api('/api/whatsapp/estado'), api('/api/whatsapp/config'), api('/api/whatsapp/log')]);
-      est.estado = e.dados; est.cfg = c.dados; est.etag = c.etag; est.log = l.dados; est.lim = Object.assign({}, est.cfg.limites);
+      const [e, c, l, sg] = await Promise.all([api('/api/whatsapp/estado'), api('/api/whatsapp/config'), api('/api/whatsapp/log'), api('/api/whatsapp/sugestoes').catch(() => ({ dados: null }))]);
+      est.sug = sg.dados; est.estado = e.dados; est.cfg = c.dados; est.etag = c.etag; est.log = l.dados; est.lim = Object.assign({}, est.cfg.limites);
     } catch (e) { est.erro = e.message; }
     est.carregando = false; desenhar();
   }
@@ -185,6 +185,30 @@
       (l.fixacoes || []).length ? h('div', { style: 'margin-top:12px' }, h('h3', { text: 'Fixações' }), h('ul', { class: 'mudo peq' }, l.fixacoes.slice(0, 20).map((x) => h('li', { text: C.horaBR(x.em) + ' · pedido ' + x.pedido + ' · ' + (x.quem || '—') + ' · ' + x.origem })))) : null);
   }
 
+  /* ---- sugestões: o bot só anota o que não entendeu e o que mais perguntam; nada muda sem o administrador aprovar ---- */
+  async function sugestaoAcao(corpo) { try { est.sug = (await api('/api/whatsapp/sugestoes', { corpo })).dados; est.erro = ''; } catch (e) { est.erro = e.message; } desenhar(); }
+  function cartaoSugestoes() {
+    const s = est.sug; if (!s) return null;
+    const NOME = { urgente: 'urgência', rastreio: 'rastreio', cobranca: 'cobrança', endereco: 'endereço', cancelar: 'cancelamento', estoque: 'estoque', substituto: 'substituto', retirada: 'retirada', emergencia: 'emergência', entrada: 'entrada de peça', documento: 'documento', humano: 'falar com pessoa', itens: 'itens' };
+    const nome = (k) => NOME[k] || k;
+    const temas = Object.entries(s.temas || {}).sort((a, b) => b[1] - a[1]).slice(0, 8);
+    return h('section', { class: 'card', 'aria-labelledby': 'h-sug' },
+      h('div', { class: 'card-titulo' }, h('h2', { id: 'h-sug', text: 'O que o bot está aprendendo' })),
+      h('p', { class: 'mudo peq', style: 'margin:0 0 8px', text: 'Sem telefone: só trechos curtos (que podem citar nomes) das mensagens que o bot não entendeu, guardados por 14 dias, e a contagem por assunto. Nada muda sozinho: você ensina, e a palavra passa a valer como o assunto escolhido.' }),
+      temas.length ? h('p', { class: 'peq' }, h('strong', { text: 'Assuntos mais perguntados: ' }), temas.map(([k, n]) => nome(k) + ' (' + n + ')').join(' · ')) : null,
+      (s.dias || []).length ? h('div', { class: 'zap-rolagem' }, h('table', { class: 'zap-tabela' }, h('thead', null, h('tr', null, ['Dia', 'Mensagens', 'Não entendi'].map((t) => h('th', { scope: 'col', text: t })))),
+        h('tbody', null, s.dias.slice().reverse().map((x) => h('tr', null, h('td', { text: x.dia }), h('td', { class: 'num', text: String(x.msgs) }), h('td', { class: 'num', text: String(x.naoEntendi) })))))) : null,
+      h('h3', { text: 'Mensagens que o bot não entendeu' }),
+      (s.itens || []).length ? h('ul', { class: 'peq', style: 'list-style:none;padding:0' }, s.itens.slice(0, 15).map((it, i) => h('li', { key: it.chave, style: 'border-top:1px solid #e5e7eb;padding:8px 0' },
+        h('div', null, '“' + it.t + '” ', h('span', { class: 'mudo', text: '· ' + it.n + 'x' })),
+        h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;margin-top:4px' },
+          h('select', { id: 'sug-a-' + i, 'aria-label': 'Assunto' }, (s.assuntos || []).map((k) => h('option', { value: k, text: nome(k) }))),
+          h('input', { id: 'sug-p-' + i, type: 'text', placeholder: 'palavras separadas por vírgula', 'aria-label': 'Palavras', style: 'flex:1;min-width:160px' }),
+          h('button', { type: 'button', class: 'btn peq', onclick: () => sugestaoAcao({ acao: 'regra', chave: it.chave, intencao: root.document.getElementById('sug-a-' + i).value, palavras: root.document.getElementById('sug-p-' + i).value }) }, 'Ensinar'),
+          h('button', { type: 'button', class: 'btn peq', onclick: () => sugestaoAcao({ acao: 'ignorar', chave: it.chave }) }, 'Ignorar'))))) : h('p', { class: 'mudo peq', text: 'Nada novo por enquanto.' }),
+      (s.regras || []).length ? h('div', { style: 'margin-top:10px' }, h('h3', { text: 'Regras que você aprovou' }), h('ul', { class: 'peq' }, s.regras.map((g) => h('li', { key: g.id }, nome(g.intencao) + ': ' + g.palavras.join(', ') + ' ', h('button', { type: 'button', class: 'btn peq', onclick: () => sugestaoAcao({ acao: 'remover_regra', id: g.id }) }, 'Remover'))))) : null);
+  }
+
   function cartaoComoAlimentar() {
     const e = est.estado, ex = 'curl -X POST "$URL_DO_SC9/api/whatsapp/ingest" \\\n  -H "X-Ingest-Token: $WHATSAPP_INGEST_TOKEN" -H "Content-Type: application/json" \\\n  -d \'{"id":"ID-UNICO","telefone":"+5511900000000","texto":"pedido 123456?","hora":"2026-01-01T12:00:00-03:00","tipo":"text"}\'';
     return h('section', { class: 'card', 'aria-labelledby': 'h-como' }, h('div', { class: 'card-titulo' }, h('h2', { id: 'h-como', text: 'Formas de alimentar a Central' })),
@@ -221,7 +245,7 @@
     else if (!est.estado) corpo = h('main', { class: 'pagina' }, h('div', { class: 'erro', role: 'alert' }, ic('alerta'), est.erro || 'Não consegui carregar.'));
     else corpo = h('main', { class: 'pagina anima' }, C.cabecalho('comentario', 'Bot de WhatsApp (vendedoras)', 'Cada mensagem vira um item na Central, em nome da vendedora cadastrada; pedidos que não estão feitos são fixados para a equipe.'),
       est.erro ? h('div', { class: 'erro', role: 'alert' }, ic('alerta'), est.erro) : null, cartaoEstado(),
-      h('div', { class: 'zap-grade' }, h('div', { class: 'zap-pilha' }, cartaoVendedoras(), cartaoLimites()), h('div', { class: 'zap-pilha' }, cartaoSimulador(), cartaoComoAlimentar())), cartaoLog());
+      h('div', { class: 'zap-grade' }, h('div', { class: 'zap-pilha' }, cartaoVendedoras(), cartaoLimites()), h('div', { class: 'zap-pilha' }, cartaoSimulador(), cartaoComoAlimentar())), cartaoSugestoes(), cartaoLog());
     $raiz.replaceChildren(topo, corpo);
     if (foco) { const el = root.document.getElementById(foco); if (el) { el.focus({ preventScroll: true }); if (ini != null && el.setSelectionRange && /^(text|search|tel)$/.test(el.type || '')) { try { el.setSelectionRange(ini, ini); } catch (e) { /* tipo sem seleção */ } } } }
     root.scrollTo(0, y);
