@@ -67,8 +67,11 @@ const sc9 = { ingest: chamarSc9, respondida: chamarSc9 };
 let sock = null, parado = false, tentativas = 0, motivoParada = '', reiniciando = false;
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
 const idsDoBot = new Set(), enviandoPara = new Map();
+const imagens = new Map(); // id da mensagem -> { mime, b64 }: só em memória (nunca vai para o disco) e só para quem pediu leitura de imagem (LER_IMAGENS=1)
+const LER_IMAGENS = env.LER_IMAGENS === '1', MAX_IMAGEM = 1.5 * 1024 * 1024;
 const orq = criarOrquestrador({
   cfg, sc9, armazem, log, agora: Date.now, rnd: Math.random, esperar,
+  imagemDe: (id) => imagens.get(id) || null, // fica na memória até sair da fila de 10 (a nova tentativa depois de um adiamento ainda a encontra)
   enviar: async (jid, texto) => {
     if (!sock) throw new Error('sem conexão com o WhatsApp');
     enviandoPara.set(jid, Date.now()); // o eco da nossa própria mensagem (fromMe) não pode ser tomado por um humano
@@ -111,9 +114,22 @@ async function aoReceber(lote) {
       const telefone = await telefoneDaMensagem(msg);
       if (!telefone) { log('aviso', 'Mensagem sem telefone identificável (contato LID sem mapeamento): ignorada.'); continue; }
       const seg = L.segundosDaMensagem(msg.messageTimestamp);
+      if (LER_IMAGENS && lida.tipo === 'image' && !lida.texto) await baixarImagem(msg, k.id); // print sem legenda: baixa para o SC9 ler (falhou? segue com o aviso de sempre)
       await orq.receber({ id: k.id, jid: k.remoteJid, telefone, nome: String(msg.pushName || '').slice(0, 60), tipo: lida.tipo, texto: lida.texto, hora: seg ? seg * 1000 : Date.now() });
     } catch (e) { log('erro', 'Erro ao tratar uma mensagem: ' + (e && e.message)); }
   }
+}
+
+async function baixarImagem(msg, id) {
+  try {
+    const x = L.desembrulhar(msg.message), im = x && x.imageMessage;
+    if (!im || !L.MIMES_IMAGEM.has(im.mimetype) || Number(im.fileLength) > MAX_IMAGEM) return;
+    const { downloadMediaMessage } = await import('@whiskeysockets/baileys');
+    const buf = await Promise.race([downloadMediaMessage(msg, 'buffer', {}, { logger: require('pino')({ level: 'silent' }), reuploadRequest: sock && sock.updateMediaMessage }), esperar(15000).then(() => null)]);
+    if (!buf || !buf.length || buf.length > MAX_IMAGEM) return;
+    if (imagens.size >= 10) imagens.delete(imagens.keys().next().value);
+    imagens.set(id, { mime: im.mimetype, b64: buf.toString('base64') });
+  } catch (e) { log('aviso', 'Não consegui baixar a imagem: ' + (e && e.message)); }
 }
 
 /* Alerta no celular do dono quando o conector cai (opcional: só com NTFY_TOPIC, um nome longo e secreto de tópico no ntfy.sh). Leva só o texto abaixo: nunca mensagem, nome ou telefone. No máximo um aviso a cada 30 min. */

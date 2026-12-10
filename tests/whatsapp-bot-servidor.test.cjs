@@ -512,3 +512,35 @@ test('transferência: o número é do PRODUTO e não de um pedido (opção 5 ou 
   r = await ing('tr-6', 'preciso transferir o pedido 400007 para outra filial'); assert.match(r.respostaSugerida, /\*Pedido 400007\*/, 'com a palavra "pedido" o número é de pedido');
   assert.equal((await salvar({ acao: 'autocadastro', ativo: false })).status, 200);
 });
+
+test('leitura de imagem (IA): print com pedido vira consulta; imagem irrelevante é ignorada; sem pedido pede o número; desligada usa o aviso antigo; teto por dia', async () => {
+  let resposta = '', chamadas = 0, ultimo = null;
+  const ia = http.createServer((req, res) => { let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => { chamadas++; ultimo = { chave: req.headers['x-api-key'], corpo: JSON.parse(b) }; res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ content: [{ type: 'text', text: resposta }] })); }); });
+  await new Promise((r) => ia.listen(0, '127.0.0.1', r));
+  const H = { 'X-Ingest-Token': INGEST }, TEL = '+5511966660079', IMG = { mime: 'image/png', b64: 'iVBORw0KGgo=' };
+  assert.equal((await salvar({ acao: 'autocadastro', ativo: true })).status, 200);
+  const ing = async (id, texto, imagem, tel) => (await S.call('/api/whatsapp/ingest', { id, telefone: tel || TEL, nome: 'Vera Imagem', tipo: 'image', texto, imagem, hora: new Date().toISOString() }, { headers: H })).data;
+  try {
+    // desligada: aviso de sempre, sem chamar a IA
+    let r = await ing('im-0', '', IMG, '+5511966660080'); assert.match(r.respostaSugerida, /Ainda não consigo abrir imagem/); assert.equal(chamadas, 0);
+    Object.assign(process.env, { BOT_VISAO: '1', ANTHROPIC_API_KEY: 'chave-de-teste', ANTHROPIC_BASE_URL: 'http://127.0.0.1:' + ia.address().port, BOT_VISAO_LIMITE_DIA: '4' });
+    resposta = 'Aqui está: {"relevante":true,"tipo":"painel_sc9","pedidos":["370340","1234567890123","abc"],"resumo":"print do painel do pedido 370340"}';
+    r = await ing('im-1', '', IMG);
+    assert.equal(chamadas, 1); assert.equal(ultimo.chave, 'chave-de-teste'); assert.equal(ultimo.corpo.messages[0].content[0].source.data, IMG.b64);
+    assert.deepEqual(r.pedidos, ['370340'], 'o número lido na imagem vira consulta (e lixo é descartado)'); assert.match(r.respostaSugerida, /Pedido 370340/);
+    resposta = '{"relevante":false,"tipo":"outro","pedidos":[],"resumo":"meme"}';
+    r = await ing('im-2', '', IMG); assert.equal(r.respostaSugerida || '', '', 'figurinha/meme: sem resposta'); assert.equal(r.item, null);
+    resposta = '{"relevante":true,"tipo":"conversa","pedidos":[],"resumo":"cliente pedindo algo"}';
+    r = await ing('im-3', '', IMG); assert.match(r.respostaSugerida, /Vi a imagem, mas não achei o número do pedido/);
+    r = await ing('im-4', 'segue o pedido 370341', IMG); assert.equal(chamadas, 3, 'legenda com pedido: não gasta IA'); assert.deepEqual(r.pedidos, ['370341']);
+    resposta = 'isto não é JSON';
+    r = await ing('im-5', '', IMG, '+5511966660081'); assert.match(r.respostaSugerida, /Ainda não consigo abrir imagem/, 'resposta duvidosa da IA: aviso antigo');
+    r = await ing('im-6', '', IMG); assert.equal(chamadas, 4, 'teto diário atingido: nem chama'); 
+    r = await ing('im-7', '', IMG); assert.equal(chamadas, 4);
+    r = await ing('im-8', '', { mime: 'text/html', b64: 'PGh0bWw+' }); assert.equal(chamadas, 4, 'só imagem de verdade');
+  } finally {
+    for (const k of ['BOT_VISAO', 'ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'BOT_VISAO_LIMITE_DIA']) delete process.env[k];
+    await new Promise((r) => ia.close(r));
+    assert.equal((await salvar({ acao: 'autocadastro', ativo: false })).status, 200);
+  }
+});

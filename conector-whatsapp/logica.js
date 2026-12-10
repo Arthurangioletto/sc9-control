@@ -102,6 +102,7 @@ function lerMensagem(m) {
     || (x.locationMessage ? { tipo: 'location', texto: '' } : null) || (x.contactMessage || x.contactsArrayMessage ? { tipo: 'contacts', texto: '' } : null)
     || null; // reactionMessage, protocolMessage, senderKeyDistributionMessage etc.: não são perguntas
 }
+const MIMES_IMAGEM = new Set(['image/jpeg', 'image/png', 'image/webp']);
 function segundosDaMensagem(ts) {
   if (ts && typeof ts === 'object' && typeof ts.toNumber === 'function') return ts.toNumber(); // Long do protobuf
   const n = Number(ts);
@@ -167,7 +168,7 @@ const chaveJanelaFechada = (ms, h) => String(proximaAbertura(ms, h));
 module.exports = {
   FUSO, MAX_TEXTO, MAX_FILA, LIMITES_PADRAO, TEXTO_AUSENCIA_PADRAO,
   partesSP, somaDias, msDeSP, lerHorario, aberto, proximaAbertura, chaveJanelaFechada,
-  ehConversaIndividual, telefoneDoJid, telefoneDaChave, desembrulhar, lerMensagem, segundosDaMensagem,
+  ehConversaIndividual, telefoneDoJid, telefoneDaChave, desembrulhar, lerMensagem, segundosDaMensagem, MIMES_IMAGEM,
   atrasoAntesDeResponder, atrasoDigitando, intervaloEntreEnvios,
   lerLimites, estadoNovo, estadoDoDia, podeEnviar, contarEnvio, decidirReconexao,
   enfileirar, retirar,

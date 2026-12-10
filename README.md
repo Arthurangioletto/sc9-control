@@ -1266,3 +1266,10 @@ Ficou de fora de propósito (segue na lista acima): "coloca valor"; significado 
 **Pedido que não está na base:** se a vendedora cita um pedido que o SC9 ainda não tem (acabou de ser lançado ou a base está desatualizada), o bot também o **fixa** como prioridade ("NÃO ACHADO NO SC9 · Solicitado por …"), abre o item na Central e responde que já pediu prioridade e avisou a equipe para atualizar os dados. Só não fixa se o rastreio nem conseguiu rodar (erro).
 
 **Números que escreveram e não estão cadastrados:** o bot continua sem responder a eles (a linha da empresa também recebe clientes), mas a tela do Bot de WhatsApp mostra no topo o número, o nome do perfil e a quantidade de mensagens (7 dias; o texto nunca é guardado), com o botão *Cadastrar como vendedora*. Depois de cadastrar, o próximo contato já é atendido.
+
+## Leitura de imagens (opcional, desligada por padrão)
+Prints do painel, pedido de venda e fotos sem legenda podem ser lidos por IA (Claude Haiku) para achar o número do pedido e ver se a imagem tem a ver com o trabalho.
+- Servidor SC9: `BOT_VISAO=1` e `ANTHROPIC_API_KEY` (segredo; só no Render). Opcionais: `BOT_VISAO_LIMITE_DIA` (padrão 40 imagens/dia), `BOT_VISAO_MODELO`.
+- Conector: `LER_IMAGENS=1` (baixa a imagem ≤ 1,5 MB, só em memória, e manda junto ao SC9).
+- Legenda com número de pedido não gasta IA. Imagem irrelevante (meme, foto pessoal) é ignorada. Resposta duvidosa, teto do dia ou erro: vale o aviso antigo ("não consigo abrir imagem").
+- O conteúdo da imagem é só dado: a IA devolve JSON, validado no servidor; nada da imagem vira resposta direta.

@@ -170,6 +170,7 @@ const TEXTOS = Object.freeze({
   saudacao: 'Tudo bem? Me manda o número do pedido que eu olho para você.',
   bem: 'Também estou bem, obrigado! Me manda o número do pedido que eu olho para você.',
   agradecimento: 'Imagina, de nada! Se precisar de mais alguma coisa, é só chamar.',
+  imagemSemPedido: 'Vi a imagem, mas não achei o número do pedido nela. Me manda o número por escrito? Já deixei anotado para a equipe.',
   agradecimentos: ['Imagina, de nada! Se precisar de mais alguma coisa, é só chamar.', 'Por nada! Qualquer coisa é só chamar.', 'Disponha! Se precisar, estou por aqui.'],
   saudacaoCurta: 'Pode falar, estou aqui! É só mandar o número do pedido ou a opção do menu.',
   ciente: '',
