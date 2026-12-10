@@ -223,7 +223,7 @@ test('resposta automática OPCIONAL (BOT_WHATSAPP_RESPONDE=1): envio pela Cloud 
   // áudio/imagem: pede o texto com o número do pedido e vira item para a equipe
   saidas.length = 0;
   await msg(TEL_VERA, '', 'audio'); await new Promise((r) => setTimeout(r, 150));
-  assert.match(saidas[0].corpo.text.body, /ainda não consigo abrir imagem, PDF ou áudio/);
+  assert.match(saidas[0].corpo.text.body, /Ainda não consigo abrir imagem, PDF ou áudio/);
   const m = (await todasZap()).find((l) => l.zap.tipoMsg === 'midia'); assert.ok(m); assert.equal(m.pedido, '');
   // saudação e agradecimento: resposta padrão curta, sem item
   const itens = (await todasZap()).length; saidas.length = 0;

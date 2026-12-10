@@ -59,6 +59,7 @@ module.exports = function criar(d) {
   const ultimos = new Map();            // chave do telefone -> { pedidos, em }: o último pedido que a vendedora consultou (para "Conseguiu??" sem número)
   const confirmacoes = new Map();       // chave do telefone -> { pedidos, intencoes, em }: pergunta "é sobre o pedido X?" aguardando o sim/não (também gravada no armazenamento, porque a instância gratuita dorme e perde a memória)
   const encaminhados = new Map();       // destino|pedido -> quando: não avisa o Retira/Expedição duas vezes sobre o mesmo pedido em 3 h
+  const avisosRecentes = new Map();     // 'tipo|chave' -> quando: arquivo/agradecimento não são respondidos duas vezes seguidas (parece robô)
   const desconhecidos = new Map();      // chave do telefone -> dia em que já recebeu a resposta padrão (uma por dia)
   const estadoEnvio = { ultimo: null };  // { em, ok, status } do último envio real (só em memória)
   const limiteAdmin = new Map();
@@ -162,6 +163,8 @@ module.exports = function criar(d) {
       });
     } catch (e) { console.error('Bot de WhatsApp: falha ao gravar a confirmação pendente:', e && e.message); }
   };
+  // true se este aviso já foi dado a esta pessoa dentro da janela; se não, marca agora
+  const jaAvisou = (k, agora, janela) => { const u = avisosRecentes.get(k); if (u && agora - u < janela) return true; if (avisosRecentes.size > 5000) avisosRecentes.clear(); avisosRecentes.set(k, agora); return false; };
   /* menu de opções pendente (mesma gravação das confirmações, chave com prefixo 'menu|'): 'escolher' = menu mostrado, falta o número da opção; 'opcao' = escolheu e falta o pedido (ou o texto) */
   const menus = new Map();
   const menuGravar = async (chave, valor) => { if (menus.size > 5000) menus.clear(); if (valor) menus.set(chave, valor); else menus.delete(chave); await confirmacoesGravar(chave, valor); };
@@ -189,7 +192,7 @@ module.exports = function criar(d) {
     let v = B.acharVendedora(cfg, telefone);
     const base = { resposta: '', tipo: '', pedidos: [], decisoes: [], vendedora: v && v.ativo ? { id: v.id, nome: v.nome, mascarado: B.mascararTelefone(v.telefone) } : null, fixou: [], fixaria: [], item: null, gravou: false, duplicada: false, ignorada: false, encaminhar: [] };
     const chave = B.chaveTelefone(telefone) || telefone, chaveMsg = msg.id ? origem + '|' + msg.id : '';
-    if (msg.tipo === 'reaction') return Object.assign(base, { tipo: 'reacao', ignorada: true }); // reação (emoji) a uma mensagem: não é uma pergunta
+    if (msg.tipo === 'reaction' || msg.tipo === 'sticker') return Object.assign(base, { tipo: msg.tipo === 'sticker' ? 'figurinha' : 'reacao', ignorada: true }); // figurinha também não é pergunta // reação (emoji) a uma mensagem: não é uma pergunta
     if (!v && cfg.autoCadastro && real && (origem === 'whatsapp' || origem === 'ingest')) { // cadastro automático (ligado pelo administrador): entra com o nome do perfil do WhatsApp
       const nova = await cadastrarAutomatico(telefone, msg.nome, agora);
       if (nova) { v = nova; base.vendedora = { id: v.id, nome: v.nome, mascarado: B.mascararTelefone(v.telefone) }; }
@@ -215,7 +218,7 @@ module.exports = function criar(d) {
     let alertar = '', tipo = '', resposta = '', pedidos = [], excedeu = false, intencoes = [], reaproveitou = false, menuOutros = false, textoEquipe = '';
     const textoMsg = String(msg.texto || '');
     const x = B.extrairPedidos(textoMsg);
-    if (msg.tipo !== 'text' && !x.pedidos.length) { tipo = 'midia'; resposta = B.TEXTOS.midia; } // imagem, PDF ou áudio sem número na legenda/nome do arquivo
+    if (msg.tipo !== 'text' && !x.pedidos.length) { tipo = 'midia'; resposta = B.TEXTOS.midia; if (real && jaAvisou('midia|' + chave, agora, 10 * 60e3)) resposta = ''; } // imagem, PDF ou áudio sem número na legenda/nome do arquivo
     else {
       pedidos = x.pedidos; excedeu = x.excedeu;
       if (real && origem === 'ingest') await sugLer().catch(() => null);
@@ -265,9 +268,9 @@ module.exports = function criar(d) {
         else if (outrosSemPedido) { tipo = 'sem_pedido'; resposta = outrosSemPedido; alertar = 'duvida'; }
         else if (confirmar) resposta = confirmar;
         else if (classe === 'ciente') resposta = '';
-        else if (classe === 'agradecimento') resposta = B.TEXTOS.agradecimento;
+        else if (classe === 'agradecimento') resposta = real && jaAvisou('obrigado|' + chave, agora, 30 * 60e3) ? '' : B.agradecer(msg.id || textoMsg);
         else if (classe === 'bem') resposta = B.TEXTOS.bem;
-        else if (classe === 'saudacao') { if (real && mp) resposta = B.textoSaudacao(B.saudacaoDaMensagem(textoMsg, agora)); else { resposta = B.textoMenu(B.saudacaoDaMensagem(textoMsg, agora)); mostrarMenu = true; } } // o menu aparece no máximo 1 vez a cada 30 minutos por pessoa
+        else if (classe === 'saudacao') { if (real && mp) resposta = B.TEXTOS.saudacaoCurta; else { resposta = B.textoMenu(B.saudacaoDaMensagem(textoMsg, agora)); mostrarMenu = true; } } // o menu aparece no máximo 1 vez a cada 30 minutos por pessoa
         else if (intencoes.includes('entrada')) { resposta = B.TEXTOS.entradaAnotada; alertar = 'entrada'; }
         else if (!prim && ['documento', 'humano', 'itens'].some((k) => intencoes.includes(k))) { resposta = B.TEXTOS.passeiEquipe; alertar = 'duvida'; } // nota, boleto, "me liga", mudança de itens: a equipe lê e responde
         else if (!prim && intencoes.includes('estoque') && palavras >= 5) { resposta = B.TEXTOS.transfAnotada; alertar = 'duvida'; } // ela já disse produto, quantidade e filial: não pergunta de novo

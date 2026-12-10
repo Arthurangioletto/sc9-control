@@ -124,9 +124,9 @@ const RE_PEDE = /(?<![a-z])(?:mas|porem|preciso|precisa|precisamos|pode|quero|qu
 
 /* O que a vendedora quer além de "como está o pedido": só reconhece o assunto e ajusta a resposta; nunca promete o que depende da equipe. */
 const RE_INT = {
-  urgente: /(?<![a-z])(?:urgen\w*|emergenc\w*|priori[zd]\w*|prioridade|asap|sem falta(?! de)|o mais rapido|pra ontem|para ontem|quanto antes|com pressa)(?![a-z])|(?<!\b(?:vou|vamos|irei|nao) )(?<![a-z])(?:sair|sai|saia|saindo|saida|enviar|envie|envia|enviado|entregar|entregue|entrega|despachar|despache|despacha|mandar|mande|manda|embarcar|embarque)(?![a-z])(?:\W+\w+){0,4}?\W+(?:hoje|hj)(?![a-z])|(?<![a-z])(?:preciso|precisa|precisamos|tem que (?:chegar|sair))(?![a-z])[^.?!]{0,25}(?<![a-z])(?:hoje|hj|amanha cedo)(?![a-z])/,
+  urgente: /(?<![a-z])(?:urgen\w*|emergenc\w*|priori[zd]\w*|prioridade|asap|sem falta(?! de)|o mais rapido|pra ontem|para ontem|quanto antes|com pressa)(?![a-z])|(?<!\b(?:vou|vamos|irei|nao|sera|vai|vai ser|sera que) )(?<![a-z])(?:sair|sai|saia|saindo|saida|enviar|envie|envia|enviado|entregar|entregue|entrega|despachar|despache|despacha|mandar|mande|manda|embarcar|embarque)(?![a-z])(?:\W+\w+){0,4}?\W+(?:hoje|hj)(?![a-z])|(?<![a-z])(?:preciso|precisa|precisamos|tem que (?:chegar|sair))(?![a-z])[^.?!]{0,25}(?<![a-z])(?:hoje|hj|amanha cedo)(?![a-z])/,
   rastreio: /(?<![a-z])rastre\w*|(?<![a-z])onde (?:esta|ta)(?![a-z])|(?<![a-z])cade(?![a-z])|(?<![a-z])quando chega(?![a-z])|(?<![a-z])(?:ja )?chegou(?![a-z])(?=[^.!]*\?)/,
-  cobranca: /(?<![a-z])tem como\s*\?|(?<![a-z])e ai\s*\?|(?<![a-z])(?:conseguiu|conseguiram|novidades?|posicao|retorno|ja (?:saiu|foi)|alguma (?:noticia|posicao)|ficou pronto)(?![a-z])|(?<![a-z])saiu(?![a-z])(?=[^.!]*\?)/,
+  cobranca: /(?<![a-z])(?:sera|vai) (?:que )?(?:ser )?(?:enviad\w+|entregue|despachad\w+|faturad\w+|sair|chegar)(?![a-z])|(?<![a-z])ainda nao (?:saiu|chegou|foi|enviou|veio)(?![a-z])|(?<![a-z])nao (?:saiu|chegou)(?![a-z])|(?<![a-z])nao foi (?:enviad\w+|despachad\w+|entregue)(?![a-z])|(?<![a-z])tem como\s*\?|(?<![a-z])e ai\s*\?|(?<![a-z])(?:conseguiu|conseguiram|novidades?|posicao|retorno|ja (?:saiu|foi)|alguma (?:noticia|posicao)|ficou pronto)(?![a-z])|(?<![a-z])saiu(?![a-z])(?=[^.!]*\?)/,
   endereco: /(?<![a-z])endereco(?![a-z])|(?<![a-z])cep(?![a-z])[^.?!]{0,20}errad\w*|(?<![a-z])(?:outro|novo) local(?![a-z])|(?<![a-z])(?:mudar|trocar|alterar) (?:o )?(?:local|entrega)(?![a-z])/,
   cancelar: /(?<!\bnao (?:precisa |quero |vou |e |precisa mais )?)(?<![a-z])(?:cancel(?:a|ar|e|em|amento)|estorn(?:a|ar|e)|suspend(?:e|er)|segur(?:a|ar))(?![a-z])|(?<![a-z])desist\w*|(?<![a-z])nao quer(?:em)? mais(?![a-z])|(?<![a-z])nao (?:precisa|preciso|precisam|vai precisar) mais(?![a-z])(?![^.?!]*(?<![a-z])(?:urgen\w*|prioridade|boleto|nota|nf|danfe))|(?<![a-z])nao vai (?:querer|levar)(?![a-z])|(?<!\bnao (?:precisa |quero |vou |e |precisa mais )?)(?<![a-z])volt(?:a|ar|e|em)(?![a-z])(?: (?:esse|este|aquele|o|ele|ela|isso|esse ai))* ?pedido(?![a-z])|(?<![a-z])volt(?:a|ar|e|em) (?:ele|ela|isso)(?![a-z])|(?<![a-z])(?:exclu(?:i|ir|ao|sao|a|am|ido)|apag(?:a|ar|ue|uem)|delet(?:a|ar|e)|desfaz(?:er)?|desfa(?:ca|zer)|anul(?:a|ar|e|em|acao)|cenc\w+|cancl\w+|cacel\w+)(?![a-z])|(?<!\bnao (?:precisa |quero |vou |e |precisa mais )?)(?<![a-z])(?:remov(?:e|er|a|am)|tir(?:a|ar|e)|retorn(?:a|ar|e)|devolv(?:e|er|a)|estorn\w+)(?![a-z])(?: (?:esse|este|aquele|o|ele|ela|isso))* ?pedido(?![a-z])/,
   entrada: /(?<![a-z])(?:(?:da|dar|de|dah|faca|faz|fazer|lance|lancar|registr\w*) (?:a |uma )?entrada|entrada (?:d[aeo]s?|n[aeo]s?) (?:essa |esse |essas |esses )?(?:peca|pecas|produto|produtos|item|itens|material|mercadoria|nf|nota))(?![a-z])/,
@@ -170,8 +170,10 @@ const TEXTOS = Object.freeze({
   saudacao: 'Tudo bem? Me manda o número do pedido que eu olho para você.',
   bem: 'Também estou bem, obrigado! Me manda o número do pedido que eu olho para você.',
   agradecimento: 'Imagina, de nada! Se precisar de mais alguma coisa, é só chamar.',
+  agradecimentos: ['Imagina, de nada! Se precisar de mais alguma coisa, é só chamar.', 'Por nada! Qualquer coisa é só chamar.', 'Disponha! Se precisar, estou por aqui.'],
+  saudacaoCurta: 'Pode falar, estou aqui! É só mandar o número do pedido ou a opção do menu.',
   ciente: '',
-  midia: 'Recebi seu arquivo, mas ainda não consigo abrir imagem, PDF ou áudio. Me manda o número do pedido por escrito para eu olhar? Já deixei sua mensagem anotada para a equipe.',
+  midia: 'Ainda não consigo abrir imagem, PDF ou áudio 😕 Me manda só o número do pedido por escrito que eu olho para você. Já deixei sua mensagem anotada para a equipe.',
   semNumero: 'Claro! De qual pedido você está falando?',
   semNumeroCobranca: 'Quero ver isso para você! Qual é o número do pedido?',
   semNumeroUrgente: 'Posso pedir prioridade, sim. Qual é o número do pedido?',
@@ -240,6 +242,7 @@ const MENU_PERGUNTAS = Object.freeze({
 });
 const MENU_INTENCOES = Object.freeze({ 1: [], 2: ['urgente'], 3: ['retirada'], 4: ['cancelar'], 5: ['substituto'], 6: ['urgente'] });
 const opcaoDoMenu = (t) => { const m = /^\s*(?:op[cç][aã]o\s*)?([1-6])\s*[.)\-–]?\s*$/i.exec(String(t || '')); return m ? Number(m[1]) : 0; };
+const agradecer = (seed) => { const l = TEXTOS.agradecimentos; let h = 0; for (const c of String(seed || '')) h = (h * 31 + c.charCodeAt(0)) >>> 0; return l[h % l.length]; };
 const textoSaudacao = (saud) => (saud ? saud + '! ' : '') + TEXTOS.saudacao;
 const textoAbertura = (pedidos) => 'Estou olhando ' + (pedidos.length > 1 ? 'os pedidos ' + lista(pedidos.map(String)) + ', os últimos que você me mandou' : 'o pedido ' + pedidos[0] + ', o último que você me mandou') + '. Se for outro, me avisa.';
 const textoConfirmaPedido = (pedidos) => 'É sobre ' + (pedidos.length > 1 ? 'os pedidos ' + lista(pedidos.map(String)) : 'o pedido ' + pedidos[0]) + ', o último que você me mandou?';
@@ -562,7 +565,7 @@ function registrarInteracao(diaAntigo, { em, vid, quem, telefone, tipo, pedidos,
 }
 
 module.exports = {
-  textoMenu, MENU_PERGUNTAS, MENU_INTENCOES, opcaoDoMenu,
+  agradecer, textoMenu, MENU_PERGUNTAS, MENU_INTENCOES, opcaoDoMenu,
   INTENCOES, ErroBot, FUSO, VERSAO_FORMATO, LIMITES_PADRAO, FAIXAS, MAX_PEDIDOS, MAX_TEXTO, MAX_RESPOSTA, MAX_VENDEDORAS, MAX_ALTERACOES, MAX_INTERACOES_DIA, MAX_FIXADOS_BOT, BASE_VELHA_H, TEXTOS, TEXTO_INTENCAO, INTENCOES,
   detectarIntencoes, saudacaoDoDia, saudacaoDaMensagem, textoSaudacao, textoAbertura, textoConfirmaPedido, respostaConfirmacao, infoTransporte, decidirAcompanhamento, textoAcompanhamento, decidirEncaminhamentos, limparTexto, perguntaSemPedido,
   telefoneE164, chaveTelefone, mascararTelefone, horaDaMensagem, numeroDoPedido, extrairPedidos, tipoSemPedido,
