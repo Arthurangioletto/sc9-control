@@ -165,6 +165,7 @@ test('a caixa na Central: resposta sugerida com a situação atual, sem nomes de
   const t = it.respostaSugerida;
   semNomes(t); assert.match(t, /\*Pedido 400002\*\n(?:[^\n]*→[^\n]*\n)?Saiu em \d\d\/\d\d/); assert.ok(!/atras|prazo|venc/i.test(t), 'a vendedora não recebe a palavra atraso');
   assert.match(t, /\*Pedido 400003\*\n(?:[^\n]*→[^\n]*\n)?[\s\S]*vou pedir prioridade\./);
+  assert.equal(it.prioridade, 'alta', 'pedido que não desceu: item da Central já nasce como prioridade');
   assert.match(t, /\*Pedido 400004\*[\s\S]*ainda não desceu para a expedição/); assert.ok(!/\*Pedido 400004\*[^*]*pronto/i.test(t), '"só a saída prova": nota emitida sem saída não é "pronto"');
   assert.match(t, /\*Pedido 830001\*\n(?:[^\n]*→[^\n]*\n)?Está parado por uma pendência de crédito/, 'bloqueio só porque ela digitou o número'); assert.ok(!/Protheus|código 01/.test(t));
   assert.match(t, /Ainda não vejo esse pedido na base.*Já pedi prioridade e avisei a equipe/); assert.ok(!/SC9|Posição de/.test(t));
@@ -194,6 +195,7 @@ test('limite diário de fixações por vendedora (configurável) e mensagem ao a
   assert.equal(fx.length, antes + 2, 'só 2 por dia');
   const it = (await todasZap()).find((l) => l.pedidoPor === 'Ana Teste');
   assert.deepEqual(Object.values(it.zap.fx).sort(), ['fixou', 'fixou', 'limite']);
+  assert.equal(it.prioridade, 'alta', 'o bot prometeu prioridade (mesmo com a fixação barrada pelo limite): o item da Central sobe como prioridade'); assert.equal(it.zap.prio, true);
   assert.ok(!/limite/i.test(it.respostaSugerida), 'a resposta não expõe o limite interno'); assert.match(it.respostaSugerida, /vou pedir prioridade\./);
   assert.equal((await salvar({ acao: 'limites', fixadosPorDia: 30, mensagensPorJanela: 20, janelaMin: 10 })).status, 200);
 });
