@@ -57,7 +57,7 @@ test('telefone: E.164, 9º dígito do Brasil, máscara', () => {
 test('resposta: situação, etapa atual, o que falta e base; nunca cita separador, conferente nem cliente', () => {
   const s = snap([linha({ pickStart: '2026-11-24T13:00:00.000Z', separador: '', conferente: '' })]);
   const t = bloco(s, '355386');
-  assert.match(t, /^\*Pedido 355386\*\nEstá sendo separado agora\./); assert.doesNotMatch(t, /Situação:|Etapa atual:|O que falta:|Previsão:/);
+  assert.match(t, /^\*Pedido 355386\*\n(?:[^\n]*→[^\n]*\n)?Está sendo separado agora\./); assert.doesNotMatch(t, /Situação:|Etapa atual:|O que falta:|Previsão:/);
   semNomes(t);
   const r = B.montarResposta({ blocos: [t], baseEm: s.savedAt, agora: AGORA.getTime(), algumEncontrado: true });
   assert.doesNotMatch(r, /Posição de|SC9|10 horas/, 'base em dia: nenhum rodapé');

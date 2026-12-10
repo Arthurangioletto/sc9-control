@@ -301,6 +301,20 @@ function fraseDeAndamento(r) {
   return 'Já está na expedição, com a nota emitida, esperando a coleta da transportadora.';
 }
 
+/* Linha de etapas em texto (✓ feita, … em andamento): a vendedora vê de relance onde o pedido está. Só usa etapas que o rastreio já informa. */
+const ETAPAS_LINHA = [['sep', 'Separado'], ['conf', 'Conferido'], ['fat', 'Nota'], ['saida', 'Expedição'], ['desp', 'Despachado']];
+function linhaEtapas(r) {
+  const et = Array.isArray(r && r.etapas) ? r.etapas : [];
+  if (!et.length) return '';
+  const feita = (cod) => (et.find((x) => x.cod === cod) || {}).estado === 'feita';
+  const concluido = Boolean(r.resumo && r.resumo.nivel === 'concluido');
+  let marcou = false;
+  return ETAPAS_LINHA.map(([cod, nome]) => {
+    if (concluido || feita(cod)) return nome + ' ✓';
+    if (!marcou) { marcou = true; return nome + ' …'; }
+    return nome;
+  }).join(' → ');
+}
 function blocoPedido(r, pedido, opc) {
   const o = opc || {}, L = ['*Pedido ' + pedido + '*'];
   const ints = Array.isArray(o.intencoes) ? o.intencoes : [];
@@ -316,8 +330,11 @@ function blocoPedido(r, pedido, opc) {
     L.push('Está parado por uma pendência ' + (b.credito && b.credito.length ? 'de crédito' : b.estoque && b.estoque.length ? 'de estoque' : 'no pedido') + ', então ainda não foi separado. ' + (b.credito && b.credito.length ? 'Quem libera é o financeiro.' : b.estoque && b.estoque.length ? 'Quem resolve é o estoque.' : 'A logística avisa quem precisa liberar.'));
   } else if (concluido) {
     const d = r.detalhes || {}, m = /\d{2}\/\d{2}/.exec(String((r.resumo && r.resumo.texto) || ''));
-    L.push('Saiu' + (m ? ' em ' + m[0] : '') + (d.transportadora ? ' pela transportadora ' + texto(d.transportadora, 40) : '') + '.');
+    const le = linhaEtapas(r); if (le) L.push(le);
+    const tn = texto(d.transportadora, 40), correio = /^retira 0?[234]$/.test(semAc(tn));
+    L.push('Saiu' + (m ? ' em ' + m[0] : '') + (correio ? ' pelo correio (' + tn + ')' : tn ? ' pela transportadora ' + tn : '') + '.');
   } else {
+    const le = linhaEtapas(r); if (le) L.push(le);
     L.push(fraseDeAndamento(r));
     if (r.bloqueio) L.push(TEXTOS.bloqueioParcial);
   }
