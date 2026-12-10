@@ -447,7 +447,7 @@ test('/ingest: mensagem que o bot não entende e pedido de entrada viram alerta 
   const H = { 'X-Ingest-Token': INGEST };
   const ing = async (id, texto) => (await S.call('/api/whatsapp/ingest', { id, telefone: TEL_ANA, texto, hora: new Date().toISOString() }, { headers: H })).data;
   let r = await ing('alerta-1', 'o sistema ficou estranho aqui com aquele cliente ontem de tarde');
-  assert.match(r.respostaSugerida, /passei a sua mensagem para a equipe/);
+  assert.match(r.respostaSugerida, /Vou passar isso para a equipe/);
   let it = (await todasZap()).find((l) => l.zap.alerta === 'duvida'); assert.ok(it, 'item de alerta'); assert.equal(it.prioridade, 'urgente'); assert.match(it.texto, /sistema ficou estranho/);
   r = await ing('alerta-2', 'preciso que você faça entrada nessa peça por favor');
   if (/É sobre o pedido/.test(r.respostaSugerida)) r = await ing('alerta-3', 'sim'); // a vendedora já tinha um pedido recente: o bot confirma de qual
@@ -543,4 +543,21 @@ test('leitura de imagem (IA): print com pedido vira consulta; imagem irrelevante
     await new Promise((r) => ia.close(r));
     assert.equal((await salvar({ acao: 'autocadastro', ativo: false })).status, 200);
   }
+});
+
+test('pedido que ainda não estava no SC9: retirada/cobrança é guardada e, quando o pedido aparece, o Retira/Expedição é avisado uma vez (só pelo conector)', async () => {
+  const H = { 'X-Ingest-Token': INGEST };
+  process.env.BOT_RETIRA_TELEFONE = '+55 11 96611-9549'; process.env.BOT_EXPEDICAO_TELEFONE = '+55 11 99496-2930';
+  try {
+    const rev = async () => (await S.call('/api/whatsapp/ingest', { acao: 'reverificar' }, { headers: H })).data;
+    const r = (await S.call('/api/whatsapp/ingest', { id: 'rv-1', telefone: TEL_VERA, texto: 'o cliente vai retirar o pedido 400020', hora: new Date().toISOString() }, { headers: H })).data;
+    assert.deepEqual(r.encaminhar, [], 'o pedido ainda não está no SC9: nada a avisar agora');
+    let x = await rev(); assert.deepEqual(x.encaminhar, [], 'continua fora da base: tenta de novo depois');
+    const b = base(); b.orders.push(ordem('400020', {}));
+    assert.equal((await S.call('/api/save', b, { cookie: S.admin })).status, 200);
+    x = await rev(); assert.equal(x.encaminhar.length, 1, 'apareceu: avisa a retirada');
+    assert.equal(x.encaminhar[0].para, '+5511966119549'); assert.match(x.encaminhar[0].texto, /pedido 400020.*o cliente vai retirar.*ainda não estava no SC9; agora apareceu/s);
+    x = await rev(); assert.deepEqual(x.encaminhar, [], 'só uma vez');
+    assert.equal((await S.call('/api/whatsapp/ingest', { acao: 'reverificar' }, { headers: { 'X-Ingest-Token': 'errado' } })).status, 401);
+  } finally { delete process.env.BOT_RETIRA_TELEFONE; delete process.env.BOT_EXPEDICAO_TELEFONE; assert.equal((await S.call('/api/save', base(), { cookie: S.admin })).status, 200); }
 });

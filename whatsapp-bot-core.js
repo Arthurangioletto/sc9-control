@@ -159,7 +159,7 @@ function tipoSemPedido(t) {
   if (RE_CIENTE.test(s)) return 'ciente';
   if (RE_BEM.test(s) && !detectarIntencoes(t).length && (RE_E_VOCE.test(s) || (!/\?/.test(s) && !RE_ABRE.test(s)))) return 'bem';
   if (RE_AGRADECE.test(s) && !RE_PEDE.test(s) && !detectarIntencoes(t).length) return 'agradecimento';
-  if (RE_SAUDACAO.test(s) && !detectarIntencoes(t).length) return 'saudacao';
+  if (RE_SAUDACAO.test(s) && !detectarIntencoes(t).length && s.split(/\s+/).length <= 5) return 'saudacao'; // "bom dia, o cliente reclamou da peça" não é só um oi: vai para a equipe
   return 'sem_pedido';
 }
 
@@ -189,7 +189,7 @@ const TEXTOS = Object.freeze({
   semNumeroEmergencia: 'Posso pedir análise de emergência. Qual é o número do pedido?',
   retiradaEncaminhada: 'Encaminhei para o pessoal da retirada; passamos o aviso assim que possível.',
   entradaAnotada: 'Anotei o pedido de entrada e já avisei a equipe; eles confirmam assim que fizerem.',
-  duvidaEquipe: 'Não consegui entender sozinho, então já passei a sua mensagem para a equipe. Alguém te responde em breve.',
+  duvidaEquipe: 'Vou passar isso para a equipe, e alguém te responde em breve.',
   retiradaAnotada: 'Anotei que o cliente vai retirar; a equipe passa o aviso assim que possível.',
   emergenciaAnalise: 'Iremos fazer uma análise se o pedido pode ser como emergência, mas já estamos pedindo uma prioridade.',
   emergenciaJa: 'Ele já está como emergência; já estamos acompanhando.',

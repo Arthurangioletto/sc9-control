@@ -246,3 +246,15 @@ test('humano falando de novo estende a pausa (1 h depois da ÚLTIMA fala); a pau
   const o2 = criarOrquestrador({ cfg: b.cfg, agora: () => b.mundo.t, rnd: () => 0.5, log: () => {}, esperar: async (ms) => { b.mundo.t += ms; }, armazem: { ler: async (n) => (memoria.has(n) ? JSON.parse(memoria.get(n)) : null), gravar: async (n, v) => { memoria.set(n, JSON.stringify(v)); } }, sc9: { ingest: async (c) => b.mundo.ingest(c), respondida: async () => ({ ok: true }) }, enviar: async (j, t) => { b.mundo.enviados.push({ j, t }); }, presenca: { digitando: async () => {}, parou: async () => {} } });
   await o2.receber(b.msg('h5', 'oi', { hora: b.mundo.t })); assert.equal(b.mundo.enviados.length, 0, 'depois de reiniciar o conector a pausa continua');
 });
+
+test('reconferência: em horário comercial pede ao SC9 os pedidos que apareceram e avisa só números liberados; fora do horário e em sombra não pergunta/envia', async () => {
+  const ingest = async (c) => (c.acao === 'reverificar' ? { ok: true, status: 200, dados: { ok: true, encaminhar: [{ para: '+5511966119549', pedido: '400020', texto: 'Oi, retirada! pedido 400020' }, { para: '+5511999999999', pedido: '400020', texto: 'fora da lista' }] } } : { ok: true, status: 200, dados: {} });
+  const a = montar({ ingest, cfg: { encaminharPermitidos: ['5511966119549'] } });
+  assert.equal(await a.o.reverificar(), 2);
+  assert.equal(a.mundo.enviados.length, 1); assert.equal(a.mundo.enviados[0].jid, '5511966119549@s.whatsapp.net'); assert.match(a.mundo.enviados[0].texto, /pedido 400020/);
+  assert.equal(await a.o.reverificar(), 2); assert.equal(a.mundo.enviados.length, 1, 'o mesmo aviso não sai duas vezes em 3 h');
+  const b = montar({ ingest, cfg: { modo: 'sombra', encaminharPermitidos: ['5511966119549'] } });
+  assert.equal(await b.o.reverificar(), 0); assert.equal(b.mundo.chamadas.length, 0);
+  const c = montar({ ingest, inicio: em('2026-12-09', 20, 0), cfg: { encaminharPermitidos: ['5511966119549'] } });
+  assert.equal(await c.o.reverificar(), 0); assert.equal(c.mundo.chamadas.length, 0, 'fora do horário nem pergunta');
+});
