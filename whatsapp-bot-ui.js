@@ -187,6 +187,19 @@
 
   /* ---- sugestões: o bot só anota o que não entendeu e o que mais perguntam; nada muda sem o administrador aprovar ---- */
   async function sugestaoAcao(corpo) { try { est.sug = (await api('/api/whatsapp/sugestoes', { corpo })).dados; est.erro = ''; } catch (e) { est.erro = e.message; } desenhar(); }
+  function cartaoQuem() {
+    const s = est.sug; if (!s) return null;
+    const dig = (x) => String(x || '').replace(/\D/g, ''), cadastrados = new Set(((est.cfg && est.cfg.vendedoras) || []).map((x) => dig(x.telefone)));
+    const quem = (s.quem || []).filter((q) => !cadastrados.has(dig(q.tel)));
+    return quem.length ? h('section', { class: 'card', 'aria-labelledby': 'h-quem' },
+      h('div', { class: 'card-titulo' }, h('h2', { id: 'h-quem', text: 'Escreveram e não estão cadastrados' })),
+      h('p', { class: 'mudo peq', style: 'margin:0 0 8px', text: 'O bot não responde a esses números (a linha da empresa também recebe clientes). Se for vendedora, cadastre: o próximo contato dela já é atendido. Guardamos só o número, o nome do perfil e a contagem, por 7 dias; o texto da mensagem não.' }),
+      h('ul', { class: 'peq', style: 'list-style:none;padding:0' }, quem.map((q) => h('li', { key: q.tel, style: 'border-top:1px solid #e5e7eb;padding:8px 0;display:flex;gap:8px;flex-wrap:wrap;align-items:center' },
+        h('span', { style: 'flex:1;min-width:180px' }, (q.nome || 'Sem nome no perfil') + ' · ' + q.tel + ' · ' + q.n + ' msg'),
+        h('button', { type: 'button', class: 'btn peq primario', onclick: () => { est.form = { id: '', nome: q.nome || '', telefone: q.tel.charAt(0) === '+' ? q.tel : '+' + q.tel, ativo: true, erro: '', salvando: false }; desenhar(); const el = root.document.getElementById('v-nome'); if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); } } }, 'Cadastrar como vendedora'),
+        h('button', { type: 'button', class: 'btn peq', onclick: () => sugestaoAcao({ acao: 'esquecer_numero', tel: q.tel }) }, 'Ignorar'))))) : null;
+  }
+
   function cartaoSugestoes() {
     const s = est.sug; if (!s) return null;
     const NOME = { urgente: 'urgência', rastreio: 'rastreio', cobranca: 'cobrança', endereco: 'endereço', cancelar: 'cancelamento', estoque: 'estoque', substituto: 'substituto', retirada: 'retirada', emergencia: 'emergência', entrada: 'entrada de peça', documento: 'documento', humano: 'falar com pessoa', itens: 'itens' };
@@ -245,7 +258,7 @@
     else if (!est.estado) corpo = h('main', { class: 'pagina' }, h('div', { class: 'erro', role: 'alert' }, ic('alerta'), est.erro || 'Não consegui carregar.'));
     else corpo = h('main', { class: 'pagina anima' }, C.cabecalho('comentario', 'Bot de WhatsApp (vendedoras)', 'Cada mensagem vira um item na Central, em nome da vendedora cadastrada; pedidos que não estão feitos são fixados para a equipe.'),
       est.erro ? h('div', { class: 'erro', role: 'alert' }, ic('alerta'), est.erro) : null, cartaoEstado(),
-      h('div', { class: 'zap-grade' }, h('div', { class: 'zap-pilha' }, cartaoVendedoras(), cartaoLimites()), h('div', { class: 'zap-pilha' }, cartaoSimulador(), cartaoComoAlimentar())), cartaoSugestoes(), cartaoLog());
+      cartaoQuem(), h('div', { class: 'zap-grade' }, h('div', { class: 'zap-pilha' }, cartaoVendedoras(), cartaoLimites()), h('div', { class: 'zap-pilha' }, cartaoSimulador(), cartaoComoAlimentar())), cartaoSugestoes(), cartaoLog());
     $raiz.replaceChildren(topo, corpo);
     if (foco) { const el = root.document.getElementById(foco); if (el) { el.focus({ preventScroll: true }); if (ini != null && el.setSelectionRange && /^(text|search|tel)$/.test(el.type || '')) { try { el.setSelectionRange(ini, ini); } catch (e) { /* tipo sem seleção */ } } } }
     root.scrollTo(0, y);
