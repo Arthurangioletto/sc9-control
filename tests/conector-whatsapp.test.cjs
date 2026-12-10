@@ -217,3 +217,32 @@ test('avisos internos (Retira/Expedição): vão depois da resposta, só para n�
   await b.o.receber(b.msg('av2')); assert.equal(b.mundo.enviados.length, 0, 'sombra não envia nada');
   const c = montar({ ingest }); await c.o.receber(c.msg('av3')); assert.equal(c.mundo.enviados.length, 1, 'sem lista liberada, nenhum aviso sai');
 });
+
+test('humano entrou na conversa: o bot não responde por 1 h (a mensagem ainda vai para a Central), depois volta; fala antiga não pausa; outro contato não é afetado', async () => {
+  const b = montar();
+  const t0 = b.mundo.t;
+  assert.equal(await b.o.humanoEntrou({ telefone: '5511900000001', hora: t0 }), true);
+  assert.equal(await b.o.receber(b.msg('h1')), 'processada');
+  assert.equal(b.mundo.enviados.length, 0, 'durante a pausa não responde');
+  assert.equal(b.mundo.chamadas[0].id, 'h1', 'mas a mensagem foi entregue ao SC9 (pedido fixado e item na Central)');
+  assert.ok(b.mundo.logs.some((l) => /Humano na conversa/.test(l)));
+  assert.equal(await b.o.receber(b.msg('h2', 'x', { jid: '5511900000002@s.whatsapp.net', telefone: '5511900000002' })), 'processada');
+  assert.equal(b.mundo.enviados.length, 1, 'outro contato é respondido normalmente');
+  b.mundo.t = t0 + 61 * 60e3;
+  assert.equal(await b.o.receber(b.msg('h3', 'cadê o 400001?', { hora: b.mundo.t })), 'processada');
+  assert.equal(b.mundo.enviados.length, 2, 'passou 1 h da fala do humano: volta a responder');
+  assert.equal(await b.o.humanoEntrou({ telefone: '5511900000003', hora: t0 - 2 * 3600e3 }), false, 'fala de 2 h atrás não pausa');
+});
+
+test('humano falando de novo estende a pausa (1 h depois da ÚLTIMA fala); a pausa vale também para ausência e persiste', async () => {
+  const memoria = new Map();
+  const b = montar({ memoria });
+  const t0 = b.mundo.t;
+  await b.o.humanoEntrou({ telefone: '5511900000001', hora: t0 });
+  b.mundo.t = t0 + 40 * 60e3;
+  assert.equal(await b.o.humanoEntrou({ telefone: '5511900000001', hora: b.mundo.t }), true);
+  b.mundo.t = t0 + 90 * 60e3;
+  await b.o.receber(b.msg('h4', 'oi', { hora: b.mundo.t })); assert.equal(b.mundo.enviados.length, 0, 'ainda dentro de 1 h da última fala');
+  const o2 = criarOrquestrador({ cfg: b.cfg, agora: () => b.mundo.t, rnd: () => 0.5, log: () => {}, esperar: async (ms) => { b.mundo.t += ms; }, armazem: { ler: async (n) => (memoria.has(n) ? JSON.parse(memoria.get(n)) : null), gravar: async (n, v) => { memoria.set(n, JSON.stringify(v)); } }, sc9: { ingest: async (c) => b.mundo.ingest(c), respondida: async () => ({ ok: true }) }, enviar: async (j, t) => { b.mundo.enviados.push({ j, t }); }, presenca: { digitando: async () => {}, parou: async () => {} } });
+  await o2.receber(b.msg('h5', 'oi', { hora: b.mundo.t })); assert.equal(b.mundo.enviados.length, 0, 'depois de reiniciar o conector a pausa continua');
+});

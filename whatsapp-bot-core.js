@@ -209,6 +209,7 @@ const TEXTOS = Object.freeze({
   naoAchadoPrioridade: 'Ainda não vejo esse pedido na base; pode ser que tenha acabado de ser lançado. Já pedi prioridade e avisei a equipe para atualizar os dados.',
   naoAchadoJaPedido: 'Ainda não vejo esse pedido na base, e a prioridade já está pedida; a equipe acompanha e atualiza os dados.',
   registrou: 'Como ele ainda não desceu para a expedição, vou pedir prioridade.',
+  registrouFalha: 'Anotei e vou avisar a equipe para dar prioridade.',
   registrouUrgente: 'Entendi a urgência: vou pedir prioridade.',
   prioridadeDespacho: 'Vou pedir prioridade na saída dele.',
   prioridadeBloqueio: 'Assim que o bloqueio sair, peço prioridade.',
@@ -371,7 +372,7 @@ function blocoPedido(r, pedido, opc) {
   if (av.expedicao) L.push(TEXTOS.expedicaoAvisada);
   // Prioridade (a fixação para a equipe acontece por trás, sem expor controle interno): não se promete para cancelamento nem para pedido de outra unidade.
   const desceu = Array.isArray(r.etapas) && r.etapas.some((e) => e.cod === 'saida' && e.estado === 'feita');
-  if (aberto && !desceu && !outraUnidade && !ints.includes('cancelar') && !emerg) L.push(totalBloq ? TEXTOS.prioridadeBloqueio : ints.includes('urgente') ? TEXTOS.registrouUrgente : TEXTOS.registrou);
+  if (aberto && !desceu && !outraUnidade && !ints.includes('cancelar') && !emerg) L.push(totalBloq ? TEXTOS.prioridadeBloqueio : o.fixacao === 'falha' ? TEXTOS.registrouFalha : ints.includes('urgente') ? TEXTOS.registrouUrgente : TEXTOS.registrou);
   else if (aberto && desceu && ints.includes('urgente') && !ints.includes('cancelar') && !emerg) L.push(TEXTOS.prioridadeDespacho);
   else if (aberto && o.fixacao === 'ja_fixado' && !ints.includes('cancelar')) L.push(TEXTOS.jaAcompanhado);
   return L.join('\n');
@@ -433,7 +434,6 @@ function decidirFixacao({ resumo, pedido, itensFixados, dia, vid, limites, maxLi
   const fixados = Array.isArray(itensFixados) ? itensFixados : [];
   if (fixados.some((x) => x && x.pedido === pedido)) return { fixa: false, motivo: 'ja_fixado' };
   const hoje = (dia && dia.fixacoes) || [];
-  if (hoje.some((f) => f.vid === vid && f.pedido === pedido)) return { fixa: false, motivo: 'ja_hoje' };
   const lim = (limites && limites.fixadosPorDia) || LIMITES_PADRAO.fixadosPorDia;
   if (hoje.filter((f) => f.vid === vid).length >= lim) return { fixa: false, motivo: 'limite' };
   if (fixados.length >= (maxLista || MAX_FIXADOS_BOT)) return { fixa: false, motivo: 'lista_cheia' };

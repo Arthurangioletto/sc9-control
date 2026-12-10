@@ -66,9 +66,16 @@ const sc9 = { ingest: chamarSc9, respondida: chamarSc9 };
 /* ---------- WhatsApp (Baileys) ---------- */
 let sock = null, parado = false, tentativas = 0, motivoParada = '', reiniciando = false;
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
+const idsDoBot = new Set(), enviandoPara = new Map();
 const orq = criarOrquestrador({
   cfg, sc9, armazem, log, agora: Date.now, rnd: Math.random, esperar,
-  enviar: async (jid, texto) => { if (!sock) throw new Error('sem conexão com o WhatsApp'); await sock.sendMessage(jid, { text: texto }); },
+  enviar: async (jid, texto) => {
+    if (!sock) throw new Error('sem conexão com o WhatsApp');
+    enviandoPara.set(jid, Date.now()); // o eco da nossa própria mensagem (fromMe) não pode ser tomado por um humano
+    const r = await sock.sendMessage(jid, { text: texto });
+    enviandoPara.set(jid, Date.now());
+    if (r && r.key && r.key.id) { idsDoBot.add(r.key.id); if (idsDoBot.size > 500) idsDoBot.delete(idsDoBot.values().next().value); }
+  },
   presenca: {
     digitando: async (jid) => { try { if (sock) await sock.sendPresenceUpdate('composing', jid); } catch { /* presença é só aparência */ } },
     parou: async (jid) => { try { if (sock) await sock.sendPresenceUpdate('paused', jid); } catch { /* idem */ } },
@@ -90,7 +97,15 @@ async function aoReceber(lote) {
     try {
       const k = msg && msg.key;
       if (lote.type === 'append' && !(L.segundosDaMensagem(msg && msg.messageTimestamp) * 1000 > Date.now() - 6 * 3600e3)) continue; // histórico antigo sincronizado: nunca responde
-      if (!k || k.fromMe || !k.id || !L.ehConversaIndividual(k.remoteJid)) continue; // ignora grupos, status, listas, canais e o que o próprio celular enviou
+      if (k && k.fromMe && k.id && L.ehConversaIndividual(k.remoteJid)) { // fala do próprio número: se não foi o bot, é um humano da equipe na conversa
+        const seg0 = L.segundosDaMensagem(msg.messageTimestamp), ms0 = seg0 ? seg0 * 1000 : Date.now();
+        if (!idsDoBot.has(k.id) && Date.now() - (enviandoPara.get(k.remoteJid) || 0) > 30000 && L.lerMensagem(msg.message) && Date.now() - ms0 < 3600e3) {
+          const tel0 = await telefoneDaMensagem(msg);
+          if (tel0) await orq.humanoEntrou({ telefone: tel0, hora: ms0 });
+        }
+        continue;
+      }
+      if (!k || k.fromMe || !k.id || !L.ehConversaIndividual(k.remoteJid)) continue; // ignora grupos, status, listas e canais
       const lida = L.lerMensagem(msg.message);
       if (!lida) continue;
       const telefone = await telefoneDaMensagem(msg);
