@@ -72,6 +72,14 @@ function criarOrquestrador(d) {
     const enviou = await enviarComRitmo(m.jid, resposta, m.telefone, 'resposta');
     if (!enviou) return 'adiado';
     if (x.item && x.item.id) { try { await d.sc9.respondida({ acao: 'respondida', id: m.id, item: x.item.id }); } catch (e) { log('aviso', 'Não consegui marcar o item como respondido: ' + (e && e.message)); } }
+    // avisos internos (Retira e Expedição): só para números liberados em ENCAMINHAR_PERMITIDOS, depois da resposta, no mesmo ritmo humano
+    const permitidos = cfg.encaminharPermitidos || [];
+    for (const e of (Array.isArray(x.encaminhar) ? x.encaminhar : []).slice(0, 3)) {
+      const tel = String((e && e.para) || '').replace(/\D/g, ''), txt = String((e && e.texto) || '').trim().slice(0, 900);
+      if (!tel || !txt) continue;
+      if (!permitidos.includes(tel)) { log('aviso', 'Aviso interno para ***' + tel.slice(-4) + ' não enviado: número fora de ENCAMINHAR_PERMITIDOS.'); continue; }
+      await enviarComRitmo(tel + '@s.whatsapp.net', txt, tel, 'aviso interno');
+    }
     return 'ok';
   }
 

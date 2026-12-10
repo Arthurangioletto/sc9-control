@@ -3,7 +3,7 @@
  * (POST /api/whatsapp/ingest) e, se o modo for "responde", envia de volta a resposta que o motor do SC9 montou.
  * AVISO: bibliotecas não oficiais violam os Termos do WhatsApp e podem levar ao bloqueio do número. Por isso o padrão é o MODO SOMBRA
  * (lê e registra na Central, não envia nada). Veja a seção "Conector de WhatsApp" do README antes de ligar o modo "responde".
- * Variáveis de ambiente: SC9_URL, WHATSAPP_INGEST_TOKEN (obrigatórias); SESSAO_DIR, MODO, PAREAMENTO_TELEFONE, AUSENCIA_ATIVA, AUSENCIA_TEXTO,
+ * Variáveis de ambiente: SC9_URL, WHATSAPP_INGEST_TOKEN (obrigatórias); SESSAO_DIR, MODO, PAREAMENTO_TELEFONE, ENCAMINHAR_PERMITIDOS, AUSENCIA_ATIVA, AUSENCIA_TEXTO,
  * AUSENCIA_PARA_TODOS, RESPONDER_DESCONHECIDOS, HORARIO_INICIO, HORARIO_FIM, HORARIO_DIAS, FERIADOS, LIMITE_ENVIOS_DIA, LIMITE_ENVIOS_CONTATO_DIA, IDADE_MAXIMA_HORAS. */
 'use strict';
 const fs = require('node:fs');
@@ -22,6 +22,7 @@ const DIR = path.resolve(env.SESSAO_DIR || path.join(__dirname, 'sessao'));
 const modo = String(env.MODO || 'sombra').toLowerCase() === 'responde' ? 'responde' : 'sombra';
 const cfg = {
   modo, horario: L.lerHorario(env), limites: L.lerLimites(env),
+  encaminharPermitidos: String(env.ENCAMINHAR_PERMITIDOS || '').split(',').map((x) => x.replace(/\D/g, '')).filter(Boolean),
   ausenciaAtiva: env.AUSENCIA_ATIVA !== '0', ausenciaTexto: String(env.AUSENCIA_TEXTO || L.TEXTO_AUSENCIA_PADRAO).slice(0, 600),
   ausenciaParaTodos: env.AUSENCIA_PARA_TODOS === '1', responderDesconhecidos: env.RESPONDER_DESCONHECIDOS === '1',
 };

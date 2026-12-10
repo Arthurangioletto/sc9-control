@@ -1130,6 +1130,7 @@ Programa **separado** do servidor do SC9 (o servidor continua sem nenhuma depend
 | Variável | Para quê |
 | --- | --- |
 | `SC9_URL`, `WHATSAPP_INGEST_TOKEN` | Endereço do SC9 e o **mesmo** token do servidor (`WHATSAPP_INGEST_TOKEN`). O servidor também precisa de `BOT_WHATSAPP_ATIVO=1`. |
+| `ENCAMINHAR_PERMITIDOS` | Telefones (só dígitos, separados por vírgula) para os quais o conector pode mandar **avisos internos** pedidos pelo SC9 (Retira e Expedição). Fora da lista o envio é recusado e registrado no log. Vazio = nenhum aviso interno. |
 | `SESSAO_DIR` | Pasta da sessão do WhatsApp, da fila e do estado (padrão `./sessao`). **Precisa ser disco persistente**; sem ele cada deploy pede o QR de novo. |
 | `MODO` | `sombra` (padrão) ou `responde`. |
 | `PAREAMENTO_TELEFONE` | Opcional: só dígitos com o DDI (ex.: `5511999999999`, o número do WhatsApp Business). Em vez do QR, o log mostra um **código de 8 caracteres** para digitar no celular. |
@@ -1236,3 +1237,12 @@ Só o que era seguro e não depende de decisão do Arthur. Nenhuma conta ou aná
 Testes novos: `tests/pendencias-seguras.test.cjs` (cotas reservadas, prazo, corte de envio parado e telas) e acréscimos em `tests/bloqueados.test.cjs` e `tests/sc9-bloqueio.test.cjs`.
 
 Ficou de fora de propósito (segue na lista acima): "coloca valor"; significado dos códigos de bloqueio e dos armazéns 30/20/25/T; login na lista de bloqueados; endereço ZZ2 do TDC; varredura que apaga anexos órfãos; indicadores de reabertura; EXIF/antivírus; arquivar conversas; "formato antigo" de Minhas. Também não foram mexidos: linhas IP* e armazéns fora do filtro na lista de bloqueados e o rótulo "Tambore" (é no leitor do SC9) e as vagas de envio/download por quem tem o link (risco médio). O topo do painel (links "Fechamento do dia", "Painel da Expedição" etc.) ainda ocupa três linhas no celular.
+
+
+### Avisos internos (retirada, emergência e expedição)
+
+- **Cliente vai retirar** (a vendedora avisa, ou o pedido é da transportadora *Retira 01*): o bot responde "passamos o aviso assim que possível", manda a mensagem ao telefone do Retira e abre item na Central. Retira 02/03/04 são correio e não disparam o aviso.
+- **Emergência/carência**: se o pedido não está como emergência, o bot diz que fará uma análise e que já pede prioridade; o pedido é fixado como "EMERGÊNCIA?".
+- **Pedido despachado, ou separado e conferido na expedição**: o bot informa a vendedora e pede à Expedição que verifique.
+- Cada aviso é enviado **uma vez por destino e pedido a cada 3 h**.
+- No servidor do SC9: `BOT_RETIRA_TELEFONE` e `BOT_EXPEDICAO_TELEFONE` (formato `+5511999999999`). Sem eles o bot só responde e anota. No worker: `ENCAMINHAR_PERMITIDOS` com os mesmos números, só dígitos.

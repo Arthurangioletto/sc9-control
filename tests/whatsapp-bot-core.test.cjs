@@ -250,3 +250,38 @@ test('respostaConfirmacao: sim/não à pergunta "é sobre o pedido X?"', () => {
   for (const t of ['não', 'nao é esse', 'outro pedido', 'negativo']) assert.equal(B.respostaConfirmacao(t), 'nao', t);
   for (const t of ['preciso cancelar o pedido 400013 por favor', 'pode cancelar', 'qual o status?', '']) assert.equal(B.respostaConfirmacao(t), '', t);
 });
+
+test('intenções novas: retirada (cliente vai retirar, Retira 01) e emergência/carência; retirada não é mais "endereço"', () => {
+  for (const t of ['o cliente vai retirar esse pedido', 'cliente vem buscar amanhã', 'esse pedido será retirada no local', 'é retira 1', 'cliente retira']) assert.ok(B.detectarIntencoes(t).includes('retirada'), t);
+  assert.ok(!B.detectarIntencoes('o cliente vai retirar esse pedido').includes('endereco'));
+  for (const t of ['preciso que saia como emergência', 'transforma em emergencia', 'pode ser carência?']) assert.ok(B.detectarIntencoes(t).includes('emergencia'), t);
+  assert.ok(!B.detectarIntencoes('é retira 02').includes('retirada'), 'Retira 02, 03 e 04 são correio');
+});
+
+const resultado = (extra) => Object.assign({ achado: true, etapa: 'saida', resumo: { nivel: 'andamento' }, detalhes: { transportadora: 'Retira 01' }, etapas: [{ cod: 'sep', estado: 'feita' }, { cod: 'conf', estado: 'feita' }, { cod: 'saida', estado: 'feita' }, { cod: 'fat', estado: 'feita' }] }, extra);
+test('encaminhamentos: Retira (cliente vai retirar / Retira 01 cobrando) e Expedição (despachado ou na expedição, cobrando)', () => {
+  const dst = { retira: '+5511966119549', expedicao: '+5511994962930' };
+  const mk = (r, p) => [{ pedido: p || '400001', r, resumo: B.resumoDoPedido(r, p || '400001') }];
+  let e = B.decidirEncaminhamentos({ resultados: mk(resultado()), intencoes: ['retirada'], nome: 'Arthur', textoMsg: 'o cliente vai retirar esse pedido', destinos: dst });
+  assert.equal(e.envios.length, 1); assert.equal(e.envios[0].para, '+5511966119549'); assert.match(e.envios[0].texto, /Arthur.*400001.*Retira 01.*o cliente vai retirar/s); assert.deepEqual(e.avisos['400001'], { retira: true });
+  e = B.decidirEncaminhamentos({ resultados: mk(resultado()), intencoes: ['cobranca'], nome: 'Arthur', textoMsg: 'conseguiu?', destinos: dst });
+  assert.equal(e.envios[0].destino, 'retira', 'Retira 01 cobrando vai para o Retira, não para a expedição');
+  const brasil = resultado({ detalhes: { transportadora: 'Brasil' } });
+  e = B.decidirEncaminhamentos({ resultados: mk(brasil), intencoes: ['cobranca'], nome: 'Arthur', textoMsg: 'cadê?', destinos: dst });
+  assert.equal(e.envios[0].destino, 'expedicao'); assert.match(e.envios[0].texto, /separado, conferido e na expedição para despachar/); assert.deepEqual(e.avisos['400001'], { expedicao: true });
+  const despachado = resultado({ detalhes: { transportadora: 'Brasil' }, resumo: { nivel: 'concluido' } });
+  e = B.decidirEncaminhamentos({ resultados: mk(despachado), intencoes: ['rastreio'], nome: 'Arthur', textoMsg: 'cadê?', destinos: dst });
+  assert.match(e.envios[0].texto, /consta despachado/);
+  e = B.decidirEncaminhamentos({ resultados: mk(brasil), intencoes: [], nome: 'Arthur', textoMsg: 'como está?', destinos: dst }); assert.equal(e.envios.length, 0, 'consulta simples não incomoda a expedição');
+  e = B.decidirEncaminhamentos({ resultados: mk(brasil), intencoes: ['cobranca'], nome: 'Arthur', textoMsg: 'cadê?', destinos: {} }); assert.equal(e.envios.length, 0, 'sem telefone configurado não há aviso');
+  const emAndamento = resultado({ detalhes: { transportadora: 'Brasil' }, etapas: [{ cod: 'sep', estado: 'feita' }] });
+  e = B.decidirEncaminhamentos({ resultados: mk(emAndamento), intencoes: ['cobranca'], nome: 'Arthur', textoMsg: 'cadê?', destinos: dst }); assert.equal(e.envios.length, 0, 'ainda não desceu para a expedição: nada a verificar lá');
+});
+test('texto da resposta: emergência promete análise + prioridade; retirada e expedição avisadas', () => {
+  const b1 = B.blocoPedido(resultado({ detalhes: { transportadora: 'Brasil' }, etapas: [{ cod: 'sep', estado: 'feita' }] }), '400001', { intencoes: ['urgente', 'emergencia'] });
+  assert.match(b1, /Iremos fazer uma análise se o pedido pode ser como emergência, mas já estamos pedindo uma prioridade\./); assert.ok(!/vou pedir prioridade/i.test(b1), 'sem duplicar o aviso de prioridade');
+  assert.match(B.blocoPedido(resultado({ detalhes: { transportadora: 'Emergência' } }), '400001', { intencoes: ['emergencia'] }), /já está como emergência/);
+  assert.match(B.blocoPedido(resultado(), '400001', { intencoes: ['retirada'], avisos: { retira: true } }), /Encaminhei para o pessoal da retirada; passamos o aviso assim que possível\./);
+  assert.match(B.blocoPedido(resultado(), '400001', { intencoes: ['retirada'] }), /Anotei que o cliente vai retirar/);
+  assert.match(B.blocoPedido(resultado({ detalhes: { transportadora: 'Brasil' } }), '400001', { intencoes: ['cobranca'], avisos: { expedicao: true } }), /Mandei mensagem para a expedição verificar\./);
+});

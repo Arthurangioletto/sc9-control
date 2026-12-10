@@ -335,12 +335,13 @@ const mesmaVendedora = (a, b) => (a.conta ? a.conta === b.conta : !b.conta && a.
 
 // Itens que vieram do WhatsApp (origem 'whatsapp'): { tel (MASCARADO), hora (da mensagem), fonte, simulacao, tipoMsg ('pedidos'|'midia'), fx (pedido -> o que o bot fez), repeticoes }.
 // Nunca guarda o telefone inteiro nem o texto da mensagem: só os números de pedido citados (em pedidos[]).
-const INT_ZAP = ['urgente', 'rastreio', 'cobranca', 'endereco', 'cancelar', 'estoque', 'substituto'];
+const INT_ZAP = ['urgente', 'rastreio', 'cobranca', 'endereco', 'cancelar', 'estoque', 'substituto', 'retirada', 'emergencia'];
+const ENC_ZAP = ['retira', 'expedicao']; // para quem o bot avisou por WhatsApp (Retira e Expedição)
 const FX = ['fixou', 'ja_fixado', 'ja_hoje', 'limite', 'lista_cheia', 'falha', 'nenhuma', 'concluido', 'nao_encontrado'];
 function zapDaLinha(z) {
   const o = z && typeof z === 'object' ? z : {}, fx = {};
   for (const [k, v] of Object.entries(o.fx && typeof o.fx === 'object' ? o.fx : {}).slice(0, MAX_PEDIDOS_LOTE)) { const n = numeroDoPedido(k); if (n && FX.includes(v)) fx[n] = v; }
-  return { tel: texto(o.tel, 24), hora: dataHora(o.hora), fonte: ['whatsapp', 'ingest', 'colagem', 'simulador'].includes(o.fonte) ? o.fonte : 'whatsapp', simulacao: Boolean(o.simulacao), tipoMsg: o.tipoMsg === 'midia' ? 'midia' : 'pedidos', fx, repeticoes: Math.min(999, Math.max(0, Math.floor(Number(o.repeticoes) || 0))), int: (Array.isArray(o.int) ? o.int : []).filter((k) => INT_ZAP.includes(k)).filter((k, i, a2) => a2.indexOf(k) === i) };
+  return { tel: texto(o.tel, 24), hora: dataHora(o.hora), fonte: ['whatsapp', 'ingest', 'colagem', 'simulador'].includes(o.fonte) ? o.fonte : 'whatsapp', simulacao: Boolean(o.simulacao), tipoMsg: o.tipoMsg === 'midia' ? 'midia' : 'pedidos', fx, enc: (Array.isArray(o.enc) ? o.enc : []).filter((k) => ENC_ZAP.includes(k)).filter((k, i, a2) => a2.indexOf(k) === i), repeticoes: Math.min(999, Math.max(0, Math.floor(Number(o.repeticoes) || 0))), int: (Array.isArray(o.int) ? o.int : []).filter((k) => INT_ZAP.includes(k)).filter((k, i, a2) => a2.indexOf(k) === i) };
 }
 function normalizarLinha(x) {
   if (!x || typeof x !== 'object') return null;
@@ -470,7 +471,7 @@ function criarDoWhatsapp(linhas, corpo, now, quando) {
   if (!zap.simulacao && linhas.filter((l) => mesma(l) && Date.parse(l.criadoEm) >= desde).length >= LIMITE_WHATSAPP_POR_DIA) return { linhas, erro: 'Limite diário de itens do WhatsApp atingido para esta vendedora.', limite: true };
   if (linhas.length >= MAX_LINHAS) return { linhas, erro: 'A lista de solicitações está cheia no momento.' };
   const pedidos = lista.map((p) => ({ pedido: p, etapa: ETAPAS.includes((info.get(p) || {}).etapa) ? info.get(p).etapa : '', naoAchado: Boolean((info.get(p) || {}).naoAchado), concluido: false, concluidoEm: '', concluidoPor: '' }));
-  const ASSUNTO = { urgente: 'urgente', rastreio: 'rastreio', endereco: 'troca de endereço/retirada', cancelar: 'cancelamento', estoque: 'estoque/transferência', substituto: 'pedido errado/substituto' };
+  const ASSUNTO = { urgente: 'urgente', rastreio: 'rastreio', endereco: 'troca de endereço', retirada: 'cliente vai retirar', emergencia: 'pedido de emergência', cancelar: 'cancelamento', estoque: 'estoque/transferência', substituto: 'pedido errado/substituto' };
   const assuntos = zap.int.filter((k) => ASSUNTO[k]).map((k) => ASSUNTO[k]);
   const resumo = zap.tipoMsg === 'midia' ? 'Mensagem de mídia (áudio, imagem ou outro formato) recebida pelo WhatsApp; o conteúdo não é lido. Responder pedindo o número do pedido por escrito.' : 'Consulta pelo WhatsApp sobre o(s) pedido(s) ' + lista.join(', ') + (assuntos.length ? ' (' + assuntos.join(', ') + ')' : '') + '.';
   const status = corpo.statusInicial === 'concluida' && zap.simulacao ? 'concluida' : 'recebida';

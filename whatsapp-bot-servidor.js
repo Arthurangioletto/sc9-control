@@ -47,6 +47,7 @@ module.exports = function criar(d) {
   const E = () => d.env || process.env;
   const agoraMs = () => (typeof d.agora === 'function' ? d.agora() : Date.now());
   const http = (...a) => (d.http || globalThis.fetch)(...a);
+  const destinosAviso = () => { const t = (k) => B.telefoneE164(E()[k]) || ''; return { retira: t('BOT_RETIRA_TELEFONE'), expedicao: t('BOT_EXPEDICAO_TELEFONE') }; };
   const ativo = () => E().BOT_WHATSAPP_ATIVO === '1';
   const responde = () => ativo() && E().BOT_WHATSAPP_RESPONDE === '1'; // resposta automática pela API oficial (opcional)
   const versaoApi = () => (/^v\d+\.\d+$/.test(String(E().WHATSAPP_GRAPH_VERSION || '')) ? E().WHATSAPP_GRAPH_VERSION : VERSAO_API_PADRAO);
@@ -55,6 +56,7 @@ module.exports = function criar(d) {
   const limites = new Map();            // chave do telefone -> { inicio, n, avisou }
   const ultimos = new Map();            // chave do telefone -> { pedidos, em }: o último pedido que a vendedora consultou (para "Conseguiu??" sem número)
   const confirmacoes = new Map();       // chave do telefone -> { pedidos, intencoes, em }: pergunta "é sobre o pedido X?" aguardando o sim/não (também gravada no armazenamento, porque a instância gratuita dorme e perde a memória)
+  const encaminhados = new Map();       // destino|pedido -> quando: não avisa o Retira/Expedição duas vezes sobre o mesmo pedido em 3 h
   const desconhecidos = new Map();      // chave do telefone -> dia em que já recebeu a resposta padrão (uma por dia)
   const estadoEnvio = { ultimo: null };  // { em, ok, status } do último envio real (só em memória)
   const limiteAdmin = new Map();
@@ -107,7 +109,7 @@ module.exports = function criar(d) {
     const hora = B.horaDaMensagem(msg.hora, agora);
     const cfg = await config();
     let v = B.acharVendedora(cfg, telefone);
-    const base = { resposta: '', tipo: '', pedidos: [], decisoes: [], vendedora: v && v.ativo ? { id: v.id, nome: v.nome, mascarado: B.mascararTelefone(v.telefone) } : null, fixou: [], fixaria: [], item: null, gravou: false, duplicada: false, ignorada: false };
+    const base = { resposta: '', tipo: '', pedidos: [], decisoes: [], vendedora: v && v.ativo ? { id: v.id, nome: v.nome, mascarado: B.mascararTelefone(v.telefone) } : null, fixou: [], fixaria: [], item: null, gravou: false, duplicada: false, ignorada: false, encaminhar: [] };
     const chave = B.chaveTelefone(telefone) || telefone, chaveMsg = msg.id ? origem + '|' + msg.id : '';
     if (msg.tipo === 'reaction') return Object.assign(base, { tipo: 'reacao', ignorada: true }); // reação (emoji) a uma mensagem: não é uma pergunta
     if (!v && cfg.autoCadastro && real && (origem === 'whatsapp' || origem === 'ingest')) { // cadastro automático (ligado pelo administrador): entra com o nome do perfil do WhatsApp
@@ -147,7 +149,7 @@ module.exports = function criar(d) {
         else if (pend && sn === 'nao') negouPedido = true;
         if (pend) { confirmacoes.delete(chave); await confirmacoesGravar(chave, null); }
       }
-      const leitura = ['cobranca', 'rastreio', 'urgente'].some((k) => intencoes.includes(k)), alteracao = ['endereco', 'cancelar', 'estoque', 'substituto'].some((k) => intencoes.includes(k));
+      const leitura = ['cobranca', 'rastreio', 'urgente'].some((k) => intencoes.includes(k)), alteracao = ['endereco', 'cancelar', 'estoque', 'substituto', 'retirada', 'emergencia'].some((k) => intencoes.includes(k));
       let confirmar = null;
       if (negouPedido) { tipo = 'sem_pedido'; resposta = B.TEXTOS.confirmaNao; }
       else if (!pedidos.length && (leitura || alteracao)) { // "Conseguiu??", "coloca emergência": só consulta vale para o último pedido (até 2 h); alterar algo exige confirmar o pedido
@@ -203,6 +205,16 @@ module.exports = function criar(d) {
       return Object.assign(base, { tipo: 'erro', pedidos, resposta: B.TEXTOS.erro, gravou: g });
     }
 
+    // avisos a outros telefones (Retira e Expedição): só pelo conector; o simulador mostra o texto mas não envia
+    const dest = origem === 'ingest' || simulando ? destinosAviso() : {};
+    const enc = B.decidirEncaminhamentos({ resultados, intencoes, nome: v.nome, textoMsg, destinos: dest });
+    const aEnviar = [];
+    for (const e of enc.envios) {
+      const k = e.destino + '|' + e.pedido;
+      if (real && agora - (encaminhados.get(k) || 0) < 3 * 36e5) continue;
+      aEnviar.push(e);
+    }
+
     // decide e (quando fixar) fixa, dentro da fila: nada de dois pedidos iguais fixados ao mesmo tempo
     const decisoes = resultados.map((x) => ({ pedido: x.pedido, situacao: x.resumo ? x.resumo.situacao : 'erro', fixacao: !x.resumo ? 'nenhuma' : !x.resumo.encontrado ? 'nao_encontrado' : x.resumo.concluido ? 'concluido' : 'nenhuma' }));
     const fixados = [], fixaria = []; let gravouLog = false, item = null, saiu = '';
@@ -226,7 +238,7 @@ module.exports = function criar(d) {
             }
             fixaria.push(x.pedido);
             if (!fixar) { atuais = atuais.concat([{ pedido: x.pedido }]); diaTemp = Object.assign({}, diaTemp, { fixacoes: diaTemp.fixacoes.concat([{ vid: v.id, pedido: x.pedido }]) }); continue; } // simulação: conta como se tivesse fixado (limite do dia e repetidos na mesma mensagem)
-            const res = Fixados.fixarDeOrigem(atuais, { pedido: x.pedido, nota: (intencoes.includes('cancelar') ? 'CANCELAR · ' : intencoes.includes('urgente') ? 'URGENTE · ' : '') + 'Solicitado por ' + v.nome + ' via WhatsApp', por: 'WhatsApp · ' + v.nome, origem: 'whatsapp', vid: v.id }, agora, B.MAX_FIXADOS_BOT);
+            const res = Fixados.fixarDeOrigem(atuais, { pedido: x.pedido, nota: (intencoes.includes('cancelar') ? 'CANCELAR · ' : intencoes.includes('emergencia') ? 'EMERGÊNCIA? · ' : intencoes.includes('retirada') ? 'RETIRADA · ' : intencoes.includes('urgente') ? 'URGENTE · ' : '') + 'Solicitado por ' + v.nome + ' via WhatsApp', por: 'WhatsApp · ' + v.nome, origem: 'whatsapp', vid: v.id }, agora, B.MAX_FIXADOS_BOT);
             if (res.fixou) { atuais = res.itens; mudou = true; fixados.push(x.pedido); diaTemp = Object.assign({}, diaTemp, { fixacoes: diaTemp.fixacoes.concat([{ vid: v.id, pedido: x.pedido }]) }); } else alvo.fixacao = res.motivo === 'lista_cheia' ? 'lista_cheia' : 'ja_fixado';
           }
           return { itens: atuais, mudou };
@@ -242,7 +254,7 @@ module.exports = function criar(d) {
       }
       // item na Central: pedidos citados, situação de cada um quando perguntou e o que o bot fez; a resposta sugerida é montada na hora de abrir o item
       const fx = {}; for (const y of decisoes) fx[y.pedido] = y.fixacao;
-      item = await novoItem({ zap: { fx }, pedidosInfo: resultados.map((x) => ({ pedido: x.pedido, etapa: x.r && x.r.etapa, naoAchado: !x.resumo || !x.resumo.encontrado })) });
+      item = await novoItem({ zap: { fx, enc: Object.keys(enc.avisos).length ? [...new Set(Object.values(enc.avisos).flatMap((a) => Object.keys(a)))] : undefined }, pedidosInfo: resultados.map((x) => ({ pedido: x.pedido, etapa: x.r && x.r.etapa, naoAchado: !x.resumo || !x.resumo.encontrado })) });
       if (gravarLog) {
         try {
           const novo = B.registrarInteracao(dia, { em: agora, vid: v.id, quem: v.nome, telefone, tipo: 'pedidos', pedidos, fixou: fixados, origem, mid: chaveMsg, item: item && item.protocolo });
@@ -254,10 +266,11 @@ module.exports = function criar(d) {
     saiu = fixar || gravarLog ? await d.comFila('whatsapp-bot', trabalho) : await trabalho();
     if (saiu === 'duplicada') return Object.assign(base, { duplicada: true, ignorada: true });
     if (real && pedidos.length && !resultados.every((x) => x.erro)) { if (ultimos.size > 5000) ultimos.clear(); ultimos.set(chave, { pedidos: pedidos.slice(), em: agora }); }
-    const blocos = resultados.map((x) => B.blocoPedido(x.erro ? null : x.r, x.pedido, { intencoes, baseEm: x.r && x.r.atualizadoEm || baseEm, fixacao: x.erro ? '' : fixacaoDoTexto(decisoes.find((y) => y.pedido === x.pedido).fixacao, fixaria.includes(x.pedido)), limiteDia: cfg.limites.fixadosPorDia }));
+    if (real) for (const e of aEnviar) encaminhados.set(e.destino + '|' + e.pedido, agora);
+    const blocos = resultados.map((x) => B.blocoPedido(x.erro ? null : x.r, x.pedido, { intencoes, avisos: enc.avisos[x.pedido], baseEm: x.r && x.r.atualizadoEm || baseEm, fixacao: x.erro ? '' : fixacaoDoTexto(decisoes.find((y) => y.pedido === x.pedido).fixacao, fixaria.includes(x.pedido)), limiteDia: cfg.limites.fixadosPorDia }));
     resultados.forEach((x, i) => { if (x.erro) blocos[i] = '*Pedido ' + x.pedido + '*\n' + B.TEXTOS.erro; });
     const texto = B.montarResposta({ blocos, excedeu, baseEm, agora, algumEncontrado: resultados.some((x) => x.resumo && x.resumo.encontrado), saudacao: B.saudacaoDaMensagem(msg.texto, agora), abertura: reaproveitou ? B.textoAbertura(pedidos) : '' });
-    return Object.assign(base, { tipo: 'pedidos', pedidos, decisoes, resposta: texto, fixou: fixados, fixaria, gravou: gravouLog, item: item && !item.erro ? item : null });
+    return Object.assign(base, { tipo: 'pedidos', pedidos, decisoes, resposta: texto, fixou: fixados, fixaria, gravou: gravouLog, item: item && !item.erro ? item : null, encaminhar: aEnviar.map((e) => ({ para: e.para, texto: e.texto, destino: e.destino, pedido: e.pedido })) });
   }
   // Cadastro automático: dentro da fila do cadastro, relendo o arquivo (quem chegou junto não duplica). Devolve a vendedora (nova ou já existente) ou null.
   async function cadastrarAutomatico(telefone, nome, agora) {
@@ -437,7 +450,7 @@ module.exports = function criar(d) {
     if (tipo === 'text' && corpo.texto.length > B.MAX_TEXTO * 2) return d.sendJson(res, 413, { error: 'Texto muito longo.' });
     // para imagem, PDF e vídeo vale a legenda e o nome do arquivo (ex.: "PV_370142.pdf"), como no webhook oficial
     const r = await atender({ de: tel, id, tipo, texto: typeof corpo.texto === 'string' ? corpo.texto.slice(0, B.MAX_TEXTO) : '', hora: corpo.hora, nome: typeof corpo.nome === 'string' ? corpo.nome.slice(0, 60) : '' }, { origem, ctx });
-    return d.sendJson(res, 200, { ok: true, duplicada: r.duplicada, autorizada: Boolean(r.vendedora), tipo: r.tipo, pedidos: r.pedidos, fixou: r.fixou, item: r.item ? { id: r.item.id, protocolo: r.item.protocolo, repetida: Boolean(r.item.duplicado) } : null, respostaSugerida: r.resposta });
+    return d.sendJson(res, 200, { ok: true, duplicada: r.duplicada, autorizada: Boolean(r.vendedora), tipo: r.tipo, pedidos: r.pedidos, fixou: r.fixou, item: r.item ? { id: r.item.id, protocolo: r.item.protocolo, repetida: Boolean(r.item.duplicado) } : null, respostaSugerida: r.resposta, encaminhar: origem === 'ingest' ? r.encaminhar : undefined });
   }
 
   // Devolve true sempre que a rota é do bot (a resposta já foi enviada); false só para rotas que não são dele.
