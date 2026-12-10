@@ -347,3 +347,11 @@ test('"volta esse pedido" / "excluir" / "apaga" é pedido de cancelamento (exclu
   for (const t of ['nao precisa voltar o pedido 370936', 'o pedido 370936 voltou?', 'ele voltou do cliente', 'nao precisa remover o pedido', 'tirei o pedido do carro', 'pedido 370936 retornou']) assert.ok(!B.detectarIntencoes(t).includes('cancelar'), t);
   assert.match(B.TEXTO_INTENCAO.cancelar, /exclusão.*Aguarde a confirmação da equipe/);
 });
+
+test('"pelo correio" vai para a retirada; "não precisa mais" é cancelamento (menos quando é de urgência/documento); opção do menu só vale sozinha', () => {
+  for (const t of ['pode mandar pelo correio o 370700?', 'o cliente quer por correio o 370700']) assert.ok(B.detectarIntencoes(t).includes('retirada'), t);
+  for (const t of ['nao precisa mais do 370936', 'não preciso mais do pedido']) assert.ok(B.detectarIntencoes(t).includes('cancelar'), t);
+  for (const t of ['não precisa mais urgente', 'não preciso mais do boleto']) assert.ok(!B.detectarIntencoes(t).includes('cancelar'), t);
+  assert.equal(B.opcaoDoMenu('3'), 3); assert.equal(B.opcaoDoMenu('opção 6'), 6); assert.equal(B.opcaoDoMenu('370936'), 0); assert.equal(B.opcaoDoMenu('7'), 0); assert.equal(B.opcaoDoMenu('2 peças'), 0);
+  assert.match(B.textoMenu('Bom dia'), /^Bom dia! Me manda o número do pedido/);
+});
