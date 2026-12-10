@@ -91,10 +91,11 @@ test('resposta: atrasado, despachado, não localizado e bloqueado só por digita
 test('resposta: linha de acompanhamento (registrou, já acompanhado, limite, lista cheia) e nada de eco da mensagem', () => {
   const s = snap([linha()]);
   // pedido que ainda não desceu: sempre "vou pedir prioridade"; nada de limite, lista cheia ou outro controle interno na resposta
-  for (const fx of ['fixou', 'ja_fixado', 'ja_hoje', 'limite', 'lista_cheia', 'falha']) {
+  for (const fx of ['fixou', 'ja_fixado', 'ja_hoje', 'limite', 'lista_cheia']) {
     const t = bloco(s, '355386', {}, { fixacao: fx, limiteDia: 30 });
     assert.match(t, /vou pedir prioridade\.$/); assert.ok(!/limite|lista|acompanhamento|equipe vai olhar/i.test(t), fx + ': ' + t);
   }
+  assert.match(bloco(s, '355386', {}, { fixacao: 'falha', limiteDia: 30 }), /Anotei e vou avisar a equipe para dar prioridade\.$/, 'se a fixação falhou, não promete o que não aconteceu');
   assert.match(B.TEXTOS.naoAutorizado, /ainda não está liberado/);
 });
 
@@ -108,7 +109,7 @@ test('fixar: só o que não está feito, uma vez, com limite diário e sem dupli
   assert.deepEqual(B.decidirFixacao(Object.assign({ resumo: res('999999'), pedido: '999999' }, base)), { fixa: true, motivo: 'fixou' }); // pedido fora da base também é fixado: a equipe confere
   assert.equal(B.decidirFixacao(Object.assign({}, base, { resumo: res('355386'), pedido: '355386', itensFixados: [{ pedido: '355386' }] })).motivo, 'ja_fixado');
   const comHoje = Object.assign({}, dia, { fixacoes: [{ vid: 'v1', pedido: '355386' }] });
-  assert.equal(B.decidirFixacao(Object.assign({}, base, { resumo: res('355386'), pedido: '355386', dia: comHoje })).motivo, 'ja_hoje');
+  assert.equal(B.decidirFixacao(Object.assign({}, base, { resumo: res('355386'), pedido: '355386', dia: comHoje })).motivo, 'fixou', 'a equipe tirou o pedido da lista: perguntar de novo fixa de novo');
   const cheia = Object.assign({}, dia, { fixacoes: Array.from({ length: 30 }, (_, i) => ({ vid: 'v1', pedido: String(500000 + i) })) });
   assert.equal(B.decidirFixacao(Object.assign({}, base, { resumo: res('355386'), pedido: '355386', dia: cheia })).motivo, 'limite');
   assert.equal(B.decidirFixacao(Object.assign({}, base, { resumo: res('355386'), pedido: '355386', dia: cheia, vid: 'v2' })).motivo, 'fixou', 'o limite é por vendedora');
