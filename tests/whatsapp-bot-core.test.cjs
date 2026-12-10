@@ -189,14 +189,14 @@ test('resposta de pedido em andamento marca urgência e não promete troca de en
   assert.doesNotMatch(t, /prioridade/, 'com cancelamento junto não promete prioridade');
   assert.match(B.blocoPedido(r, '400001', { intencoes: ['urgente'] }), /Entendi a urgência: vou pedir prioridade\./);
   assert.match(t, /Anotei o pedido de mudança de endereço; a equipe confirma se ainda dá\./);
-  assert.match(t, /Certo, vou solicitar o cancelamento\. A equipe confirma se ainda dá tempo\./);
+  assert.match(t, /Certo, vou solicitar o cancelamento \(exclusão\) do pedido\. Aguarde a confirmação da equipe/);
   assert.match(t, /Anotei sua solicitação de estoque/);
   assert.doesNotMatch(t, /foi cancelado|endereço alterado|transferi/i);
   const sem = B.blocoPedido(r, '400001', {});
   assert.doesNotMatch(sem, /mudança de endereço/);
   // cancelar: nunca "vou pedir prioridade" na mesma resposta
   const canc = B.blocoPedido(r, '400001', { intencoes: ['cancelar', 'urgente'] });
-  assert.doesNotMatch(canc, /prioridade/); assert.match(canc, /vou solicitar o cancelamento/);
+  assert.doesNotMatch(canc, /prioridade/); assert.match(canc, /vou solicitar o cancelamento \(exclusão\)/);
 });
 test('pedido já despachado: alteração vai para a expedição e rastreio mostra a transportadora', () => {
   const r = { achado: true, resumo: { nivel: 'concluido', texto: 'Despachado' }, detalhes: { transportadora: 'Velox' } };
@@ -340,4 +340,10 @@ test('nota fiscal e despacho: número só da nota, sem fechamento antes de despa
   assert.match(t, /Saiu em 09\/12 pela transportadora Brasil\./); assert.match(t, /Nota fiscal 885234\./);
   t = B.blocoPedido(base({ detalhes: { transportadora: 'Brasil', nf: '35261212345678000123550010008852341008852340, 885235' } }), '400500', {});
   assert.doesNotMatch(t, /\d{20}/); assert.match(t, /Nota fiscal 885235/);
+});
+
+test('"volta esse pedido" / "excluir" / "apaga" é pedido de cancelamento (exclusão); "não precisa voltar" e "o pedido voltou?" não são', () => {
+  for (const t of ['370936 volta esse pedido por favor', 'Bom dia, volta o pedido 370936', 'pode excluir o 370936', 'apaga o pedido 370936', 'voltar o pedido 370936', 'cencela o 370936', 'exclua 370936', 'apague o pedido', 'remove esse pedido', 'tira o pedido 370936', 'anula o pedido', 'desfaz o 370936', 'deleta isso', 'devolve o pedido 370936', 'retorna esse pedido']) assert.ok(B.detectarIntencoes(t).includes('cancelar'), t);
+  for (const t of ['nao precisa voltar o pedido 370936', 'o pedido 370936 voltou?', 'ele voltou do cliente', 'nao precisa remover o pedido', 'tirei o pedido do carro', 'pedido 370936 retornou']) assert.ok(!B.detectarIntencoes(t).includes('cancelar'), t);
+  assert.match(B.TEXTO_INTENCAO.cancelar, /exclusão.*Aguarde a confirmação da equipe/);
 });
