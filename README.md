@@ -1273,3 +1273,6 @@ Prints do painel, pedido de venda e fotos sem legenda podem ser lidos por IA (Cl
 - Conector: `LER_IMAGENS=1` (baixa a imagem ≤ 1,5 MB, só em memória, e manda junto ao SC9).
 - Legenda com número de pedido não gasta IA. Imagem irrelevante (meme, foto pessoal) é ignorada. Resposta duvidosa, teto do dia ou erro: vale o aviso antigo ("não consigo abrir imagem").
 - O conteúdo da imagem é só dado: a IA devolve JSON, validado no servidor; nada da imagem vira resposta direta.
+
+## Pedido que ainda não estava no SC9
+Se a vendedora pede retirada ou cobra um pedido que ainda não aparece na base, o bot guarda (só do dia, sem telefone) e o conector pergunta ao SC9 a cada 15 min, em horário comercial (`acao: reverificar`). Quando o pedido aparece, o Retira/Expedição recebe o aviso (uma vez; mesmos limites e `ENCAMINHAR_PERMITIDOS` dos outros avisos internos).

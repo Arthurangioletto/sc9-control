@@ -14,6 +14,7 @@ const OBJ_CFG = 'whatsapp-bot-config.json';
 const OBJ_FIXADOS = 'pedidos-fixados.json';
 const OBJ_CONFIRMACOES = 'whatsapp-bot-confirmacoes.json';
 const OBJ_SUGESTOES = 'whatsapp-bot-sugestoes.json'; // sem telefone nem nome: só trechos de mensagens que o bot não entendeu, contagem por assunto e as regras aprovadas pelo administrador
+const OBJ_REVER = 'whatsapp-bot-reverificar.json'; // pedidos que ainda não estavam no SC9 quando a vendedora pediu retirada/cobrou: conferidos de novo durante o dia para avisar o Retira/Expedição (só os do dia; sem telefone)
 const OBJ_ACOMP = 'whatsapp-bot-acompanhamento.json'; // pedidos com prioridade pedida pelo WhatsApp, conferidos no fim do dia (só os do dia; telefone completo, apagado à noite)
 const VALIDADE_CONFIRMACAO_MS = 30 * 60e3;
 const arquivoDoDia = (dia) => 'whatsapp-bot-' + dia + '.json';
@@ -152,6 +153,45 @@ module.exports = function criar(d) {
       }
       await d.objSave(OBJ_ACOMP, { itens });
       return [...por.values()].map((g) => ({ tel: g.tel, pedido: (g.saiu.concat(g.sai))[0], texto: B.textoAcompanhamento(g.nome, g.saiu, g.sai) }));
+    });
+  };
+  /* ---------- pedido que ainda não estava no SC9: confere de novo e avisa Retira/Expedição quando aparecer ---------- */
+  const reverGravar = async (itensNovos, agora) => {
+    try {
+      await d.comFila('whatsapp-bot-rever', async () => {
+        const hoje = B.diaSP(agora), atual = (await d.objLoadParaGravar(OBJ_REVER)) || {}, itens = (atual.itens || []).filter((x) => x && x.dia === hoje);
+        for (const n of itensNovos) {
+          const ja = itens.find((x) => x.pedido === n.pedido);
+          if (ja) { ja.ints = [...new Set(ja.ints.concat(n.ints))]; ja.feito = false; } else itens.push({ dia: hoje, pedido: n.pedido, ints: n.ints, nome: n.nome, textoMsg: n.textoMsg, feito: false });
+        }
+        await d.objSave(OBJ_REVER, { itens: itens.slice(-100) });
+      });
+    } catch (e) { console.error('Bot de WhatsApp: falha ao gravar a reconferência:', e && e.message); }
+  };
+  /* Chamado pelo conector a cada ~15 min em horário comercial: devolve os avisos internos ({ para, texto, pedido, destino }) dos pedidos que apareceram no SC9. */
+  const reverificar = async (ctx) => {
+    const agora = agoraMs(), hoje = B.diaSP(agora), hm = new Intl.DateTimeFormat('en-GB', { timeZone: B.FUSO, hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(agora)).split(':'), min = Number(hm[0]) * 60 + Number(hm[1]);
+    if ((min < 480 || min > 1050) && E().NODE_ENV !== 'test') return []; // só em horário comercial (nos testes automáticos vale a qualquer hora)
+    return d.comFila('whatsapp-bot-rever', async () => {
+      const atual = (await d.objLoadParaGravar(OBJ_REVER)) || {}, itens = (atual.itens || []).filter((x) => x && x.dia === hoje), pend = itens.filter((x) => !x.feito);
+      if (!pend.length) { if ((atual.itens || []).length !== itens.length) await d.objSave(OBJ_REVER, { itens }); return []; }
+      const ocorr = await Promise.resolve(ctx.ocorrencias()).catch(() => []), envios = [], dest = destinosAviso();
+      for (const x of pend.slice(0, 30)) {
+        let r = null; try { r = await ctx.rastrear(x.pedido, ocorr); } catch { continue; }
+        const resumo = r ? B.resumoDoPedido(r, x.pedido) : null;
+        if (!resumo || !resumo.encontrado) continue; // continua fora da base: tenta de novo na próxima
+        if (resumo.concluido) { x.feito = true; continue; }
+        const enc = B.decidirEncaminhamentos({ resultados: [{ pedido: x.pedido, r, resumo }], intencoes: x.ints, nome: x.nome, textoMsg: x.textoMsg, destinos: dest });
+        for (const e of enc.envios) {
+          const k = e.destino + '|' + e.pedido;
+          if (agora - (encaminhados.get(k) || 0) < 3 * 36e5) { x.feito = true; continue; }
+          if (encaminhados.size > 5000) encaminhados.clear();
+          encaminhados.set(k, agora); x.feito = true;
+          envios.push({ para: e.para, destino: e.destino, pedido: e.pedido, texto: String(e.texto).slice(0, 800) + ' (Na hora o pedido ainda não estava no SC9; agora apareceu.)' });
+        }
+      }
+      await d.objSave(OBJ_REVER, { itens });
+      return envios;
     });
   };
   /* ---------- pergunta de confirmação pendente (sim/não) ---------- */
@@ -327,6 +367,11 @@ module.exports = function criar(d) {
     // avisos a outros telefones (Retira e Expedição): só pelo conector; o simulador mostra o texto mas não envia
     const dest = origem === 'ingest' || simulando ? destinosAviso() : {};
     const enc = B.decidirEncaminhamentos({ resultados, intencoes, nome: v.nome, textoMsg, destinos: dest });
+    if (real && origem === 'ingest' && dest.retira) { // pedido fora da base na hora: guarda para conferir de novo e avisar o Retira/Expedição quando aparecer
+      const faltam = resultados.filter((x) => x.resumo && !x.resumo.encontrado && !x.resumo.concluido).map((x) => x.pedido);
+      const cobra = ['cobranca', 'urgente', 'rastreio', 'emergencia'].some((k) => intencoes.includes(k));
+      if (faltam.length && (intencoes.includes('retirada') || cobra)) await reverGravar(faltam.map((p) => ({ pedido: p, ints: intencoes.filter((k) => ['retirada', 'cobranca', 'urgente', 'rastreio', 'emergencia'].includes(k)), nome: B.limparTexto(v.nome, 40), textoMsg: B.limparTexto(textoMsg, 220) })), agora);
+    }
     const aEnviar = [];
     for (const e of enc.envios) {
       const k = e.destino + '|' + e.pedido;
@@ -559,6 +604,10 @@ module.exports = function criar(d) {
     if (corpo.acao === 'acompanhar') { // o conector pergunta, no fim do dia, o que avisar às vendedoras que pediram prioridade (só com o token do conector)
       if (origem !== 'ingest') return d.sendJson(res, 403, { error: 'ação permitida apenas ao conector' });
       return d.sendJson(res, 200, { ok: true, avisos: await acompanhar(ctx).catch((e) => { console.error('Bot de WhatsApp: acompanhamento:', e && e.message); return []; }) });
+    }
+    if (corpo.acao === 'reverificar') { // o conector pede, em horário comercial, os avisos internos dos pedidos que não estavam no SC9 e apareceram (só com o token do conector)
+      if (origem !== 'ingest') return d.sendJson(res, 403, { error: 'ação permitida apenas ao conector' });
+      return d.sendJson(res, 200, { ok: true, encaminhar: await reverificar(ctx).catch((e) => { console.error('Bot de WhatsApp: reconferência:', e && e.message); return []; }) });
     }
     if (corpo.acao === 'respondida') { // o conector avisa que ENVIOU a resposta: o item da Central é encerrado como no canal oficial (só com o token do conector)
       if (origem !== 'ingest') return d.sendJson(res, 403, { error: 'ação permitida apenas ao conector' });

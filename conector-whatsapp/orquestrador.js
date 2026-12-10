@@ -77,9 +77,14 @@ function criarOrquestrador(d) {
     const enviou = await enviarComRitmo(m.jid, resposta, m.telefone, 'resposta');
     if (!enviou) return 'adiado';
     if (x.item && x.item.id) { try { await d.sc9.respondida({ acao: 'respondida', id: m.id, item: x.item.id }); } catch (e) { log('aviso', 'Não consegui marcar o item como respondido: ' + (e && e.message)); } }
-    // avisos internos (Retira e Expedição): só para números liberados em ENCAMINHAR_PERMITIDOS, depois da resposta, no mesmo ritmo humano
+    await enviarAvisosInternos(x.encaminhar);
+    return 'ok';
+  }
+
+  /* avisos internos (Retira e Expedição): só para números liberados em ENCAMINHAR_PERMITIDOS, no mesmo ritmo humano */
+  async function enviarAvisosInternos(lista, max = 3) {
     const permitidos = cfg.encaminharPermitidos || [];
-    for (const e of (Array.isArray(x.encaminhar) ? x.encaminhar : []).slice(0, 3)) {
+    for (const e of (Array.isArray(lista) ? lista : []).slice(0, max)) {
       const tel = String((e && e.para) || '').replace(/\D/g, ''), txt = String((e && e.texto) || '').trim().slice(0, 900);
       if (!tel || !txt) continue;
       if (!permitidos.includes(tel)) { log('aviso', 'Aviso interno para ***' + tel.slice(-4) + ' não enviado: número fora de ENCAMINHAR_PERMITIDOS.'); continue; }
@@ -89,7 +94,17 @@ function criarOrquestrador(d) {
       if ((avisosInternos.n[tel] || 0) >= LIMITE_AVISOS_INTERNOS_DIA) { log('aviso', 'Aviso interno para ***' + tel.slice(-4) + ' não enviado: teto diário de ' + LIMITE_AVISOS_INTERNOS_DIA + ' atingido.'); continue; }
       if (await enviarComRitmo(tel + '@s.whatsapp.net', txt, tel, 'aviso interno')) { avisosInternos.vistos[chave] = agora(); avisosInternos.n[tel] = (avisosInternos.n[tel] || 0) + 1; }
     }
-    return 'ok';
+  }
+
+  /* Em horário comercial: pergunta ao SC9 quais pedidos que não estavam na base na hora (retirada/cobrança) já apareceram e avisa Retira/Expedição. */
+  async function reverificar() {
+    if (!L.aberto(agora(), cfg.horario) || cfg.modo !== 'responde') return 0;
+    return serial(async () => {
+      let r; try { r = await d.sc9.ingest({ acao: 'reverificar' }); } catch (e) { log('aviso', 'Reconferência: SC9 inacessível (' + (e && e.message) + ').'); return 0; }
+      const lista = r && r.ok && r.dados && Array.isArray(r.dados.encaminhar) ? r.dados.encaminhar.slice(0, 10) : [];
+      if (lista.length) { log('info', 'Reconferência: ' + lista.length + ' pedido(s) apareceram no SC9; avisando a equipe interna.'); await enviarAvisosInternos(lista, 10); }
+      return lista.length;
+    });
   }
 
   async function ausencia(m) {
@@ -179,7 +194,7 @@ function criarOrquestrador(d) {
     });
   }
 
-  return { receber, humanoEntrou, tick, acompanhar, carregar, estado: () => ({ fila: fila.length, enviosHoje: L.estadoDoDia(envios, hoje()).total, conhecidos: conhecidos.length, aberto: L.aberto(agora(), cfg.horario) }) };
+  return { receber, humanoEntrou, tick, acompanhar, reverificar, carregar, estado: () => ({ fila: fila.length, enviosHoje: L.estadoDoDia(envios, hoje()).total, conhecidos: conhecidos.length, aberto: L.aberto(agora(), cfg.horario) }) };
 }
 
 module.exports = { criarOrquestrador };

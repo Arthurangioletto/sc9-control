@@ -200,5 +200,6 @@ orq.carregar().then(() => conectar());
 setInterval(() => { orq.tick().catch((e) => log('erro', 'tick: ' + (e && e.message))); }, 60000).unref();
 setInterval(() => { if (caiuEm && Date.now() - caiuEm > 10 * 60e3) avisarDono('Sem conexão com o WhatsApp há mais de 10 minutos.'); }, 60000).unref();
 setInterval(() => { if (modo !== 'responde') return; orq.acompanhar().catch((e) => log('erro', 'acompanhar: ' + (e && e.message))); }, 300000).unref();
+setInterval(() => { if (modo !== 'responde') return; orq.reverificar().catch((e) => log('erro', 'reverificar: ' + (e && e.message))); }, 15 * 60000).unref();
 setInterval(() => { const e = orq.estado(); log('info', (parado ? 'PARADO (' + motivoParada.slice(0, 60) + ')' : 'ativo') + ' · ' + (e.aberto ? 'aberto' : 'fechado') + ' · fila ' + e.fila + ' · envios hoje ' + e.enviosHoje); }, 30 * 60000).unref();
 setInterval(() => {}, 1 << 30); // mantém o processo vivo mesmo parado (um serviço que sai é reiniciado sozinho pela hospedagem e voltaria a tentar conectar)
