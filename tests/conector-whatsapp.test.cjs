@@ -258,3 +258,12 @@ test('reconferência: em horário comercial pede ao SC9 os pedidos que aparecera
   const c = montar({ ingest, inicio: em('2026-12-09', 20, 0), cfg: { encaminharPermitidos: ['5511966119549'] } });
   assert.equal(await c.o.reverificar(), 0); assert.equal(c.mundo.chamadas.length, 0, 'fora do horário nem pergunta');
 });
+
+test('avisos internos saem mesmo com humano na conversa (o servidor já marcou como decidido e não repete em 3 h)', async () => {
+  const ingest = async () => ({ ok: true, status: 200, dados: { autorizada: true, respostaSugerida: 'Encaminhei para o pessoal da retirada.', encaminhar: [{ para: '+5511966119549', pedido: '400001', texto: 'Oi, retirada! pedido 400001' }] } });
+  const a = montar({ ingest, cfg: { encaminharPermitidos: ['5511966119549'] } });
+  await a.o.humanoEntrou({ telefone: '5511900000001', hora: a.mundo.t });
+  await a.o.receber(a.msg('hp1'));
+  assert.equal(a.mundo.enviados.length, 1, 'só o aviso interno; a vendedora não recebe resposta do bot');
+  assert.equal(a.mundo.enviados[0].jid, '5511966119549@s.whatsapp.net');
+});

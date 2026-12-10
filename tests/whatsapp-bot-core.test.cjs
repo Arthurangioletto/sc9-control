@@ -385,3 +385,8 @@ test('saudação só é "oi" quando a mensagem é curta; saudação + problema v
   assert.equal(B.tipoSemPedido('boa tarde, tudo bem?'), 'saudacao');
   assert.equal(B.tipoSemPedido('Bom dia, o cliente da clínica Sorriso reclamou da peça que chegou'), 'sem_pedido');
 });
+
+test('retirada: formas comuns de dizer que o cliente busca o pedido', () => {
+  for (const t of ['o 370123 o cliente vem buscar', 'pedido 370123 retira', 'ele retira esse pedido', 'vai de motoboy o 370123', 'pedido 370123 vai por uber']) assert.ok(B.detectarIntencoes(t).includes('retirada'), t);
+  assert.ok(!B.detectarIntencoes('retira o pedido 370123 da lista').includes('retirada'));
+});
