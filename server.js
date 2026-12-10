@@ -449,7 +449,7 @@ const LIMITES_CORPO = {
   "/api/gaveta/carga": MAX_BODY_BYTES, // cargas SB8/ZZ2/SB1 da Gaveta (milhares de linhas; já passava de 1 MB com ~15 mil)
   "/api/transferencia-documentos": 10 * 1024 * 1024, "/api/retem-documentos": 10 * 1024 * 1024,
   "/api/entradas-tdc/fotos": 2 * 1024 * 1024, // foto já reduzida (a rota barra > 900 KB; em base64 ≈ 1,2 MB)
-  "/api/whatsapp/ingest": 64 * 1024, // uma mensagem por chamada
+  "/api/whatsapp/ingest": 2.5 * 1024 * 1024, // uma mensagem por chamada (até uma imagem de 1,5 MB em base64, para a leitura por IA)
   "/api/whatsapp/webhook": 512 * 1024, // webhook da Meta (WhatsApp): mensagens de texto são pequenas; a Meta pode agrupar atualizações
   "/api/vendedoras/solicitacao/anexo": 7 * 1024 * 1024, // anexo da Central: PDF até 5 MB (≈ 6,7 MB em base64); só com o link válido
 };

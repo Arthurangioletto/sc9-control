@@ -61,6 +61,7 @@ function criarOrquestrador(d) {
   /* Uma mensagem entra no SC9 e, se for o caso, é respondida. Devolve 'ok' | 'adiado' | 'descartada'. */
   async function processar(m) {
     const corpo = { id: m.id, telefone: '+' + m.telefone, texto: m.texto || '', hora: iso(m.hora || agora()), tipo: m.tipo || 'text', nome: m.nome || '' };
+    const img = m.tipo === 'image' && d.imagemDe ? d.imagemDe(m.id) : null; if (img) corpo.imagem = img;
     let r;
     try { r = await d.sc9.ingest(corpo); } catch (e) { log('aviso', 'SC9 inacessível; mantenho na fila: ' + (e && e.message)); return 'adiado'; }
     if (r.status === 401 || r.status === 404) { log('erro', 'O SC9 recusou o conector (HTTP ' + r.status + '). Confira WHATSAPP_INGEST_TOKEN e BOT_WHATSAPP_ATIVO=1. Mantenho na fila.'); return 'adiado'; }

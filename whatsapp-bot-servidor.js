@@ -8,6 +8,7 @@
 const crypto = require('node:crypto');
 const B = require('./whatsapp-bot-core.js');
 const Fixados = require('./pedidos-fixados-store.js');
+const Visao = require('./whatsapp-bot-visao.js');
 
 const OBJ_CFG = 'whatsapp-bot-config.json';
 const OBJ_FIXADOS = 'pedidos-fixados.json';
@@ -47,6 +48,7 @@ function lerCorpoCru(req, limite) {
 
 module.exports = function criar(d) {
   const E = () => d.env || process.env;
+  const visao = Visao.criar({ get env() { return E(); }, fetch: d.fetchVisao });
   const agoraMs = () => (typeof d.agora === 'function' ? d.agora() : Date.now());
   const http = (...a) => (d.http || globalThis.fetch)(...a);
   const destinosAviso = () => { const t = (k) => B.telefoneE164(E()[k]) || ''; return { retira: t('BOT_RETIRA_TELEFONE'), expedicao: t('BOT_EXPEDICAO_TELEFONE') }; };
@@ -216,9 +218,15 @@ module.exports = function criar(d) {
     }
 
     let alertar = '', tipo = '', resposta = '', pedidos = [], excedeu = false, intencoes = [], reaproveitou = false, menuOutros = false, textoEquipe = '';
-    const textoMsg = String(msg.texto || '');
+    let textoMsg = String(msg.texto || ''), leituraImg = null, imagemIrrelevante = false;
+    if (real && msg.tipo === 'image' && msg.imagem && !B.extrairPedidos(textoMsg).pedidos.length) { // print/foto sem número na legenda: a IA lê (se ligada) e tira o pedido
+      leituraImg = await visao.ler(msg.imagem, hoje);
+      if (leituraImg && !leituraImg.relevante) imagemIrrelevante = true;
+      else if (leituraImg && leituraImg.pedidos.length) textoMsg = (textoMsg + ' pedido ' + leituraImg.pedidos.join(' ')).trim();
+    }
+    if (imagemIrrelevante) return Object.assign(base, { tipo: 'imagem_irrelevante', ignorada: true }); // figurinha/meme/foto pessoal: sem resposta e sem item
     const x = B.extrairPedidos(textoMsg);
-    if (msg.tipo !== 'text' && !x.pedidos.length) { tipo = 'midia'; resposta = B.TEXTOS.midia; if (real && jaAvisou('midia|' + chave, agora, 10 * 60e3)) resposta = ''; } // imagem, PDF ou áudio sem número na legenda/nome do arquivo
+    if (msg.tipo !== 'text' && !x.pedidos.length) { tipo = 'midia'; if (leituraImg && leituraImg.resumo) textoEquipe = 'Imagem: ' + leituraImg.resumo; resposta = leituraImg ? B.TEXTOS.imagemSemPedido : B.TEXTOS.midia; if (real && jaAvisou('midia|' + chave, agora, 10 * 60e3)) resposta = ''; } // imagem, PDF ou áudio sem número na legenda/nome do arquivo
     else {
       pedidos = x.pedidos; excedeu = x.excedeu;
       if (real && origem === 'ingest') await sugLer().catch(() => null);
@@ -293,7 +301,7 @@ module.exports = function criar(d) {
     if (!pedidos.length) {
       let item = null, gravouLog = false;
       const trabalho1 = async () => {
-        if (tipo === 'midia') item = await novoItem({ zap: {}, pedidosInfo: [] });
+        if (tipo === 'midia') item = await novoItem({ zap: {}, textoMsg: B.limparTexto(textoEquipe, 300), pedidosInfo: [] });
         else if (alertar) item = await novoItem({ zap: { alerta: alertar }, textoMsg: B.limparTexto(textoEquipe || textoMsg, 300), pedidosInfo: [] }); // a equipe precisa LER a mensagem: só neste caso o texto vai para a Central
         if (gravarLog) gravouLog = await registrar({ vid: v.id, quem: v.nome, telefone, tipo, pedidos: [], fixou: [], origem, mid: chaveMsg, agora, item: item && item.protocolo });
       };
@@ -568,7 +576,7 @@ module.exports = function criar(d) {
     if (tipo === 'text' && typeof corpo.texto !== 'string') return d.sendJson(res, 400, { error: 'Informe "texto" (a mensagem recebida).' });
     if (tipo === 'text' && corpo.texto.length > B.MAX_TEXTO * 2) return d.sendJson(res, 413, { error: 'Texto muito longo.' });
     // para imagem, PDF e vídeo vale a legenda e o nome do arquivo (ex.: "PV_370142.pdf"), como no webhook oficial
-    const r = await atender({ de: tel, id, tipo, texto: typeof corpo.texto === 'string' ? corpo.texto.slice(0, B.MAX_TEXTO) : '', hora: corpo.hora, nome: typeof corpo.nome === 'string' ? corpo.nome.slice(0, 60) : '' }, { origem, ctx });
+    const r = await atender({ de: tel, id, tipo, texto: typeof corpo.texto === 'string' ? corpo.texto.slice(0, B.MAX_TEXTO) : '', hora: corpo.hora, nome: typeof corpo.nome === 'string' ? corpo.nome.slice(0, 60) : '', imagem: origem === 'ingest' && tipo === 'image' && corpo.imagem && typeof corpo.imagem === 'object' ? { mime: String(corpo.imagem.mime || '').slice(0, 30), b64: typeof corpo.imagem.b64 === 'string' ? corpo.imagem.b64 : '' } : null }, { origem, ctx });
     return d.sendJson(res, 200, { ok: true, duplicada: r.duplicada, autorizada: Boolean(r.vendedora), tipo: r.tipo, pedidos: r.pedidos, fixou: r.fixou, item: r.item ? { id: r.item.id, protocolo: r.item.protocolo, repetida: Boolean(r.item.duplicado) } : null, respostaSugerida: r.resposta, encaminhar: origem === 'ingest' ? r.encaminhar : undefined });
   }
 
