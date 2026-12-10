@@ -128,7 +128,7 @@ const RE_INT = {
   rastreio: /(?<![a-z])rastre\w*|(?<![a-z])onde (?:esta|ta)(?![a-z])|(?<![a-z])cade(?![a-z])|(?<![a-z])quando chega(?![a-z])|(?<![a-z])(?:ja )?chegou(?![a-z])(?=[^.!]*\?)/,
   cobranca: /(?<![a-z])tem como\s*\?|(?<![a-z])e ai\s*\?|(?<![a-z])(?:conseguiu|conseguiram|novidades?|posicao|retorno|ja (?:saiu|foi)|alguma (?:noticia|posicao)|ficou pronto)(?![a-z])|(?<![a-z])saiu(?![a-z])(?=[^.!]*\?)/,
   endereco: /(?<![a-z])endereco(?![a-z])|(?<![a-z])cep(?![a-z])[^.?!]{0,20}errad\w*|(?<![a-z])(?:outro|novo) local(?![a-z])|(?<![a-z])(?:mudar|trocar|alterar) (?:o )?(?:local|entrega)(?![a-z])/,
-  cancelar: /(?<!\bnao (?:precisa |quero |vou |e |precisa mais )?)(?<![a-z])(?:cancel(?:a|ar|e|em|amento)|estorn(?:a|ar|e)|suspend(?:e|er)|segur(?:a|ar))(?![a-z])|(?<![a-z])desist\w*|(?<![a-z])nao quer(?:em)? mais(?![a-z])|(?<![a-z])nao vai (?:querer|levar)(?![a-z])/,
+  cancelar: /(?<!\bnao (?:precisa |quero |vou |e |precisa mais )?)(?<![a-z])(?:cancel(?:a|ar|e|em|amento)|estorn(?:a|ar|e)|suspend(?:e|er)|segur(?:a|ar))(?![a-z])|(?<![a-z])desist\w*|(?<![a-z])nao quer(?:em)? mais(?![a-z])|(?<![a-z])nao vai (?:querer|levar)(?![a-z])|(?<!\bnao (?:precisa |quero |vou |e |precisa mais )?)(?<![a-z])volt(?:a|ar|e|em)(?![a-z])(?: (?:esse|este|aquele|o|ele|ela|isso|esse ai))* ?pedido(?![a-z])|(?<![a-z])volt(?:a|ar|e|em) (?:ele|ela|isso)(?![a-z])|(?<![a-z])(?:exclu(?:i|ir|ao|sao|a|am|ido)|apag(?:a|ar|ue|uem)|delet(?:a|ar|e)|desfaz(?:er)?|desfa(?:ca|zer)|anul(?:a|ar|e|em|acao)|cenc\w+|cancl\w+|cacel\w+)(?![a-z])|(?<!\bnao (?:precisa |quero |vou |e |precisa mais )?)(?<![a-z])(?:remov(?:e|er|a|am)|tir(?:a|ar|e)|retorn(?:a|ar|e)|devolv(?:e|er|a)|estorn\w+)(?![a-z])(?: (?:esse|este|aquele|o|ele|ela|isso))* ?pedido(?![a-z])/,
   entrada: /(?<![a-z])(?:(?:da|dar|de|dah|faca|faz|fazer|lance|lancar|registr\w*) (?:a |uma )?entrada|entrada (?:d[aeo]s?|n[aeo]s?) (?:essa |esse |essas |esses )?(?:peca|pecas|produto|produtos|item|itens|material|mercadoria|nf|nota))(?![a-z])/,
   retirada: /(?<![a-z])(?:(?:vai|vem|vao|quer|querem|pode|ira|iram) (?:retirar|buscar|pegar)|(?:sera|vai ser|vai ficar) (?:uma )?retirad[oa]|retirada(?![a-z])(?! ?0\d)|retirar(?![a-z])|cliente (?:retira|busca|pega)(?![a-z])|retira ?0?1(?![0-9]))/,
   emergencia: /(?<![a-z])(?:emergenc\w*|carenc\w*)(?![a-z])/,
@@ -220,7 +220,7 @@ const TEXTOS = Object.freeze({
 const TEXTO_INTENCAO = Object.freeze({
   entrada: 'Anotei o pedido de entrada e já avisei a equipe.',
   endereco: 'Anotei o pedido de mudança de endereço; a equipe confirma se ainda dá.',
-  cancelar: 'Certo, vou solicitar o cancelamento. A equipe confirma se ainda dá tempo.',
+  cancelar: 'Certo, vou solicitar o cancelamento (exclusão) do pedido. Aguarde a confirmação da equipe: ela confirma se ainda dá tempo.',
   estoque: 'Anotei sua solicitação de estoque; o time de estoque confirma se tem como.',
   substituto: 'Anotei que esse pedido precisa de correção; a equipe vê como resolver.'
 });

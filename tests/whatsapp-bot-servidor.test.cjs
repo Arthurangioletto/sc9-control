@@ -277,7 +277,7 @@ test('confirmação: "sim" depois de "é sobre o pedido X?" sempre responde, cri
   saidas.length = 0;
   await msg(TEL_ANA, 'sim'); await new Promise((r) => setTimeout(r, 250));
   assert.equal(saidas.length, 1, '"sim" à pergunta de confirmação não pode ficar sem resposta');
-  assert.match(saidas[0].corpo.text.body, /\*Pedido 400007\*[\s\S]*Certo, vou solicitar o cancelamento\./);
+  assert.match(saidas[0].corpo.text.body, /\*Pedido 400007\*[\s\S]*Certo, vou solicitar o cancelamento \(exclusão\) do pedido\./);
   assert.ok(!/prioridade/i.test(saidas[0].corpo.text.body), 'cancelamento não promete prioridade');
   const it = (await todasZap()).find((l) => l.pedido === '400007' && (l.zap.int || []).includes('cancelar'));
   assert.ok(it, 'item do cancelamento na Central'); assert.equal(it.pedidoPor || it.por || it.solicitante || 'Ana', it.pedidoPor || it.por || it.solicitante || 'Ana');
