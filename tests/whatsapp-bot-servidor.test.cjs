@@ -228,11 +228,11 @@ test('resposta automática OPCIONAL (BOT_WHATSAPP_RESPONDE=1): envio pela Cloud 
   // saudação e agradecimento: resposta padrão curta, sem item
   const itens = (await todasZap()).length; saidas.length = 0;
   await msg(TEL_VERA, 'bom dia!'); await new Promise((r) => setTimeout(r, 150));
-  assert.match(saidas[0].corpo.text.body, /^(Bom dia|Boa tarde|Boa noite)! Tudo bem\? Me manda o número do pedido que eu olho para você\.$/); assert.equal((await todasZap()).length, itens);
+  assert.match(saidas[0].corpo.text.body, /^(Bom dia|Boa tarde|Boa noite)! Me manda o número do pedido que eu já te passo como está\. Ou escolhe uma opção:/); assert.equal((await todasZap()).length, itens);
   // assunto que o bot não entende e cobrança sem pedido recente: pergunta o que falta, sem criar item
   saidas.length = 0;
   await msg(TEL_VERA, 'me liga por favor'); await new Promise((r) => setTimeout(r, 120));
-  assert.match(saidas[0].corpo.text.body, /chame a logística direto/);
+  assert.match(saidas[0].corpo.text.body, /passei para a equipe; eles te respondem em breve/);
   // PDF com o número do pedido no nome do arquivo: responde o pedido, sem pedir para digitar
   saidas.length = 0;
   const pdf = payloadMsg(TEL_VERA, 'wamid.PDF1', '', 'document'); pdf.entry[0].changes[0].value.messages[0].document.filename = 'PV_400009.pdf';
@@ -473,4 +473,26 @@ test('número não cadastrado: o bot não responde, mas o administrador vê o n�
   assert.ok(!JSON.stringify(g).includes('400001') && !JSON.stringify(g).includes('bom dia'), 'texto da mensagem não é guardado');
   g = (await S.call('/api/whatsapp/sugestoes', { acao: 'esquecer_numero', tel: '+5511977776666' }, { cookie: S.admin })).data;
   assert.ok(!(g.quem || []).some((x) => x.tel === '+5511977776666'));
+});
+
+test('menu de opções: "oi" mostra o menu (1 vez a cada 30 min), a opção pede só o que falta, "Outros" vai para a equipe como prioridade, número solto sem menu não faz nada', async () => {
+  const H = { 'X-Ingest-Token': INGEST }, TEL = '+5511966660077';
+  assert.equal((await salvar({ acao: 'autocadastro', ativo: true })).status, 200);
+  const ing = async (id, texto) => (await S.call('/api/whatsapp/ingest', { id, telefone: TEL, nome: 'Paula Menu', texto, hora: new Date().toISOString() }, { headers: H })).data;
+  let r = await ing('menu-0', '3'); // sem menu pendente, um número solto não vira opção: ela recebe o menu
+  assert.ok(!/se o cliente vai retirar aqui/.test(r.respostaSugerida), 'número solto sem menu pendente não é opção');
+  assert.match(r.respostaSugerida, /1 – Ver o status de um pedido\n2 – Pedir prioridade\n3 – Retirada ou correio\n4 – Cancelar ou voltar pedido\n5 – Transferência ou troca de peça\n6 – Outros/);
+  r = await ing('menu-2', 'oi'); assert.ok(!/1 – Ver o status/.test(r.respostaSugerida), 'não repete o menu em 30 minutos');
+  r = await ing('menu-3', '6'); assert.match(r.respostaSugerida, /Pode me contar o que você precisa\?.*analisar e já peço prioridade/);
+  r = await ing('menu-4', 'o cliente quer trocar a cor do implante e não sei com quem falar');
+  assert.match(r.respostaSugerida, /Anotei e já passei para a equipe: vai ser analisado e já estou pedindo prioridade/);
+  let it = (await todasZap()).find((l) => l.zap.alerta === 'duvida' && /trocar a cor do implante/.test(l.texto || '')); assert.ok(it, 'a equipe lê o texto do "Outros"'); assert.equal(it.prioridade, 'urgente');
+  r = await ing('menu-5', 'menu'); assert.match(r.respostaSugerida, /1 – Ver o status/);
+  r = await ing('menu-6', '2'); assert.match(r.respostaSugerida, /Posso pedir prioridade, sim\. Qual é o número do pedido\?/);
+  r = await ing('menu-7', '400007'); assert.match(r.respostaSugerida, /\*Pedido 400007\*/); assert.match(r.respostaSugerida, /prioridade/i);
+  r = await ing('menu-8', 'preciso transferir 10 peças do código 1234 da filial SP');
+  assert.match(r.respostaSugerida, /Anotei e já passei para a equipe analisar, pedindo prioridade/);
+  assert.ok((await todasZap()).some((l) => l.zap.alerta === 'duvida' && /transferir 10 pe/.test(l.texto || '')), 'transferência com produto e quantidade vai direto para a equipe');
+  r = await ing('menu-9', 'me manda a nota fiscal do cliente da Dra. Ana'); assert.match(r.respostaSugerida, /passei para a equipe; eles te respondem em breve/);
+  assert.equal((await salvar({ acao: 'autocadastro', ativo: false })).status, 200);
 });

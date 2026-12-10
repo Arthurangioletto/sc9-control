@@ -128,9 +128,9 @@ const RE_INT = {
   rastreio: /(?<![a-z])rastre\w*|(?<![a-z])onde (?:esta|ta)(?![a-z])|(?<![a-z])cade(?![a-z])|(?<![a-z])quando chega(?![a-z])|(?<![a-z])(?:ja )?chegou(?![a-z])(?=[^.!]*\?)/,
   cobranca: /(?<![a-z])tem como\s*\?|(?<![a-z])e ai\s*\?|(?<![a-z])(?:conseguiu|conseguiram|novidades?|posicao|retorno|ja (?:saiu|foi)|alguma (?:noticia|posicao)|ficou pronto)(?![a-z])|(?<![a-z])saiu(?![a-z])(?=[^.!]*\?)/,
   endereco: /(?<![a-z])endereco(?![a-z])|(?<![a-z])cep(?![a-z])[^.?!]{0,20}errad\w*|(?<![a-z])(?:outro|novo) local(?![a-z])|(?<![a-z])(?:mudar|trocar|alterar) (?:o )?(?:local|entrega)(?![a-z])/,
-  cancelar: /(?<!\bnao (?:precisa |quero |vou |e |precisa mais )?)(?<![a-z])(?:cancel(?:a|ar|e|em|amento)|estorn(?:a|ar|e)|suspend(?:e|er)|segur(?:a|ar))(?![a-z])|(?<![a-z])desist\w*|(?<![a-z])nao quer(?:em)? mais(?![a-z])|(?<![a-z])nao vai (?:querer|levar)(?![a-z])|(?<!\bnao (?:precisa |quero |vou |e |precisa mais )?)(?<![a-z])volt(?:a|ar|e|em)(?![a-z])(?: (?:esse|este|aquele|o|ele|ela|isso|esse ai))* ?pedido(?![a-z])|(?<![a-z])volt(?:a|ar|e|em) (?:ele|ela|isso)(?![a-z])|(?<![a-z])(?:exclu(?:i|ir|ao|sao|a|am|ido)|apag(?:a|ar|ue|uem)|delet(?:a|ar|e)|desfaz(?:er)?|desfa(?:ca|zer)|anul(?:a|ar|e|em|acao)|cenc\w+|cancl\w+|cacel\w+)(?![a-z])|(?<!\bnao (?:precisa |quero |vou |e |precisa mais )?)(?<![a-z])(?:remov(?:e|er|a|am)|tir(?:a|ar|e)|retorn(?:a|ar|e)|devolv(?:e|er|a)|estorn\w+)(?![a-z])(?: (?:esse|este|aquele|o|ele|ela|isso))* ?pedido(?![a-z])/,
+  cancelar: /(?<!\bnao (?:precisa |quero |vou |e |precisa mais )?)(?<![a-z])(?:cancel(?:a|ar|e|em|amento)|estorn(?:a|ar|e)|suspend(?:e|er)|segur(?:a|ar))(?![a-z])|(?<![a-z])desist\w*|(?<![a-z])nao quer(?:em)? mais(?![a-z])|(?<![a-z])nao (?:precisa|preciso|precisam|vai precisar) mais(?![a-z])(?![^.?!]*(?<![a-z])(?:urgen\w*|prioridade|boleto|nota|nf|danfe))|(?<![a-z])nao vai (?:querer|levar)(?![a-z])|(?<!\bnao (?:precisa |quero |vou |e |precisa mais )?)(?<![a-z])volt(?:a|ar|e|em)(?![a-z])(?: (?:esse|este|aquele|o|ele|ela|isso|esse ai))* ?pedido(?![a-z])|(?<![a-z])volt(?:a|ar|e|em) (?:ele|ela|isso)(?![a-z])|(?<![a-z])(?:exclu(?:i|ir|ao|sao|a|am|ido)|apag(?:a|ar|ue|uem)|delet(?:a|ar|e)|desfaz(?:er)?|desfa(?:ca|zer)|anul(?:a|ar|e|em|acao)|cenc\w+|cancl\w+|cacel\w+)(?![a-z])|(?<!\bnao (?:precisa |quero |vou |e |precisa mais )?)(?<![a-z])(?:remov(?:e|er|a|am)|tir(?:a|ar|e)|retorn(?:a|ar|e)|devolv(?:e|er|a)|estorn\w+)(?![a-z])(?: (?:esse|este|aquele|o|ele|ela|isso))* ?pedido(?![a-z])/,
   entrada: /(?<![a-z])(?:(?:da|dar|de|dah|faca|faz|fazer|lance|lancar|registr\w*) (?:a |uma )?entrada|entrada (?:d[aeo]s?|n[aeo]s?) (?:essa |esse |essas |esses )?(?:peca|pecas|produto|produtos|item|itens|material|mercadoria|nf|nota))(?![a-z])/,
-  retirada: /(?<![a-z])(?:(?:vai|vem|vao|quer|querem|pode|ira|iram) (?:retirar|buscar|pegar)|(?:sera|vai ser|vai ficar) (?:uma )?retirad[oa]|retirada(?![a-z])(?! ?0\d)|retirar(?![a-z])|cliente (?:retira|busca|pega)(?![a-z])|retira ?0?1(?![0-9]))/,
+  retirada: /(?<![a-z])(?:(?:mandar|manda|mande|enviar|envia|envie|pode|vai|quer|querem|prefere|preferem|ser|sair) (?:\w+ )?(?:pelo|por|via) correio|(?:vai|vem|vao|quer|querem|pode|ira|iram) (?:retirar|buscar|pegar)|(?:sera|vai ser|vai ficar) (?:uma )?retirad[oa]|retirada(?![a-z])(?! ?0\d)|retirar(?![a-z])|cliente (?:retira|busca|pega)(?![a-z])|retira ?0?1(?![0-9]))/,
   emergencia: /(?<![a-z])(?:emergenc\w*|carenc\w*)(?![a-z])/,
   estoque: /(?<![a-z])(?:transfer(?:e|ir|encia|encias)(?![a-z])(?![^.?!]*(?<![a-z])(?:pix|pagamento|bancaria|ted|boleto))|estoque|saldo|tem \d+ (?:pecas?|un\w*)|(?:preciso|precisamos) de \d+ pecas?|quantas pecas)(?![a-z])/,
   substituto: /(?<![a-z])(?:pedido anterior|veio (?:errado|trocado|faltando|incompleto)|foi errado|esta errado|errou|refaz\w*|substitu\w*|faltou \w+|faltando)(?![a-z])/,
@@ -209,6 +209,9 @@ const TEXTOS = Object.freeze({
   naoAchadoPrioridade: 'Ainda não vejo esse pedido na base; pode ser que tenha acabado de ser lançado. Já pedi prioridade e avisei a equipe para atualizar os dados.',
   naoAchadoJaPedido: 'Ainda não vejo esse pedido na base, e a prioridade já está pedida; a equipe acompanha e atualiza os dados.',
   registrou: 'Como ele ainda não desceu para a expedição, vou pedir prioridade.',
+  outrosAnotado: 'Anotei e já passei para a equipe: vai ser analisado e já estou pedindo prioridade. Eles te respondem em breve.',
+  passeiEquipe: 'Anotei e já passei para a equipe; eles te respondem em breve.',
+  transfAnotada: 'Anotei e já passei para a equipe analisar, pedindo prioridade. Eles te confirmam em breve.',
   registrouFalha: 'Anotei e vou avisar a equipe para dar prioridade.',
   registrouUrgente: 'Entendi a urgência: vou pedir prioridade.',
   prioridadeDespacho: 'Vou pedir prioridade na saída dele.',
@@ -224,6 +227,18 @@ const TEXTO_INTENCAO = Object.freeze({
   estoque: 'Anotei sua solicitação de estoque; o time de estoque confirma se tem como.',
   substituto: 'Anotei que esse pedido precisa de correção; a equipe vê como resolver.'
 });
+/* Menu em texto simples (nunca botões do WhatsApp: no cliente não oficial são instáveis e arriscam bloqueio). Só aparece em resposta a algo que ela escreveu e o bot não entendeu, ou a um "oi". */
+const textoMenu = (saud) => (saud ? saud + '! ' : '') + 'Me manda o número do pedido que eu já te passo como está. Ou escolhe uma opção:\n\n1 – Ver o status de um pedido\n2 – Pedir prioridade\n3 – Retirada ou correio\n4 – Cancelar ou voltar pedido\n5 – Transferência ou troca de peça\n6 – Outros\n\nÉ só mandar o número da opção.';
+const MENU_PERGUNTAS = Object.freeze({
+  1: 'Claro! Qual é o número do pedido? Pode mandar mais de um.',
+  2: 'Posso pedir prioridade, sim. Qual é o número do pedido?',
+  3: 'Certo! Me manda o número do pedido e me diz se o cliente vai retirar aqui ou prefere o correio.',
+  4: 'Certo. Qual é o número do pedido que precisa ser cancelado? Eu solicito a exclusão e a equipe confirma.',
+  5: 'Certo! É transferência de peça (me diz o produto, a quantidade e de qual filial) ou troca de peça de um pedido (me manda o número do pedido)?',
+  6: 'Pode me contar o que você precisa? Eu passo para a equipe analisar e já peço prioridade.'
+});
+const MENU_INTENCOES = Object.freeze({ 1: [], 2: ['urgente'], 3: ['retirada'], 4: ['cancelar'], 5: ['substituto'], 6: ['urgente'] });
+const opcaoDoMenu = (t) => { const m = /^\s*(?:op[cç][aã]o\s*)?([1-6])\s*[.)\-–]?\s*$/i.exec(String(t || '')); return m ? Number(m[1]) : 0; };
 const textoSaudacao = (saud) => (saud ? saud + '! ' : '') + TEXTOS.saudacao;
 const textoAbertura = (pedidos) => 'Estou olhando ' + (pedidos.length > 1 ? 'os pedidos ' + lista(pedidos.map(String)) + ', os últimos que você me mandou' : 'o pedido ' + pedidos[0] + ', o último que você me mandou') + '. Se for outro, me avisa.';
 const textoConfirmaPedido = (pedidos) => 'É sobre ' + (pedidos.length > 1 ? 'os pedidos ' + lista(pedidos.map(String)) : 'o pedido ' + pedidos[0]) + ', o último que você me mandou?';
@@ -546,6 +561,7 @@ function registrarInteracao(diaAntigo, { em, vid, quem, telefone, tipo, pedidos,
 }
 
 module.exports = {
+  textoMenu, MENU_PERGUNTAS, MENU_INTENCOES, opcaoDoMenu,
   INTENCOES, ErroBot, FUSO, VERSAO_FORMATO, LIMITES_PADRAO, FAIXAS, MAX_PEDIDOS, MAX_TEXTO, MAX_RESPOSTA, MAX_VENDEDORAS, MAX_ALTERACOES, MAX_INTERACOES_DIA, MAX_FIXADOS_BOT, BASE_VELHA_H, TEXTOS, TEXTO_INTENCAO, INTENCOES,
   detectarIntencoes, saudacaoDoDia, saudacaoDaMensagem, textoSaudacao, textoAbertura, textoConfirmaPedido, respostaConfirmacao, infoTransporte, decidirAcompanhamento, textoAcompanhamento, decidirEncaminhamentos, limparTexto, perguntaSemPedido,
   telefoneE164, chaveTelefone, mascararTelefone, horaDaMensagem, numeroDoPedido, extrairPedidos, tipoSemPedido,

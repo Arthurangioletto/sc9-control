@@ -162,6 +162,14 @@ module.exports = function criar(d) {
       });
     } catch (e) { console.error('Bot de WhatsApp: falha ao gravar a confirmação pendente:', e && e.message); }
   };
+  /* menu de opções pendente (mesma gravação das confirmações, chave com prefixo 'menu|'): 'escolher' = menu mostrado, falta o número da opção; 'opcao' = escolheu e falta o pedido (ou o texto) */
+  const menus = new Map();
+  const menuGravar = async (chave, valor) => { if (menus.size > 5000) menus.clear(); if (valor) menus.set(chave, valor); else menus.delete(chave); await confirmacoesGravar(chave, valor); };
+  const menuPendente = async (chave, agora) => {
+    let c = menus.get(chave);
+    if (!c) { try { const a = await d.objLoad(OBJ_CONFIRMACOES).catch(() => null); c = a && a.itens && a.itens[chave]; } catch { c = null; } }
+    return c && c.kind === 'menu' && agora - c.em < VALIDADE_CONFIRMACAO_MS ? c : null;
+  };
   const confirmacaoPendente = async (chave, agora) => {
     let c = confirmacoes.get(chave);
     if (!c) { try { const a = await d.objLoad(OBJ_CONFIRMACOES).catch(() => null); c = a && a.itens && a.itens[chave]; } catch { c = null; } }
@@ -204,7 +212,7 @@ module.exports = function criar(d) {
       if (lim === 'primeiro_excesso') { const g = await registrar({ vid: v.id, quem: v.nome, telefone, tipo: 'limite', pedidos: [], fixou: [], origem, mid: chaveMsg, agora }); return Object.assign(base, { tipo: 'limite', resposta: B.TEXTOS.limiteMensagens, gravou: g }); }
     }
 
-    let alertar = '', tipo = '', resposta = '', pedidos = [], excedeu = false, intencoes = [], reaproveitou = false;
+    let alertar = '', tipo = '', resposta = '', pedidos = [], excedeu = false, intencoes = [], reaproveitou = false, menuOutros = false;
     const textoMsg = String(msg.texto || '');
     const x = B.extrairPedidos(textoMsg);
     if (msg.tipo !== 'text' && !x.pedidos.length) { tipo = 'midia'; resposta = B.TEXTOS.midia; } // imagem, PDF ou áudio sem número na legenda/nome do arquivo
@@ -214,6 +222,16 @@ module.exports = function criar(d) {
       intencoes = B.detectarIntencoes(textoMsg, sugMem && sugMem.regras);
       let classe = B.tipoSemPedido(textoMsg), confirmouPedido = false, negouPedido = false;
       if (real && pedidos.length && confirmacoes.has(chave)) { confirmacoes.delete(chave); await confirmacoesGravar(chave, null); } // mandou o número: a pergunta pendente perde o sentido
+      const chaveMenu = 'menu|' + chave, nOpcao = B.opcaoDoMenu(textoMsg);
+      let menuResp = '', mostrarMenu = false, outrosSemPedido = '';
+      const mp = real ? await menuPendente(chaveMenu, agora) : null;
+      if (mp && !pedidos.length && nOpcao) { menuResp = B.MENU_PERGUNTAS[nOpcao]; await menuGravar(chaveMenu, { kind: 'menu', estado: 'opcao', opcao: nOpcao, em: agora }); } // escolheu uma opção: o bot pergunta só o que falta
+      else if (mp && pedidos.length) { // mandou o pedido: vale a opção escolhida (prioridade, retirada, cancelamento, troca de peça, outros)
+        if (mp.estado === 'opcao') { intencoes = [...new Set(intencoes.concat(B.MENU_INTENCOES[mp.opcao] || []))]; menuOutros = mp.opcao >= 5; }
+        await menuGravar(chaveMenu, null);
+      } else if (mp && mp.estado === 'opcao' && mp.opcao >= 5 && !['ciente', 'agradecimento'].includes(classe)) { // transferência ou outros, só com texto (sem pedido): a equipe lê e analisa
+        outrosSemPedido = mp.opcao === 6 ? B.TEXTOS.outrosAnotado : B.TEXTOS.transfAnotada; await menuGravar(chaveMenu, null);
+      }
       if (real && !pedidos.length) { // resposta ("sim", "isso mesmo", "não é esse") à pergunta "é sobre o pedido X?": sempre tem retorno
         const sn = B.respostaConfirmacao(textoMsg);
         const pend = sn ? await confirmacaoPendente(chave, agora) : null;
@@ -221,7 +239,7 @@ module.exports = function criar(d) {
         else if (pend && sn === 'nao') negouPedido = true;
         if (pend) { confirmacoes.delete(chave); await confirmacoesGravar(chave, null); }
       }
-      const leitura = ['cobranca', 'rastreio', 'urgente'].some((k) => intencoes.includes(k)), alteracao = ['endereco', 'cancelar', 'estoque', 'substituto', 'retirada', 'emergencia', 'entrada'].some((k) => intencoes.includes(k));
+      const leitura = ['cobranca', 'rastreio', 'urgente'].some((k) => intencoes.includes(k)), estoqueLongo = intencoes.includes('estoque') && textoMsg.trim().split(/\s+/).length >= 5, alteracao = ['endereco', 'cancelar', 'estoque', 'substituto', 'retirada', 'emergencia', 'entrada'].some((k) => intencoes.includes(k) && !(k === 'estoque' && estoqueLongo)); // transferência com produto e quantidade na própria frase não é sobre um pedido
       let confirmar = null;
       if (negouPedido) { tipo = 'sem_pedido'; resposta = B.TEXTOS.confirmaNao; }
       else if (!pedidos.length && (leitura || alteracao)) { // "Conseguiu??", "coloca emergência": só consulta vale para o último pedido (até 2 h); alterar algo exige confirmar o pedido
@@ -237,13 +255,22 @@ module.exports = function criar(d) {
       if (negouPedido) { /* resposta já definida acima */ }
       else if (!pedidos.length) {
         tipo = classe;
-        if (confirmar) resposta = confirmar;
+        const prim = ['cancelar', 'retirada', 'emergencia'].some((k) => intencoes.includes(k)), palavras = textoMsg.trim().split(/\s+/).length;
+        if (menuResp) { tipo = 'sem_pedido'; resposta = menuResp; }
+        else if (outrosSemPedido) { tipo = 'sem_pedido'; resposta = outrosSemPedido; alertar = 'duvida'; }
+        else if (confirmar) resposta = confirmar;
         else if (classe === 'ciente') resposta = '';
         else if (classe === 'agradecimento') resposta = B.TEXTOS.agradecimento;
         else if (classe === 'bem') resposta = B.TEXTOS.bem;
-        else if (classe === 'saudacao') resposta = B.textoSaudacao(B.saudacaoDaMensagem(textoMsg, agora));
+        else if (classe === 'saudacao') { if (real && mp) resposta = B.textoSaudacao(B.saudacaoDaMensagem(textoMsg, agora)); else { resposta = B.textoMenu(B.saudacaoDaMensagem(textoMsg, agora)); mostrarMenu = true; } } // o menu aparece no máximo 1 vez a cada 30 minutos por pessoa
         else if (intencoes.includes('entrada')) { resposta = B.TEXTOS.entradaAnotada; alertar = 'entrada'; }
-        else resposta = B.perguntaSemPedido(intencoes, x.ignorados) || (!intencoes.length && textoMsg.trim().split(/\s+/).length > 3 ? (alertar = 'duvida', B.TEXTOS.duvidaEquipe) : null) || (textoMsg.trim().split(/\s+/).length <= 3 ? B.TEXTOS.semNumeroGenerica : B.TEXTOS.semPedido);
+        else if (!prim && ['documento', 'humano', 'itens'].some((k) => intencoes.includes(k))) { resposta = B.TEXTOS.passeiEquipe; alertar = 'duvida'; } // nota, boleto, "me liga", mudança de itens: a equipe lê e responde
+        else if (!prim && intencoes.includes('estoque') && palavras >= 5) { resposta = B.TEXTOS.transfAnotada; alertar = 'duvida'; } // ela já disse produto, quantidade e filial: não pergunta de novo
+        else {
+          resposta = B.perguntaSemPedido(intencoes, x.ignorados) || (!intencoes.length && palavras > 3 ? (alertar = 'duvida', B.TEXTOS.duvidaEquipe) : null);
+          if (!resposta) { if (real && mp) resposta = palavras <= 3 ? B.TEXTOS.semNumeroGenerica : B.TEXTOS.semPedido; else { resposta = B.textoMenu(''); mostrarMenu = true; } }
+        }
+        if (mostrarMenu && real) await menuGravar(chaveMenu, { kind: 'menu', estado: 'escolher', em: agora });
       }
     }
     if (real && origem === 'ingest' && tipo !== 'midia') await sugContar({ intencoes, duvida: alertar === 'duvida' ? textoMsg : '' });
@@ -332,7 +359,7 @@ module.exports = function criar(d) {
       const fx = {}; for (const y of decisoes) fx[y.pedido] = y.fixacao;
       const saiu_ = (x) => Array.isArray(x.r && x.r.etapas) && x.r.etapas.some((e) => e.cod === 'saida' && e.estado === 'feita');
       const prometeu = !intencoes.includes('emergencia') && resultados.some((x) => x.resumo && !x.resumo.concluido && !saiu_(x) && ['fixou', 'ja_fixado', 'ja_hoje', 'limite', 'lista_cheia', 'falha'].includes(fx[x.pedido])); // o texto disse "vou pedir prioridade": o item da Central sobe junto, mesmo que a fixação tenha falhado
-      item = await novoItem({ textoMsg: intencoes.includes('entrada') ? B.limparTexto(textoMsg, 300) : '', zap: { fx, prio: prometeu, alerta: intencoes.includes('entrada') ? 'entrada' : undefined, enc: Object.keys(enc.avisos).length ? [...new Set(Object.values(enc.avisos).flatMap((a) => Object.keys(a)))] : undefined }, pedidosInfo: resultados.map((x) => ({ pedido: x.pedido, etapa: x.r && x.r.etapa, naoAchado: !x.resumo || !x.resumo.encontrado })) });
+      item = await novoItem({ textoMsg: intencoes.includes('entrada') || menuOutros ? B.limparTexto(textoMsg, 300) : '', zap: { fx, prio: prometeu, alerta: intencoes.includes('entrada') ? 'entrada' : menuOutros ? 'duvida' : undefined, enc: Object.keys(enc.avisos).length ? [...new Set(Object.values(enc.avisos).flatMap((a) => Object.keys(a)))] : undefined }, pedidosInfo: resultados.map((x) => ({ pedido: x.pedido, etapa: x.r && x.r.etapa, naoAchado: !x.resumo || !x.resumo.encontrado })) });
       if (gravarLog) {
         try {
           const novo = B.registrarInteracao(dia, { em: agora, vid: v.id, quem: v.nome, telefone, tipo: 'pedidos', pedidos, fixou: fixados, origem, mid: chaveMsg, item: item && item.protocolo });
