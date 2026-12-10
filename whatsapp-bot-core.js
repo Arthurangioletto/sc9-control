@@ -320,6 +320,14 @@ function linhaEtapas(r) {
     return nome;
   }).join(' → ');
 }
+/* Só o NÚMERO da nota (nunca cliente, valor nem a chave de 44 dígitos). Nota emitida no fechamento do mês, antes da separação, não prova que o pedido está pronto: o número só vai quando o pedido já foi despachado. */
+function linhaNota(r, despachado) {
+  const nfs = String((r && r.detalhes && r.detalhes.nf) || '').split(',').map((x) => x.replace(/\D/g, '')).filter((x) => x.length >= 1 && x.length <= 9);
+  if (!nfs.length) return '';
+  if (!despachado && r.notaAntecipada && r.notaAntecipada.fechamentoDoMes) return '';
+  const fat = (Array.isArray(r.linhaDoTempo) ? r.linhaDoTempo : []).find((x) => x && x.cod === 'faturado'), em = !despachado && fat ? ddmm(fat.quando) : '';
+  return (nfs.length > 1 ? 'Notas fiscais ' : 'Nota fiscal ') + nfs.slice(0, 3).join(', ') + (nfs.length > 3 ? ' e outras' : '') + (em ? ', emitida em ' + em : '') + '.';
+}
 function blocoPedido(r, pedido, opc) {
   const o = opc || {}, L = ['*Pedido ' + pedido + '*'];
   const ints = Array.isArray(o.intencoes) ? o.intencoes : [];
@@ -336,11 +344,15 @@ function blocoPedido(r, pedido, opc) {
   } else if (concluido) {
     const d = r.detalhes || {}, m = /\d{2}\/\d{2}/.exec(String((r.resumo && r.resumo.texto) || ''));
     const le = linhaEtapas(r); if (le) L.push(le);
+    const dsp = (Array.isArray(r.etapas) ? r.etapas : []).find((e) => e.cod === 'desp'), dm = dsp && ddmm(dsp.quando);
     const tn = texto(d.transportadora, 40), correio = /^retira 0?[234]$/.test(semAc(tn));
-    L.push('Saiu' + (m ? ' em ' + m[0] : '') + (correio ? ' pelo correio (' + tn + ')' : tn ? ' pela transportadora ' + tn : '') + '.');
+    L.push('Saiu' + (dm ? ' em ' + dm : m ? ' em ' + m[0] : '') + (correio ? ' pelo correio (' + tn + ')' : tn ? ' pela transportadora ' + tn : '') + '.');
+    const lnD = linhaNota(r, true); if (lnD) L.push(lnD);
   } else {
     const le = linhaEtapas(r); if (le) L.push(le);
     L.push(fraseDeAndamento(r));
+    if (r.expedicaoRecebeu && r.expedicaoRecebeu.em) L.push('A expedição já confirmou que está com o pedido' + (ddmmhhmm(r.expedicaoRecebeu.em) ? ' (' + ddmmhhmm(r.expedicaoRecebeu.em).replace(' ', ' às ') + ')' : '') + '.');
+    const lnA = linhaNota(r, false); if (lnA) L.push(lnA);
     if (r.bloqueio) L.push(TEXTOS.bloqueioParcial);
   }
   const achado = true, aberto = !concluido;

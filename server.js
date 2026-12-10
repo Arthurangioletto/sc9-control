@@ -2581,6 +2581,13 @@ async function handleApi(req, res, pathname) {
     try { nomeTransp = require("./consolidado.js").nomeTransportadora; } catch (e) { nomeTransp = null; }
     const saidas = pedido ? await saidasEmCache([pedido]) : {};
     const r = Rastreio.montarRastreio(snap, pedido, { saidaIso: saidas[pedido] || "", ocorrencias: linhasOcorrencias || [], agora: new Date(), nomeTransportadora: nomeTransp });
+    try { // a expedição bipou o pedido: é a confirmação de que ela já está com ele (mesma base do painel da expedição); só a data/hora, sem nome de quem bipou
+      const hojeR = diaSP();
+      for (const dia of recebDiasJanela(hojeR, RECEB_DIAS_DUP)) {
+        const ex = recebVisiveis((await recebCarregar(dia)).entries).find((e) => e.pedido === pedido && e.origem !== "entrega" && e.recebidoEm);
+        if (ex) { r.expedicaoRecebeu = { em: ex.recebidoEm }; break; }
+      }
+    } catch (e) { /* sem a confirmação da expedição: o resto do rastreio continua valendo */ }
     r.espera = null; // "onde mais demorou" não vai para a vendedora: a etapa mais lenta nem sempre é onde está o problema
     return r;
   };
