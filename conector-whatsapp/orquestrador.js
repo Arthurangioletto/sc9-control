@@ -34,6 +34,7 @@ function criarOrquestrador(d) {
   const salvarEstado = () => gravar('estado.json', { envios, ausencias });
   const marcarVisto = async (id) => { vistos.push(id); if (vistos.length > MAX_VISTOS) vistos = vistos.slice(vistos.length - MAX_VISTOS); await gravar('vistos.json', vistos); };
   const hoje = () => L.partesSP(agora()).dia;
+  const LIMITE_AVISOS_INTERNOS_DIA = 10, avisosInternos = { dia: '', n: {}, vistos: {} };
   const iso = (ms) => new Date(ms).toISOString();
 
   /* envio com ritmo humano; devolve true se enviou */
@@ -78,7 +79,11 @@ function criarOrquestrador(d) {
       const tel = String((e && e.para) || '').replace(/\D/g, ''), txt = String((e && e.texto) || '').trim().slice(0, 900);
       if (!tel || !txt) continue;
       if (!permitidos.includes(tel)) { log('aviso', 'Aviso interno para ***' + tel.slice(-4) + ' não enviado: número fora de ENCAMINHAR_PERMITIDOS.'); continue; }
-      await enviarComRitmo(tel + '@s.whatsapp.net', txt, tel, 'aviso interno');
+      const chave = tel + '|' + String((e && e.pedido) || txt.slice(0, 40)), dia = hoje();
+      if (avisosInternos.dia !== dia) { avisosInternos.dia = dia; avisosInternos.n = {}; avisosInternos.vistos = {}; }
+      if (avisosInternos.vistos[chave] && agora() - avisosInternos.vistos[chave] < 3 * 3600e3) continue; // o mesmo aviso não sai duas vezes em 3 h (vale também depois de o servidor dormir)
+      if ((avisosInternos.n[tel] || 0) >= LIMITE_AVISOS_INTERNOS_DIA) { log('aviso', 'Aviso interno para ***' + tel.slice(-4) + ' não enviado: teto diário de ' + LIMITE_AVISOS_INTERNOS_DIA + ' atingido.'); continue; }
+      if (await enviarComRitmo(tel + '@s.whatsapp.net', txt, tel, 'aviso interno')) { avisosInternos.vistos[chave] = agora(); avisosInternos.n[tel] = (avisosInternos.n[tel] || 0) + 1; }
     }
     return 'ok';
   }
@@ -127,6 +132,7 @@ function criarOrquestrador(d) {
       for (const a of avisos) {
         const tel = String(a && a.tel || '').replace(/\D/g, ''), txt = String(a && a.texto || '').slice(0, 900);
         if (!tel || !txt) continue;
+        if (!conhecidos.includes(tel)) { log('aviso', 'Aviso do fim do dia ignorado: ***' + tel.slice(-4) + ' nunca falou com o bot.'); continue; }
         if (cfg.modo !== 'responde') { log('info', 'SOMBRA: avisaria ***' + tel.slice(-4) + ' do fim do dia (nada foi enviado).'); continue; }
         if (await enviarComRitmo(tel + '@s.whatsapp.net', txt, tel, 'aviso do fim do dia')) n++;
       }

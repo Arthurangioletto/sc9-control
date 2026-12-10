@@ -105,6 +105,10 @@ function extrairPedidos(bruto) {
 const sa = (t) => String(t == null ? '' : t).slice(0, 1000).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const RE_SAUDACAO = /(?<![a-z])(?:oi+e?|ola|bom dia|boa tarde|boa noite|e ai|eai|opa|tudo bem|tudo certo|hello|hey|salve)(?![a-z])/;
 const RE_AGRADECE = /(?<![a-z])(?:obrigad[oa]s?|obrigadaa+|brigad[oa]|obg|valeu|vlw|agradec\w*|perfeito|otimo|show|beleza|blz|combinado|fechado)(?![a-z])/;
+// "Tudo bem, e você?" / "estou bem": é a resposta ao cumprimento do bot, não um novo cumprimento. "Oi, tudo bem?" (pergunta, ou começa com saudação) continua sendo cumprimento.
+const RE_BEM = /(?<![a-z])(?:tudo (?:bem|certo|otimo|ok|tranquilo|joia|sim)|(?:estou|to|tou|vou) bem|bem(?: obrigad[oa])?(?:,| e (?:voce|vc))|gracas a deus|na paz|de boa)(?![a-z])/;
+const RE_E_VOCE = /(?<![a-z])e (?:voce|vc|c|contigo|com voce)(?![a-z])/;
+const RE_ABRE = /(?<![a-z])(?:oi+e?|ola|bom dia|boa tarde|boa noite|e ai|eai|opa|hello|hey|salve)(?![a-z])/;
 const RE_CIENTE = /^(?:ok+|okay|certo|entendi|ta bom|ta|blz|beleza|sim|isso|\u{1F44D}|\u{1F64F})[\s.!]*$/u;
 // Resposta à pergunta "É sobre o pedido X?": só vale quando o bot acabou de perguntar (o servidor guarda a pergunta pendente).
 const PALAVRAS_SIM = new Set(['sim', 'ss', 's', 'isso', 'esse', 'essa', 'mesmo', 'mesma', 'e', 'eh', 'ai', 'uhum', 'aham', 'positivo', 'correto', 'exato', 'confirmo', 'confirmado', 'certo', 'claro', 'pode', 'ser', 'com', 'certeza', 'ok', 'ta', '\u{1F44D}']);
@@ -148,6 +152,7 @@ const saudacaoDaMensagem = (t, agora) => (RE_SAUDACAO.test(sa(t)) ? saudacaoDoDi
 function tipoSemPedido(t) {
   const s = sa(t).trim();
   if (RE_CIENTE.test(s)) return 'ciente';
+  if (RE_BEM.test(s) && !detectarIntencoes(t).length && (RE_E_VOCE.test(s) || (!/\?/.test(s) && !RE_ABRE.test(s)))) return 'bem';
   if (RE_AGRADECE.test(s) && !RE_PEDE.test(s) && !detectarIntencoes(t).length) return 'agradecimento';
   if (RE_SAUDACAO.test(s) && !detectarIntencoes(t).length) return 'saudacao';
   return 'sem_pedido';
@@ -158,6 +163,7 @@ const TEXTOS = Object.freeze({
   naoAutorizado: 'Oi! Este número ainda não está liberado para consultar pedidos por aqui. Peça ao seu contato da logística para fazer o cadastro, combinado?',
   semPedido: 'Não entendi bem o que você precisa. Me diz o número do pedido ou, em uma frase, qual é a dúvida?',
   saudacao: 'Tudo bem? Me manda o número do pedido que eu olho para você.',
+  bem: 'Também estou bem, obrigado! Me manda o número do pedido que eu olho para você.',
   agradecimento: 'Imagina, de nada! Se precisar de mais alguma coisa, é só chamar.',
   ciente: '',
   midia: 'Recebi seu arquivo, mas ainda não consigo abrir imagem, PDF ou áudio. Me manda o número do pedido por escrito para eu olhar? Já deixei sua mensagem anotada para a equipe.',
@@ -192,15 +198,15 @@ const TEXTOS = Object.freeze({
   fechoVarios: 'Se algum deles for mais urgente, me diz qual que eu peço prioridade.',
   erro: 'Não consegui olhar esse pedido agora. Tenta de novo daqui a pouco, por favor?',
   semBase: 'Não consegui olhar os pedidos agora. Tenta de novo em alguns minutos, por favor?',
-  outraUnidade: 'Esse pedido sai de outra unidade e eu não vejo o despacho por aqui. Anotei para a equipe te confirmar.',
+  outraUnidade: 'Esse pedido sai de outra unidade e eu não vejo o despacho por aqui; pedi para a equipe confirmar.',
   bloqueioParcial: 'Uma parte dele está com pendência; o restante segue andando.',
-  naoAchado: 'Não achei esse pedido por aqui; confere o número para mim? Se ele acabou de ser liberado, pode demorar um pouco para aparecer.',
+  naoAchado: 'Não achei esse pedido. Confere o número? Se acabou de ser liberado, pode demorar a aparecer.',
   registrou: 'Como ele ainda não desceu para a expedição, vou pedir prioridade.',
   registrouUrgente: 'Entendi a urgência: vou pedir prioridade.',
   prioridadeDespacho: 'Vou pedir prioridade na saída dele.',
   prioridadeBloqueio: 'Assim que o bloqueio sair, peço prioridade.',
-  jaAcompanhado: 'Já pedi prioridade para ele antes; a equipe está acompanhando.',
-  jaHoje: 'Já pedi prioridade para ele antes; a equipe está acompanhando.',
+  jaAcompanhado: 'Já pedi prioridade antes; a equipe acompanha.',
+  jaHoje: 'Já pedi prioridade antes; a equipe acompanha.',
   falhaFixar: 'Não consegui registrar o pedido de prioridade agora. Tenta de novo daqui a pouco?'
 });
 const TEXTO_INTENCAO = Object.freeze({

@@ -199,6 +199,7 @@ module.exports = function criar(d) {
         if (confirmar) resposta = confirmar;
         else if (classe === 'ciente') resposta = '';
         else if (classe === 'agradecimento') resposta = B.TEXTOS.agradecimento;
+        else if (classe === 'bem') resposta = B.TEXTOS.bem;
         else if (classe === 'saudacao') resposta = B.textoSaudacao(B.saudacaoDaMensagem(textoMsg, agora));
         else if (intencoes.includes('entrada')) { resposta = B.TEXTOS.entradaAnotada; alertar = 'entrada'; }
         else resposta = B.perguntaSemPedido(intencoes, x.ignorados) || (!intencoes.length && textoMsg.trim().split(/\s+/).length > 3 ? (alertar = 'duvida', B.TEXTOS.duvidaEquipe) : null) || (textoMsg.trim().split(/\s+/).length <= 3 ? B.TEXTOS.semNumeroGenerica : B.TEXTOS.semPedido);

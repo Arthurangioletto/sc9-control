@@ -36,6 +36,7 @@ function pegarTrava() {
   try { fs.writeFileSync(TRAVA, String(process.pid), { flag: 'wx' }); return; } catch (e) { if (e.code !== 'EEXIST') throw e; }
   const outro = Number(fs.readFileSync(TRAVA, 'utf8'));
   let vivo = false; try { process.kill(outro, 0); vivo = outro !== process.pid; } catch { vivo = false; }
+  if (vivo) { try { vivo = /conector/.test(fs.readFileSync('/proc/' + outro + '/cmdline', 'utf8')); } catch { /* sem /proc: mantém o palpite */ } } // em outro contêiner o mesmo número de processo pode ser de outro programa
   if (vivo) { log('erro', 'Já existe outro conector rodando (pid ' + outro + '). Saindo.'); process.exit(1); }
   fs.writeFileSync(TRAVA, String(process.pid));
 }
@@ -52,7 +53,7 @@ const armazem = {
 
 /* ---------- cliente do SC9 ---------- */
 async function chamarSc9(corpo) {
-  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 20000);
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 70000);
   try {
     const r = await fetch(SC9_URL + '/api/whatsapp/ingest', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Ingest-Token': TOKEN }, body: JSON.stringify(corpo), signal: ctl.signal });
     let dados = null; try { dados = await r.json(); } catch { dados = null; }
@@ -83,10 +84,11 @@ async function telefoneDaMensagem(msg) {
   return '';
 }
 async function aoReceber(lote) {
-  if (!lote || lote.type !== 'notify') return; // 'append' = histórico antigo sincronizado: nunca responde
+  if (!lote || (lote.type !== 'notify' && lote.type !== 'append')) return; // 'append' traz o que chegou enquanto o conector estava fora (deploy/reinício): só vale se for recente; o orquestrador ainda tira repetidas e antigas
   for (const msg of lote.messages || []) {
     try {
       const k = msg && msg.key;
+      if (lote.type === 'append' && !(L.segundosDaMensagem(msg && msg.messageTimestamp) * 1000 > Date.now() - 6 * 3600e3)) continue; // histórico antigo sincronizado: nunca responde
       if (!k || k.fromMe || !k.id || !L.ehConversaIndividual(k.remoteJid)) continue; // ignora grupos, status, listas, canais e o que o próprio celular enviou
       const lida = L.lerMensagem(msg.message);
       if (!lida) continue;
@@ -155,6 +157,6 @@ async function conectar() {
 log('info', 'Iniciando. Modo ' + modo.toUpperCase() + ' · horário ' + String(Math.floor(cfg.horario.ini / 60)).padStart(2, '0') + ':' + String(cfg.horario.ini % 60).padStart(2, '0') + '–' + String(Math.floor(cfg.horario.fim / 60)).padStart(2, '0') + ':' + String(cfg.horario.fim % 60).padStart(2, '0') + ' (Brasília) · tetos ' + cfg.limites.porDia + '/dia, ' + cfg.limites.porContatoDia + '/contato.');
 orq.carregar().then(() => conectar());
 setInterval(() => { orq.tick().catch((e) => log('erro', 'tick: ' + (e && e.message))); }, 60000).unref();
-setInterval(() => { orq.acompanhar().catch((e) => log('erro', 'acompanhar: ' + (e && e.message))); }, 300000).unref();
+setInterval(() => { if (modo !== 'responde') return; orq.acompanhar().catch((e) => log('erro', 'acompanhar: ' + (e && e.message))); }, 300000).unref();
 setInterval(() => { const e = orq.estado(); log('info', (parado ? 'PARADO (' + motivoParada.slice(0, 60) + ')' : 'ativo') + ' · ' + (e.aberto ? 'aberto' : 'fechado') + ' · fila ' + e.fila + ' · envios hoje ' + e.enviosHoje); }, 30 * 60000).unref();
 setInterval(() => {}, 1 << 30); // mantém o processo vivo mesmo parado (um serviço que sai é reiniciado sozinho pela hospedagem e voltaria a tentar conectar)
