@@ -88,12 +88,22 @@ module.exports = function criar(d) {
   const sugLer = async () => {
     const t = agoraMs(); if (sugMem && (sugSujo || t - sugLidoEm < 300000)) return sugMem; // não recarrega por cima do que ainda não foi gravado
     let a = null; try { a = await d.objLoad(OBJ_SUGESTOES); } catch { a = null; }
-    sugMem = { itens: {}, temas: {}, dias: {}, regras: [] }; if (a && typeof a === 'object') for (const k of Object.keys(sugMem)) if (a[k] && typeof a[k] === 'object') sugMem[k] = a[k];
+    sugMem = { itens: {}, temas: {}, dias: {}, regras: [], quem: {} }; if (a && typeof a === 'object') for (const k of Object.keys(sugMem)) if (a[k] && typeof a[k] === 'object') sugMem[k] = a[k];
     sugLidoEm = t; return sugMem;
   };
   const sugGravar = async (forcar) => {
     const t = agoraMs(); if (!sugMem || (!forcar && (!sugSujo || t - sugGravadoEm < 600000))) return; // grava no máximo a cada 10 min
     try { await d.comFila('whatsapp-bot-sugestoes', async () => { await d.objSave(OBJ_SUGESTOES, sugMem); }); sugSujo = false; sugGravadoEm = t; } catch (e) { console.error('Bot de WhatsApp: falha ao gravar as sugestões:', e && e.message); }
+  };
+  /* Números que escreveram e não estão cadastrados: o administrador vê (telefone completo, nome do perfil, quantas vezes) e cadastra com um clique. Nunca guarda o texto; expira em 7 dias. O bot NÃO responde a esses números: o número da empresa também recebe mensagens de clientes. */
+  const sugQuem = async (tel, nome) => {
+    const s = await sugLer().catch(() => null); if (!s) return;
+    const t = agoraMs(), k = String(tel || '').replace(/[^\d+]/g, '').slice(0, 20); if (k.length < 8) return;
+    const it = s.quem[k] || (s.quem[k] = { nome: '', n: 0, primeira: new Date(t).toISOString() });
+    it.n += 1; it.ultima = new Date(t).toISOString(); const nm = B.limparTexto(nome, 40); if (nm) it.nome = nm;
+    for (const [q, v] of Object.entries(s.quem)) if (t - Date.parse(v.ultima || v.primeira) > 7 * 864e5) delete s.quem[q];
+    const ks = Object.keys(s.quem); if (ks.length > 100) for (const q of ks.sort((a, b) => String(s.quem[a].ultima).localeCompare(String(s.quem[b].ultima))).slice(0, ks.length - 100)) delete s.quem[q];
+    sugSujo = true; await sugGravar(true); // evento raro e importante: grava já (o servidor grátis dorme)
   };
   const sugContar = async ({ intencoes, duvida }) => {
     const s = await sugLer().catch(() => null); if (!s) return;
@@ -177,6 +187,7 @@ module.exports = function criar(d) {
       if (nova) { v = nova; base.vendedora = { id: v.id, nome: v.nome, mascarado: B.mascararTelefone(v.telefone) }; }
     }
     if (!v || !v.ativo) { // número desconhecido (ou vendedora inativa): resposta padrão, uma vez por dia por número; nada é consultado e nenhum item é criado
+      if (real && origem === 'ingest') await sugQuem(telefone, msg.nome);
       if (real) {
         if (desconhecidos.get(chave) === hoje || desconhecidos.size > 5000) return Object.assign(base, { tipo: 'nao_autorizado', ignorada: true });
         desconhecidos.set(chave, hoje);
@@ -587,6 +598,7 @@ module.exports = function criar(d) {
         if (method === 'POST') {
           const corpo = (await d.readJsonBody(req).catch((e) => { throw Object.assign(e, { status: 400 }); })) || {};
           if (corpo.acao === 'ignorar') { delete s.itens[String(corpo.chave || '')]; }
+          else if (corpo.acao === 'esquecer_numero') { delete s.quem[String(corpo.tel || '')]; }
           else if (corpo.acao === 'remover_regra') { s.regras = s.regras.filter((g) => g.id !== String(corpo.id || '')); }
           else if (corpo.acao === 'regra') {
             const palavras = (Array.isArray(corpo.palavras) ? corpo.palavras : String(corpo.palavras || '').split(',')).map((p) => B.limparTexto(p, 40).toLowerCase()).filter((p) => p.length >= 2).slice(0, 8);
@@ -598,7 +610,7 @@ module.exports = function criar(d) {
           sugSujo = true; await sugGravar(true);
         }
         const itens = Object.entries(s.itens).map(([chave, v]) => Object.assign({ chave }, v)).sort((a, b) => b.n - a.n).slice(0, 60);
-        return d.sendJson(res, 200, { itens, temas: s.temas, dias: Object.keys(s.dias).sort().slice(-7).map((k) => Object.assign({ dia: k }, s.dias[k])), regras: s.regras, assuntos: B.INTENCOES });
+        return d.sendJson(res, 200, { itens, temas: s.temas, dias: Object.keys(s.dias).sort().slice(-7).map((k) => Object.assign({ dia: k }, s.dias[k])), regras: s.regras, assuntos: B.INTENCOES, quem: Object.entries(s.quem).map(([tel, v]) => Object.assign({ tel }, v)).sort((a, b) => String(b.ultima).localeCompare(String(a.ultima))) });
       }
       if (pathname === '/api/whatsapp/log' && method === 'GET') {
         const q = new URL(req.url, 'http://x').searchParams, hoje = B.diaSP(agoraMs());

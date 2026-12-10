@@ -460,3 +460,15 @@ test('aprendizado: mensagem não entendida vira sugestão (sem telefone); regra 
   const anon = await S.call('/api/whatsapp/sugestoes', null, {});
   assert.ok([401, 403].includes(anon.status), 'sem login não lê as sugestões');
 });
+
+test('número não cadastrado: o bot não responde, mas o administrador vê o número, o nome do perfil e a contagem (sem texto) e pode esquecer', async () => {
+  const H = { 'X-Ingest-Token': INGEST };
+  const r = (await S.call('/api/whatsapp/ingest', { id: 'desc-1', telefone: '+5511977776666', nome: 'Mônica *Vendas*', texto: 'bom dia, pedido 400001 por favor', hora: new Date().toISOString() }, { headers: H })).data;
+  assert.equal(r.autorizada, false);
+  await S.call('/api/whatsapp/ingest', { id: 'desc-2', telefone: '+5511977776666', nome: 'Mônica *Vendas*', texto: 'oi', hora: new Date().toISOString() }, { headers: H });
+  let g = (await S.call('/api/whatsapp/sugestoes', undefined, { cookie: S.admin })).data;
+  const q = (g.quem || []).find((x) => x.tel === '+5511977776666'); assert.ok(q, 'número listado'); assert.equal(q.n, 2); assert.equal(q.nome, 'Mônica Vendas');
+  assert.ok(!JSON.stringify(g).includes('400001') && !JSON.stringify(g).includes('bom dia'), 'texto da mensagem não é guardado');
+  g = (await S.call('/api/whatsapp/sugestoes', { acao: 'esquecer_numero', tel: '+5511977776666' }, { cookie: S.admin })).data;
+  assert.ok(!(g.quem || []).some((x) => x.tel === '+5511977776666'));
+});
