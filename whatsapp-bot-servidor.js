@@ -431,7 +431,10 @@ module.exports = function criar(d) {
     };
     saiu = fixar || gravarLog ? await d.comFila('whatsapp-bot', trabalho) : await trabalho();
     if (saiu === 'duplicada') return Object.assign(base, { duplicada: true, ignorada: true });
-    if (real && origem === 'ingest' && saiu === 'ok' && fixados.length) await acompGravar(B.telefoneE164(msg.de), fixados, v && v.nome, agora);
+    if (real && origem === 'ingest' && saiu === 'ok') { // confirmação do fim do dia: todo pedido em aberto em que o bot disse "vou pedir prioridade" (também o que já estava fixado), não só o recém-fixado
+      const paraConfirmar = [...new Set(fixados.concat(resultados.filter((x) => x.resumo && !x.resumo.concluido && ['ja_fixado', 'ja_hoje'].includes((decisoes.find((y) => y.pedido === x.pedido) || {}).fixacao)).map((x) => x.pedido)))];
+      if (paraConfirmar.length) await acompGravar(B.telefoneE164(msg.de), paraConfirmar, v && v.nome, agora);
+    }
     if (real && pedidos.length && !resultados.every((x) => x.erro)) { if (ultimos.size > 5000) ultimos.clear(); ultimos.set(chave, { pedidos: pedidos.slice(), em: agora }); }
     if (real) for (const e of aEnviar) encaminhados.set(e.destino + '|' + e.pedido, agora);
     const blocos = resultados.map((x) => B.blocoPedido(x.erro ? null : x.r, x.pedido, { intencoes, avisos: enc.avisos[x.pedido], baseEm: x.r && x.r.atualizadoEm || baseEm, fixacao: x.erro ? '' : fixacaoDoTexto(decisoes.find((y) => y.pedido === x.pedido).fixacao, fixaria.includes(x.pedido)), limiteDia: cfg.limites.fixadosPorDia }));
