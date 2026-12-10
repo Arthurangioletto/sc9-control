@@ -326,3 +326,17 @@ test('regras aprovadas no painel: palavra inteira vira o assunto escolhido, sem 
   assert.deepEqual(B.detectarIntencoes('xyz', regras), []);
   assert.deepEqual(B.detectarIntencoes('o pedido sumiu', []), []);
 });
+
+test('nota fiscal e despacho: número só da nota, sem fechamento antes de despachar, sem chave de 44 dígitos; confirmação da expedição', () => {
+  const base = (extra) => Object.assign({ achado: true, resumo: { nivel: 'andamento' }, detalhes: { transportadora: 'Brasil', nf: '885234' }, etapas: [{ cod: 'sep', estado: 'feita' }, { cod: 'conf', estado: 'feita' }, { cod: 'fat', estado: 'feita' }, { cod: 'saida', estado: 'feita' }, { cod: 'desp', estado: 'atual' }], linhaDoTempo: [{ cod: 'faturado', quando: '2026-12-08T15:00:00Z' }] }, extra);
+  let t = B.blocoPedido(base(), '400500', {});
+  assert.match(t, /Nota fiscal 885234, emitida em 08\/12\./); assert.doesNotMatch(t, /Saiu/);
+  t = B.blocoPedido(base({ expedicaoRecebeu: { em: '2026-12-09T17:10:00Z' } }), '400500', {});
+  assert.match(t, /A expedição já confirmou que está com o pedido \(09\/12 às 14:10\)\./);
+  t = B.blocoPedido(base({ notaAntecipada: { antesDaSeparacao: true, fechamentoDoMes: true, notas: 1 } }), '400500', {});
+  assert.doesNotMatch(t, /885234/, 'nota do fechamento do mês não é informada antes de despachar');
+  t = B.blocoPedido(base({ resumo: { nivel: 'concluido', texto: 'Saiu em 09/12' }, notaAntecipada: { fechamentoDoMes: true }, etapas: [{ cod: 'desp', estado: 'feita', quando: '2026-12-09T03:00:00Z' }] }), '400500', {});
+  assert.match(t, /Saiu em 09\/12 pela transportadora Brasil\./); assert.match(t, /Nota fiscal 885234\./);
+  t = B.blocoPedido(base({ detalhes: { transportadora: 'Brasil', nf: '35261212345678000123550010008852341008852340, 885235' } }), '400500', {});
+  assert.doesNotMatch(t, /\d{20}/); assert.match(t, /Nota fiscal 885235/);
+});
