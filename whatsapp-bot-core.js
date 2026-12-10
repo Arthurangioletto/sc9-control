@@ -247,6 +247,23 @@ function infoTransporte(r) {
   const concluido = Boolean(r && r.achado && r.resumo && r.resumo.nivel === 'concluido');
   return { nome, retira01: /^retira 0?1$/.test(n), emergencia: n === 'emergencia', concluido, naExpedicao: !concluido && feita('saida'), separadoConferido: feita('sep') && feita('conf') };
 }
+/* Acompanhamento do fim do dia: só avisa a vendedora quando há boa notícia. Correio (Retira 02/03/04) é conferido a partir de 16:30; Brasil, São Paulo, TCS e demais a partir de 17:30.
+   min = minutos desde 00:00 (horário de Brasília). Retorna 'saiu' | 'sai' | '' (ainda não: continua na lista; Retira 01 é retirada no local e não entra). */
+function decidirAcompanhamento(r, min) {
+  const i = infoTransporte(r);
+  if (i.retira01) return 'descartar';
+  const correio = /^retira 0?[234]$/.test(semAc(i.nome));
+  if (min < (correio ? 990 : 1050)) return '';
+  if (i.concluido) return 'saiu';
+  return i.naExpedicao || i.separadoConferido ? 'sai' : '';
+}
+function textoAcompanhamento(nome, saiu, sai) {
+  const p = String(nome || '').trim().split(/\s+/)[0], pl = (a) => a.join(', ').replace(/, ([^,]*)$/, ' e $1');
+  const partes = [];
+  if (saiu.length) partes.push(saiu.length > 1 ? 'os pedidos ' + pl(saiu) + ' já foram despachados' : 'o pedido ' + saiu[0] + ' já foi despachado');
+  if (sai.length) partes.push(sai.length > 1 ? 'os pedidos ' + pl(sai) + ' estão separados e conferidos, e devem sair hoje' : 'o pedido ' + sai[0] + ' está separado e conferido, e deve sair hoje');
+  return (p ? 'Oi, ' + p + '! ' : 'Oi! ') + 'Sobre o que você pediu prioridade: ' + partes.join('; ') + '.';
+}
 function resumoDoPedido(r, pedido) {
   if (!r || (!r.achado && !r.bloqueio)) return { encontrado: false, concluido: false, bloqueado: false, situacao: 'nao_achado', pedido };
   if (!r.achado) return { encontrado: true, concluido: false, bloqueado: true, situacao: 'bloqueado', pedido };
@@ -476,7 +493,7 @@ function registrarInteracao(diaAntigo, { em, vid, quem, telefone, tipo, pedidos,
 
 module.exports = {
   ErroBot, FUSO, VERSAO_FORMATO, LIMITES_PADRAO, FAIXAS, MAX_PEDIDOS, MAX_TEXTO, MAX_RESPOSTA, MAX_VENDEDORAS, MAX_ALTERACOES, MAX_INTERACOES_DIA, MAX_FIXADOS_BOT, BASE_VELHA_H, TEXTOS, TEXTO_INTENCAO, INTENCOES,
-  detectarIntencoes, saudacaoDoDia, saudacaoDaMensagem, textoSaudacao, textoAbertura, textoConfirmaPedido, respostaConfirmacao, infoTransporte, decidirEncaminhamentos, perguntaSemPedido,
+  detectarIntencoes, saudacaoDoDia, saudacaoDaMensagem, textoSaudacao, textoAbertura, textoConfirmaPedido, respostaConfirmacao, infoTransporte, decidirAcompanhamento, textoAcompanhamento, decidirEncaminhamentos, perguntaSemPedido,
   telefoneE164, chaveTelefone, mascararTelefone, horaDaMensagem, numeroDoPedido, extrairPedidos, tipoSemPedido,
   resumoDoPedido, blocoPedido, montarResposta, textoLimiteDia, decidirFixacao,
   novaConfig, normalizarConfig, limitesValidos, etagDe, aplicarAcao, cadastrarAutomatico, MAX_AUTO_DIA, acharVendedora, visaoVendedora,

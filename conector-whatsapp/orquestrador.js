@@ -116,6 +116,24 @@ function criarOrquestrador(d) {
     return 'enfileirada';
   }
 
+  /* Fim do dia (16:25 às 18:05): pergunta ao SC9 quais vendedoras que pediram prioridade têm boa notícia (já saiu / vai sair) e avisa cada uma uma vez. */
+  async function acompanhar() {
+    const t = L.partesSP(agora()), min = t.hh * 60 + t.mm;
+    if (min < 985 || min > 1085) return 0;
+    return serial(async () => {
+      let r; try { r = await d.sc9.ingest({ acao: 'acompanhar' }); } catch (e) { log('aviso', 'Acompanhamento: SC9 inacessível (' + (e && e.message) + ').'); return 0; }
+      const avisos = r && r.ok && r.dados && Array.isArray(r.dados.avisos) ? r.dados.avisos.slice(0, 20) : [];
+      let n = 0;
+      for (const a of avisos) {
+        const tel = String(a && a.tel || '').replace(/\D/g, ''), txt = String(a && a.texto || '').slice(0, 900);
+        if (!tel || !txt) continue;
+        if (cfg.modo !== 'responde') { log('info', 'SOMBRA: avisaria ***' + tel.slice(-4) + ' do fim do dia (nada foi enviado).'); continue; }
+        if (await enviarComRitmo(tel + '@s.whatsapp.net', txt, tel, 'aviso do fim do dia')) n++;
+      }
+      return n;
+    });
+  }
+
   /* Chamado a cada minuto: dentro do horário, esvazia a fila em ordem. */
   async function tick() {
     await carregar();
@@ -136,7 +154,7 @@ function criarOrquestrador(d) {
     });
   }
 
-  return { receber, tick, carregar, estado: () => ({ fila: fila.length, enviosHoje: L.estadoDoDia(envios, hoje()).total, conhecidos: conhecidos.length, aberto: L.aberto(agora(), cfg.horario) }) };
+  return { receber, tick, acompanhar, carregar, estado: () => ({ fila: fila.length, enviosHoje: L.estadoDoDia(envios, hoje()).total, conhecidos: conhecidos.length, aberto: L.aberto(agora(), cfg.horario) }) };
 }
 
 module.exports = { criarOrquestrador };

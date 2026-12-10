@@ -155,5 +155,6 @@ async function conectar() {
 log('info', 'Iniciando. Modo ' + modo.toUpperCase() + ' · horário ' + String(Math.floor(cfg.horario.ini / 60)).padStart(2, '0') + ':' + String(cfg.horario.ini % 60).padStart(2, '0') + '–' + String(Math.floor(cfg.horario.fim / 60)).padStart(2, '0') + ':' + String(cfg.horario.fim % 60).padStart(2, '0') + ' (Brasília) · tetos ' + cfg.limites.porDia + '/dia, ' + cfg.limites.porContatoDia + '/contato.');
 orq.carregar().then(() => conectar());
 setInterval(() => { orq.tick().catch((e) => log('erro', 'tick: ' + (e && e.message))); }, 60000).unref();
+setInterval(() => { orq.acompanhar().catch((e) => log('erro', 'acompanhar: ' + (e && e.message))); }, 300000).unref();
 setInterval(() => { const e = orq.estado(); log('info', (parado ? 'PARADO (' + motivoParada.slice(0, 60) + ')' : 'ativo') + ' · ' + (e.aberto ? 'aberto' : 'fechado') + ' · fila ' + e.fila + ' · envios hoje ' + e.enviosHoje); }, 30 * 60000).unref();
 setInterval(() => {}, 1 << 30); // mantém o processo vivo mesmo parado (um serviço que sai é reiniciado sozinho pela hospedagem e voltaria a tentar conectar)

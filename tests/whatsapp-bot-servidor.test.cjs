@@ -435,3 +435,8 @@ test('/ingest: retirada e emergência — aviso ao telefone do Retira (uma vez),
   assert.match((await fixados()).find((x) => x.pedido === '400016').nota, /EMERGÊNCIA\? · Solicitado por/);
   delete process.env.BOT_RETIRA_TELEFONE; delete process.env.BOT_EXPEDICAO_TELEFONE;
 });
+
+test('/ingest acao acompanhar: só com o token do conector; responde lista de avisos (vazia fora da janela de 16:30 às 18:00)', async () => {
+  const r = await S.call('/api/whatsapp/ingest', { acao: 'acompanhar' }, { headers: { 'X-Ingest-Token': INGEST } });
+  assert.equal(r.data.ok, true); assert.ok(Array.isArray(r.data.avisos));
+});

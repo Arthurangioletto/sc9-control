@@ -12,6 +12,7 @@ const Fixados = require('./pedidos-fixados-store.js');
 const OBJ_CFG = 'whatsapp-bot-config.json';
 const OBJ_FIXADOS = 'pedidos-fixados.json';
 const OBJ_CONFIRMACOES = 'whatsapp-bot-confirmacoes.json';
+const OBJ_ACOMP = 'whatsapp-bot-acompanhamento.json'; // pedidos com prioridade pedida pelo WhatsApp, conferidos no fim do dia (só os do dia; telefone completo, apagado à noite)
 const VALIDADE_CONFIRMACAO_MS = 30 * 60e3;
 const arquivoDoDia = (dia) => 'whatsapp-bot-' + dia + '.json';
 const VERSAO_API_PADRAO = 'v26.0'; // versão do Graph API usada nos exemplos da documentação oficial da Meta (consultada em 12/2026)
@@ -81,6 +82,36 @@ module.exports = function criar(d) {
     return 'excesso';
   };
 
+  /* ---------- acompanhamento do fim do dia ---------- */
+  const acompGravar = async (tel, pedidos, nome, agora) => {
+    try {
+      await d.comFila('whatsapp-bot-acomp', async () => {
+        const hoje = B.diaSP(agora), atual = (await d.objLoadParaGravar(OBJ_ACOMP)) || {}, itens = (atual.itens || []).filter((x) => x && x.dia === hoje);
+        for (const p of pedidos) if (!itens.some((x) => x.tel === tel && x.pedido === p)) itens.push({ dia: hoje, tel, pedido: p, nome: String(nome || '').slice(0, 60), avisado: false });
+        await d.objSave(OBJ_ACOMP, { itens: itens.slice(-300) });
+      });
+    } catch (e) { console.error('Bot de WhatsApp: falha ao gravar o acompanhamento:', e && e.message); }
+  };
+  /* Chamado pelo conector no fim do dia: devolve as mensagens a enviar ({ tel, texto }); cada pedido é avisado uma única vez. */
+  const acompanhar = async (ctx) => {
+    const agora = agoraMs(), hoje = B.diaSP(agora), hm = new Intl.DateTimeFormat('en-GB', { timeZone: B.FUSO, hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(agora)).split(':'), min = Number(hm[0]) * 60 + Number(hm[1]);
+    if (min < 990 || min > 1080) return [];
+    return d.comFila('whatsapp-bot-acomp', async () => {
+      const atual = (await d.objLoadParaGravar(OBJ_ACOMP)) || {}, itens = (atual.itens || []).filter((x) => x && x.dia === hoje), pend = itens.filter((x) => !x.avisado);
+      if (!pend.length) return [];
+      const ocorr = await Promise.resolve(ctx.ocorrencias()).catch(() => []), por = new Map();
+      for (const x of pend) {
+        let r = null; try { r = await ctx.rastrear(x.pedido, ocorr); } catch { continue; }
+        const q = B.decidirAcompanhamento(r, min);
+        if (!q) continue;
+        x.avisado = true;
+        if (q === 'descartar') continue;
+        const g = por.get(x.tel) || { tel: x.tel, nome: x.nome, saiu: [], sai: [] }; g[q].push(x.pedido); por.set(x.tel, g);
+      }
+      await d.objSave(OBJ_ACOMP, { itens });
+      return [...por.values()].map((g) => ({ tel: g.tel, pedido: (g.saiu.concat(g.sai))[0], texto: B.textoAcompanhamento(g.nome, g.saiu, g.sai) }));
+    });
+  };
   /* ---------- pergunta de confirmação pendente (sim/não) ---------- */
   const confirmacoesGravar = async (chave, valor) => {
     try {
@@ -265,6 +296,7 @@ module.exports = function criar(d) {
     };
     saiu = fixar || gravarLog ? await d.comFila('whatsapp-bot', trabalho) : await trabalho();
     if (saiu === 'duplicada') return Object.assign(base, { duplicada: true, ignorada: true });
+    if (real && origem === 'ingest' && saiu === 'ok' && fixados.length) await acompGravar(B.telefoneE164(msg.de), fixados, v && v.nome, agora);
     if (real && pedidos.length && !resultados.every((x) => x.erro)) { if (ultimos.size > 5000) ultimos.clear(); ultimos.set(chave, { pedidos: pedidos.slice(), em: agora }); }
     if (real) for (const e of aEnviar) encaminhados.set(e.destino + '|' + e.pedido, agora);
     const blocos = resultados.map((x) => B.blocoPedido(x.erro ? null : x.r, x.pedido, { intencoes, avisos: enc.avisos[x.pedido], baseEm: x.r && x.r.atualizadoEm || baseEm, fixacao: x.erro ? '' : fixacaoDoTexto(decisoes.find((y) => y.pedido === x.pedido).fixacao, fixaria.includes(x.pedido)), limiteDia: cfg.limites.fixadosPorDia }));
@@ -433,6 +465,10 @@ module.exports = function criar(d) {
     let corpo;
     try { corpo = await d.readJsonBody(req); } catch (err) { return d.sendJson(res, 400, { error: err.message || 'JSON inválido' }); }
     corpo = corpo && typeof corpo === 'object' && !Array.isArray(corpo) ? corpo : {};
+    if (corpo.acao === 'acompanhar') { // o conector pergunta, no fim do dia, o que avisar às vendedoras que pediram prioridade (só com o token do conector)
+      if (origem !== 'ingest') return d.sendJson(res, 403, { error: 'ação permitida apenas ao conector' });
+      return d.sendJson(res, 200, { ok: true, avisos: await acompanhar(ctx).catch((e) => { console.error('Bot de WhatsApp: acompanhamento:', e && e.message); return []; }) });
+    }
     if (corpo.acao === 'respondida') { // o conector avisa que ENVIOU a resposta: o item da Central é encerrado como no canal oficial (só com o token do conector)
       if (origem !== 'ingest') return d.sendJson(res, 403, { error: 'ação permitida apenas ao conector' });
       const itemId = typeof corpo.item === 'string' ? corpo.item : '';

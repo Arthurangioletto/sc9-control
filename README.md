@@ -1246,3 +1246,5 @@ Ficou de fora de propósito (segue na lista acima): "coloca valor"; significado 
 - **Pedido despachado, ou separado e conferido na expedição**: o bot informa a vendedora e pede à Expedição que verifique.
 - Cada aviso é enviado **uma vez por destino e pedido a cada 3 h**.
 - No servidor do SC9: `BOT_RETIRA_TELEFONE` e `BOT_EXPEDICAO_TELEFONE` (formato `+5511999999999`). Sem eles o bot só responde e anota. No worker: `ENCAMINHAR_PERMITIDOS` com os mesmos números, só dígitos.
+
+**Aviso do fim do dia:** o bot guarda os pedidos em que pediu prioridade (só os do dia, com o telefone de quem pediu). A partir das 16:30 (correio: Retira 02/03/04) e das 17:30 (Brasil, São Paulo, TCS e demais) o conector pergunta ao SC9 e avisa a vendedora **uma vez** quando o pedido já foi despachado ou está separado e conferido para sair hoje. Sem boa notícia, não manda nada. Retira 01 não entra. Em modo sombra nada é enviado.

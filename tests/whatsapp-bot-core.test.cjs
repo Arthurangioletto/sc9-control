@@ -285,3 +285,17 @@ test('texto da resposta: emergência promete análise + prioridade; retirada e e
   assert.match(B.blocoPedido(resultado(), '400001', { intencoes: ['retirada'] }), /Anotei que o cliente vai retirar/);
   assert.match(B.blocoPedido(resultado({ detalhes: { transportadora: 'Brasil' } }), '400001', { intencoes: ['cobranca'], avisos: { expedicao: true } }), /Mandei mensagem para a expedição verificar\./);
 });
+
+test('acompanhamento do fim do dia: correio às 16:30, Brasil/SP às 17:30; só boa notícia; Retira 01 não entra', () => {
+  const mk = (transp, extra) => Object.assign({ achado: true, detalhes: { transportadora: transp }, etapas: [], resumo: { nivel: 'andamento' } }, extra);
+  const pronto = { etapas: [{ cod: 'sep', estado: 'feita' }, { cod: 'conf', estado: 'feita' }] };
+  assert.equal(B.decidirAcompanhamento(mk('Retira 02', pronto), 16 * 60 + 29), '');
+  assert.equal(B.decidirAcompanhamento(mk('Retira 02', pronto), 16 * 60 + 30), 'sai');
+  assert.equal(B.decidirAcompanhamento(mk('Brasil', pronto), 16 * 60 + 45), '');
+  assert.equal(B.decidirAcompanhamento(mk('Brasil', pronto), 17 * 60 + 30), 'sai');
+  assert.equal(B.decidirAcompanhamento(mk('São Paulo', { resumo: { nivel: 'concluido' } }), 17 * 60 + 31), 'saiu');
+  assert.equal(B.decidirAcompanhamento(mk('Brasil', {}), 17 * 60 + 40), ''); // sem boa notícia: não manda nada
+  assert.equal(B.decidirAcompanhamento(mk('Retira 01', pronto), 17 * 60 + 40), 'descartar');
+  const t = B.textoAcompanhamento('Maria Silva', ['1'], ['2', '3']);
+  assert.match(t, /^Oi, Maria!/); assert.doesNotMatch(t, /atras/i);
+});
