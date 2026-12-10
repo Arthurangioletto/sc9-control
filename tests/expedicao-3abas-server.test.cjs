@@ -558,6 +558,9 @@ test('bundle.js: só entraram os 3 perfis novos (cadastro, botões da lista e ab
     ["(0,g.useEffect)(()=>{if(n)return;let y=setInterval(()=>{(typeof document>\"u\"||document.visibilityState!==\"hidden\")&&we(!1)},4e3);return()=>clearInterval(y)},[n])", "(0,g.useEffect)(()=>{if(n)return;let y,v=!0,t=()=>{y=setTimeout(()=>{(typeof document>\"u\"||document.visibilityState!==\"hidden\")&&we(!1),v&&t()},Math.min(15e3,4e3*(1+Math.floor((window.__sc9OcS||0)/25))))};return t(),()=>{v=!1,clearTimeout(y)}},[n])"],
     ["if(fe.igual){R(\"\");return}Nt.current=fe.versao,n(fe),i(!0),R(\"\")", "if(fe.igual){window.__sc9OcR=(window.__sc9OcR||0)+1,R(\"\");return}window.__sc9OcR=0,Nt.current=fe.versao,n(fe),i(!0),R(\"\")"],
     ["(0,g.useEffect)(()=>{if(r)return;let v=setInterval(()=>{(typeof document>\"u\"||document.visibilityState!==\"hidden\")&&kt(!1)},5e3);return()=>clearInterval(v)},[r])", "(0,g.useEffect)(()=>{if(r)return;let v,u=!0,t=()=>{v=setTimeout(()=>{(typeof document>\"u\"||document.visibilityState!==\"hidden\")&&kt(!1),u&&t()},Math.min(15e3,5e3*(1+Math.floor((window.__sc9OcR||0)/40))))};return t(),()=>{u=!1,clearTimeout(v)}},[r])"],
+    // Fixados recebe todos os pedidos da base (o "Corte" de ontem escondia o pedido liberado hoje: aparecia "Não está na base carregada")
+    ["Z=N,ae=(0,g.useMemo)(", "Z=N,sc9Nfx=(0,g.useMemo)(()=>{if(!p)return[];let c=as(Ie,Ce,p.entregaCounts);return c.map(w=>w.dayKey&&r&&w.dayKey>r&&w.status===\"Atrasado\"?{...w,status:\"Pendente\"}:w)},[Ie,Ce,p,r]),ae=(0,g.useMemo)("],
+    ["window.SC9PedidosFixados.Painel,{orders:Z,onOpenOrder:mt}", "window.SC9PedidosFixados.Painel,{orders:sc9Nfx,onOpenOrder:mt}"],
   ];
   let original = atual;
   for (const [antes, depois] of trocas) {
