@@ -67,7 +67,7 @@ function numeroDoPedido(x) {
   return d.length >= 4 && d.length <= 10 ? d : '';
 }
 const RE_FIM_PEDIDO = /(?:\bpedidos?|\bped\.?|\bpdd|\bpd)\W{0,3}(?:(?:n[ºo°.]*|n[úu]mero|nro|num)\W{0,3})?$/i;
-const RE_FIM_OUTRO = /(?:\bnota(?:\s+fiscal)?|\bnfe?|\bnf-e|\bcnpj|\bcpf|\bcep|\btel(?:efone)?|\bcel(?:ular)?|\bfone|\bwhats(?:app)?|\bzap|\bvalor|r\$|\btotal|\bboleto|\bprotocolo|\bchamado|\blote|\bc[óo]d(?:igo)?|\bsku|\bref|\brastreio|\bcontrato|\bcarga)\W{0,3}(?:(?:n[ºo°.]*|n[úu]mero|nro|num)\W{0,3})?$/i;
+const RE_FIM_OUTRO = /(?:\bnota(?:\s+fiscal)?|\bnfe?|\bnf-e|\bcnpj|\bcpf|\bcep|\btel(?:efone)?|\bcel(?:ular)?|\bfone|\bwhats(?:app)?|\bzap|\bvalor|r\$|\btotal|\bboleto|\bprotocolo|\bchamado|\blote|\bc[óo]d(?:igo)?|\bsku|\bref(?:er[êe]ncia)?|\bproduto|\bitem|\bpe[çc]a|\bmaterial|\bmodelo|\bimplante|\bkit|\brastreio|\bcontrato|\bcarga)\W{0,3}(?:(?:n[ºo°.]*|n[úu]mero|nro|num)\W{0,3})?$/i;
 const RE_SO_LIGACAO = /^(?:[\s,;&/+.:]|\be\b|\bou\b|\bo\b|\bos\b|\bdo\b|\bdos\b|\bpedidos?\b|\bped\b|\bn[ºo°]?\b|\bnúmero\b|\bnumero\b)+$/i;
 const RE_UNIDADE_DEPOIS = /^\s*(?:reais|real|r\$|%|kg|un\b|und\b|unid|pe[çc]as?|caixas?|m[²2]|metros?|litros?|dias?\b|horas?\b|h\b|min\b)/i;
 
@@ -211,6 +211,7 @@ const TEXTOS = Object.freeze({
   registrou: 'Como ele ainda não desceu para a expedição, vou pedir prioridade.',
   outrosAnotado: 'Anotei e já passei para a equipe: vai ser analisado e já estou pedindo prioridade. Eles te respondem em breve.',
   passeiEquipe: 'Anotei e já passei para a equipe; eles te respondem em breve.',
+  transfFalta: 'Anotei o produto! Me diz também a quantidade e de qual filial para a equipe, por favor.',
   transfAnotada: 'Anotei e já passei para a equipe analisar, pedindo prioridade. Eles te confirmam em breve.',
   registrouFalha: 'Anotei e vou avisar a equipe para dar prioridade.',
   registrouUrgente: 'Entendi a urgência: vou pedir prioridade.',

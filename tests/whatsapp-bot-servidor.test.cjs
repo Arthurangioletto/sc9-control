@@ -496,3 +496,19 @@ test('menu de opções: "oi" mostra o menu (1 vez a cada 30 min), a opção pede
   r = await ing('menu-9', 'me manda a nota fiscal do cliente da Dra. Ana'); assert.match(r.respostaSugerida, /passei para a equipe; eles te respondem em breve/);
   assert.equal((await salvar({ acao: 'autocadastro', ativo: false })).status, 200);
 });
+
+test('transferência: o número é do PRODUTO e não de um pedido (opção 5 ou frase de estoque); só o código pergunta quantidade e filial uma vez; "pedido N" continua sendo pedido', async () => {
+  const H = { 'X-Ingest-Token': INGEST }, TEL = '+5511966660078';
+  assert.equal((await salvar({ acao: 'autocadastro', ativo: true })).status, 200);
+  const ing = async (id, texto) => (await S.call('/api/whatsapp/ingest', { id, telefone: TEL, nome: 'Rita Transferência', texto, hora: new Date().toISOString() }, { headers: H })).data;
+  let r = await ing('tr-1', 'menu'); assert.match(r.respostaSugerida, /5 – Transferência ou troca de peça/);
+  r = await ing('tr-2', '5'); assert.match(r.respostaSugerida, /É transferência de peça/);
+  r = await ing('tr-3', '2300123'); // só o código do produto
+  assert.match(r.respostaSugerida, /Anotei o produto! Me diz também a quantidade e de qual filial/); assert.ok(!/Pedido 2300123/.test(r.respostaSugerida));
+  r = await ing('tr-4', '10 peças da filial SP');
+  assert.match(r.respostaSugerida, /Anotei e já passei para a equipe analisar, pedindo prioridade/);
+  const it = (await todasZap()).find((l) => l.zap.alerta === 'duvida' && /2300123/.test(l.texto || '')); assert.ok(it, 'a equipe lê produto, quantidade e filial juntos'); assert.match(it.texto, /10 pe[çc]as da filial SP/); assert.equal(it.prioridade, 'urgente');
+  r = await ing('tr-5', 'tem estoque do produto 12345678 na filial SP?'); assert.ok(!/\*Pedido/.test(r.respostaSugerida), 'código de produto não vira pedido'); assert.match(r.respostaSugerida, /passei para a equipe/);
+  r = await ing('tr-6', 'preciso transferir o pedido 400007 para outra filial'); assert.match(r.respostaSugerida, /\*Pedido 400007\*/, 'com a palavra "pedido" o número é de pedido');
+  assert.equal((await salvar({ acao: 'autocadastro', ativo: false })).status, 200);
+});
