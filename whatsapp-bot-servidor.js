@@ -330,7 +330,9 @@ module.exports = function criar(d) {
       }
       // item na Central: pedidos citados, situação de cada um quando perguntou e o que o bot fez; a resposta sugerida é montada na hora de abrir o item
       const fx = {}; for (const y of decisoes) fx[y.pedido] = y.fixacao;
-      item = await novoItem({ textoMsg: intencoes.includes('entrada') ? B.limparTexto(textoMsg, 300) : '', zap: { fx, alerta: intencoes.includes('entrada') ? 'entrada' : undefined, enc: Object.keys(enc.avisos).length ? [...new Set(Object.values(enc.avisos).flatMap((a) => Object.keys(a)))] : undefined }, pedidosInfo: resultados.map((x) => ({ pedido: x.pedido, etapa: x.r && x.r.etapa, naoAchado: !x.resumo || !x.resumo.encontrado })) });
+      const saiu_ = (x) => Array.isArray(x.r && x.r.etapas) && x.r.etapas.some((e) => e.cod === 'saida' && e.estado === 'feita');
+      const prometeu = !intencoes.includes('cancelar') && !intencoes.includes('emergencia') && resultados.some((x) => x.resumo && !x.resumo.concluido && !saiu_(x) && ['fixou', 'ja_fixado', 'ja_hoje', 'limite', 'lista_cheia', 'falha'].includes(fx[x.pedido])); // o texto disse "vou pedir prioridade": o item da Central sobe junto, mesmo que a fixação tenha falhado
+      item = await novoItem({ textoMsg: intencoes.includes('entrada') ? B.limparTexto(textoMsg, 300) : '', zap: { fx, prio: prometeu, alerta: intencoes.includes('entrada') ? 'entrada' : undefined, enc: Object.keys(enc.avisos).length ? [...new Set(Object.values(enc.avisos).flatMap((a) => Object.keys(a)))] : undefined }, pedidosInfo: resultados.map((x) => ({ pedido: x.pedido, etapa: x.r && x.r.etapa, naoAchado: !x.resumo || !x.resumo.encontrado })) });
       if (gravarLog) {
         try {
           const novo = B.registrarInteracao(dia, { em: agora, vid: v.id, quem: v.nome, telefone, tipo: 'pedidos', pedidos, fixou: fixados, origem, mid: chaveMsg, item: item && item.protocolo });
