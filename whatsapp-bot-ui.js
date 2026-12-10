@@ -194,7 +194,7 @@
     const temas = Object.entries(s.temas || {}).sort((a, b) => b[1] - a[1]).slice(0, 8);
     return h('section', { class: 'card', 'aria-labelledby': 'h-sug' },
       h('div', { class: 'card-titulo' }, h('h2', { id: 'h-sug', text: 'O que o bot está aprendendo' })),
-      h('p', { class: 'mudo peq', style: 'margin:0 0 8px', text: 'Sem telefone nem nome: só trechos das mensagens que o bot não entendeu e a contagem por assunto. Nada muda sozinho: você ensina, e a palavra passa a valer como o assunto escolhido.' }),
+      h('p', { class: 'mudo peq', style: 'margin:0 0 8px', text: 'Sem telefone: só trechos curtos (que podem citar nomes) das mensagens que o bot não entendeu, guardados por 14 dias, e a contagem por assunto. Nada muda sozinho: você ensina, e a palavra passa a valer como o assunto escolhido.' }),
       temas.length ? h('p', { class: 'peq' }, h('strong', { text: 'Assuntos mais perguntados: ' }), temas.map(([k, n]) => nome(k) + ' (' + n + ')').join(' · ')) : null,
       (s.dias || []).length ? h('div', { class: 'zap-rolagem' }, h('table', { class: 'zap-tabela' }, h('thead', null, h('tr', null, ['Dia', 'Mensagens', 'Não entendi'].map((t) => h('th', { scope: 'col', text: t })))),
         h('tbody', null, s.dias.slice().reverse().map((x) => h('tr', null, h('td', { text: x.dia }), h('td', { class: 'num', text: String(x.msgs) }), h('td', { class: 'num', text: String(x.naoEntendi) })))))) : null,

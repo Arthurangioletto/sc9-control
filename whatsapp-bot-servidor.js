@@ -86,7 +86,7 @@ module.exports = function criar(d) {
   /* ---------- aprendizado: o bot só anota; quem decide é o administrador ---------- */
   let sugMem = null, sugSujo = false, sugGravadoEm = 0, sugLidoEm = 0;
   const sugLer = async () => {
-    const t = agoraMs(); if (sugMem && t - sugLidoEm < 300000) return sugMem;
+    const t = agoraMs(); if (sugMem && (sugSujo || t - sugLidoEm < 300000)) return sugMem; // não recarrega por cima do que ainda não foi gravado
     let a = null; try { a = await d.objLoad(OBJ_SUGESTOES); } catch { a = null; }
     sugMem = { itens: {}, temas: {}, dias: {}, regras: [] }; if (a && typeof a === 'object') for (const k of Object.keys(sugMem)) if (a[k] && typeof a[k] === 'object') sugMem[k] = a[k];
     sugLidoEm = t; return sugMem;
@@ -108,6 +108,7 @@ module.exports = function criar(d) {
       }
     }
     for (const k of Object.keys(s.dias).sort().slice(0, -14)) delete s.dias[k];
+    for (const [k, v] of Object.entries(s.itens)) if (t - Date.parse(v.ultima || v.primeira || 0) > 14 * 864e5) delete s.itens[k]; // trechos expiram em 14 dias
     sugSujo = true; await sugGravar(false);
   };
   /* ---------- acompanhamento do fim do dia ---------- */
@@ -584,14 +585,14 @@ module.exports = function criar(d) {
       if (pathname === '/api/whatsapp/sugestoes') {
         const s = await sugLer();
         if (method === 'POST') {
-          const corpo = await d.readJsonBody(req).catch((e) => { throw Object.assign(e, { status: 400 }); });
+          const corpo = (await d.readJsonBody(req).catch((e) => { throw Object.assign(e, { status: 400 }); })) || {};
           if (corpo.acao === 'ignorar') { delete s.itens[String(corpo.chave || '')]; }
           else if (corpo.acao === 'remover_regra') { s.regras = s.regras.filter((g) => g.id !== String(corpo.id || '')); }
           else if (corpo.acao === 'regra') {
             const palavras = (Array.isArray(corpo.palavras) ? corpo.palavras : String(corpo.palavras || '').split(',')).map((p) => B.limparTexto(p, 40).toLowerCase()).filter((p) => p.length >= 2).slice(0, 8);
             if (!B.INTENCOES.includes(corpo.intencao) || !palavras.length) return d.sendJson(res, 400, { error: 'Escolha o assunto e informe ao menos uma palavra.' });
             if (s.regras.length >= 50) return d.sendJson(res, 400, { error: 'Limite de 50 regras atingido: remova alguma antes.' });
-            s.regras.push({ id: 'r' + agoraMs().toString(36), intencao: corpo.intencao, palavras, por, em: new Date(agoraMs()).toISOString() });
+            s.regras.push({ id: 'r' + agoraMs().toString(36) + Math.random().toString(36).slice(2, 6), intencao: corpo.intencao, palavras, por, em: new Date(agoraMs()).toISOString() });
             if (corpo.chave) delete s.itens[String(corpo.chave)];
           } else return d.sendJson(res, 400, { error: 'Ação desconhecida.' });
           sugSujo = true; await sugGravar(true);

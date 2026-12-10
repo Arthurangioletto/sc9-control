@@ -304,7 +304,7 @@
     let ac = null; const tituloOriginal = root.document.title;
     root.setInterval(() => {
       const al = u.dados && u.ctx && u.ctx.sessao() && u.ctx.sessao().pode ? u.dados.ativos.filter((l) => ehNova(l) && l.origem === 'whatsapp' && l.zap && l.zap.alerta) : [];
-      root.document.title = al.length ? '🔔 (' + al.length + ') Responder no WhatsApp' : tituloOriginal;
+      const tit = al.length ? '🔔 (' + al.length + ') Responder no WhatsApp' : tituloOriginal; if (root.document.title !== tit) root.document.title = tit;
       if (!al.length) return;
       try {
         if (root.navigator.vibrate) root.navigator.vibrate([300, 120, 300, 120, 300]);
