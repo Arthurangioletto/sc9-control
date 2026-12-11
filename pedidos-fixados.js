@@ -265,10 +265,11 @@
     }
 
     function Cartao({ a, onRemover, onNota, onAbrir }) {
-      const cancelar = Boolean(a.pin && /CANCELAR ·/.test(a.pin.nota || '')), n = cancelar ? Object.assign({}, NIVEL.vencido, { rotulo: '🚫 CANCELAR · ' + NIVEL[a.nivel].rotulo }) : NIVEL[a.nivel], o = a.ordem;
+      const nt = a.pin ? a.pin.nota || '' : '', cancelar = /CANCELAR ·/.test(nt), pisca = cancelar || /(?:EMERGÊNCIA|CARÊNCIA|PRIORIDADE)/.test(nt.split(' · ').slice(0, 2).join(' ')), n = cancelar ? Object.assign({}, NIVEL.vencido, { rotulo: '🚫 CANCELAR · ' + NIVEL[a.nivel].rotulo }) : NIVEL[a.nivel], o = a.ordem;
+      if (pisca && typeof document !== 'undefined' && !document.getElementById('sc9-fixado-pisca')) { const st = document.createElement('style'); st.id = 'sc9-fixado-pisca'; st.textContent = '@keyframes sc9Pisca{0%,100%{box-shadow:0 0 0 0 rgba(220,38,38,0)}50%{box-shadow:0 0 0 4px rgba(220,38,38,.75)}}@media (prefers-reduced-motion:reduce){.sc9-pisca{animation:none!important}}'; document.head.appendChild(st); }
       const [editando, setEditando] = React.useState(false);
       const [nota, setNota] = React.useState(a.pin ? a.pin.nota : '');
-      return h('div', { style: { background: n.fundo, border: '1px solid ' + n.borda, borderLeft: '5px solid ' + n.borda, borderRadius: 12, padding: 12 } },
+      return h('div', { className: pisca ? 'sc9-pisca' : undefined, style: Object.assign({ background: n.fundo, border: '1px solid ' + n.borda, borderLeft: '5px solid ' + n.borda, borderRadius: 12, padding: 12 }, pisca ? { animation: 'sc9Pisca 1.1s ease-in-out infinite' } : {}) },
         h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 } },
           h('div', null,
             h('div', { style: { fontSize: 10, fontWeight: 800, letterSpacing: '.06em', color: n.texto } }, n.rotulo),
