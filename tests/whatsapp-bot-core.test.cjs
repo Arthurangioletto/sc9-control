@@ -238,7 +238,7 @@ test('detectores: acento, "ok pode cancelar", negação e perguntas por assunto'
   assert.equal(B.saudacaoDaMensagem('Olá, bom dia', new Date('2026-12-09T13:00:00Z')), 'Bom dia');
   assert.equal(B.tipoSemPedido('ok'), 'ciente'); assert.equal(B.tipoSemPedido('👍'), 'ciente'); assert.equal(B.tipoSemPedido('ok pode cancelar'), 'sem_pedido');
   assert.equal(B.tipoSemPedido('valeu, mas ainda preciso do pedido'), 'sem_pedido'); assert.equal(B.tipoSemPedido('obrigada!'), 'agradecimento'); assert.equal(B.tipoSemPedido('bom dia, tudo certo?'), 'saudacao');
-  assert.match(B.perguntaSemPedido(['cancelar']), /Qual é o número do pedido\?/); assert.match(B.perguntaSemPedido(['estoque']), /qual é o produto e quantas peças/);
+  assert.match(B.perguntaSemPedido(['cancelar']), /Qual é o número do pedido\?/); assert.match(B.perguntaSemPedido(['estoque']), /o produto e a quantidade/);
   assert.match(B.perguntaSemPedido(['cobranca']), /Qual é o número do pedido\?/); assert.equal(B.perguntaSemPedido([], 0), ''); assert.match(B.perguntaSemPedido([], 1), /nota/);
 });
 test('textos: nada de atraso, prazo, limite interno nem jargão', () => {
@@ -352,8 +352,8 @@ test('"pelo correio" vai para a retirada; "não precisa mais" é cancelamento (m
   for (const t of ['pode mandar pelo correio o 370700?', 'o cliente quer por correio o 370700']) assert.ok(B.detectarIntencoes(t).includes('retirada'), t);
   for (const t of ['nao precisa mais do 370936', 'não preciso mais do pedido']) assert.ok(B.detectarIntencoes(t).includes('cancelar'), t);
   for (const t of ['não precisa mais urgente', 'não preciso mais do boleto']) assert.ok(!B.detectarIntencoes(t).includes('cancelar'), t);
-  assert.equal(B.opcaoDoMenu('3'), 3); assert.equal(B.opcaoDoMenu('opção 6'), 6); assert.equal(B.opcaoDoMenu('370936'), 0); assert.equal(B.opcaoDoMenu('7'), 0); assert.equal(B.opcaoDoMenu('2 peças'), 0);
-  assert.match(B.textoMenu('Bom dia'), /^Bom dia! Me manda o número do pedido/);
+  assert.equal(B.opcaoDoMenu('3'), 3); assert.equal(B.opcaoDoMenu('opção 6'), 6); assert.equal(B.opcaoDoMenu('370936'), 0); assert.equal(B.opcaoDoMenu('7'), 7); assert.equal(B.opcaoDoMenu('8'), 0); assert.equal(B.opcaoDoMenu('2 peças'), 0);
+  assert.match(B.textoMenu('Bom dia'), /^Bom dia! Sou um protótipo[\s\S]*Me manda o número do pedido/);
 });
 
 test('conversas reais: "será enviado hoje?" é cobrança, não prioridade; "ainda não saiu" é cobrança', () => {
@@ -389,4 +389,16 @@ test('saudação só é "oi" quando a mensagem é curta; saudação + problema v
 test('retirada: formas comuns de dizer que o cliente busca o pedido', () => {
   for (const t of ['o 370123 o cliente vem buscar', 'pedido 370123 retira', 'ele retira esse pedido', 'vai de motoboy o 370123', 'pedido 370123 vai por uber']) assert.ok(B.detectarIntencoes(t).includes('retirada'), t);
   assert.ok(!B.detectarIntencoes('retira o pedido 370123 da lista').includes('retirada'));
+});
+
+test('abastecimento: produto + quantidade bastam; etapa do pedido e aviso de boa notícia a cada passo', () => {
+  for (const t of ['OSS123 10', '10 unidades do 4010', 'TSIII4010 x 20', 'preciso abastecer o implante cone morse 10 peças']) assert.ok(B.temProdutoEQuantidade(t), t);
+  for (const t of ['2300123', 'abastecer estoque', 'cone morse']) assert.ok(!B.temProdutoEQuantidade(t), t);
+  for (const t of ['preciso abastecer o estoque', 'pode repor o implante 4010?', 'reposição de 20 peças']) assert.ok(B.detectarIntencoes(t).includes('estoque'), t);
+  assert.ok(!B.detectarIntencoes('fiz a transferência via pix').includes('estoque'));
+  const mk = (feitas, extra) => Object.assign({ achado: true, detalhes: { transportadora: 'Brasil' }, etapas: feitas.map((c) => ({ cod: c, estado: 'feita' })), resumo: { nivel: 'andamento' } }, extra);
+  assert.equal(B.etapaDoPedido(mk([])), 0); assert.equal(B.etapaDoPedido(mk(['sep'])), 1); assert.equal(B.etapaDoPedido(mk(['sep', 'conf'])), 2);
+  assert.equal(B.etapaDoPedido(mk(['sep', 'conf', 'saida'])), 3); assert.equal(B.etapaDoPedido(mk([], { resumo: { nivel: 'concluido' } })), 4);
+  const t = B.textoAvisoEtapa('Maria Silva', { 2: ['10'], 4: ['11', '12'] });
+  assert.match(t, /^Oi, Maria! Boa notícia: o pedido 10 já foi conferido e os pedidos 11 e 12 já foram despachados\.$/); assert.doesNotMatch(t, /atras|hoje/i);
 });

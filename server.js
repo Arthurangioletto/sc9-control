@@ -2613,6 +2613,7 @@ async function handleApi(req, res, pathname) {
   const whatsappCtx = () => ({
     rastrear: async (p, oc) => comEtapa(await rastrearPedido(p, oc)),
     ocorrencias: () => ocorrenciasParaRastreio(),
+    solicitacoesLer: () => solicLinhas(),
     solicitacoes: async (corpo) => {
       const SS = require("./solicitacoes-store.js");
       let r;

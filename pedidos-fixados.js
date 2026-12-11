@@ -265,7 +265,7 @@
     }
 
     function Cartao({ a, onRemover, onNota, onAbrir }) {
-      const n = NIVEL[a.nivel], o = a.ordem;
+      const cancelar = Boolean(a.pin && /CANCELAR ·/.test(a.pin.nota || '')), n = cancelar ? Object.assign({}, NIVEL.vencido, { rotulo: '🚫 CANCELAR · ' + NIVEL[a.nivel].rotulo }) : NIVEL[a.nivel], o = a.ordem;
       const [editando, setEditando] = React.useState(false);
       const [nota, setNota] = React.useState(a.pin ? a.pin.nota : '');
       return h('div', { style: { background: n.fundo, border: '1px solid ' + n.borda, borderLeft: '5px solid ' + n.borda, borderRadius: 12, padding: 12 } },

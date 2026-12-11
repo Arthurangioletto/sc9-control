@@ -1276,3 +1276,10 @@ Prints do painel, pedido de venda e fotos sem legenda podem ser lidos por IA (Cl
 
 ## Pedido que ainda não estava no SC9
 Se a vendedora pede retirada ou cobra um pedido que ainda não aparece na base, o bot guarda (só do dia, sem telefone) e o conector pergunta ao SC9 a cada 15 min, em horário comercial (`acao: reverificar`). Quando o pedido aparece, o Retira/Expedição recebe o aviso (uma vez; mesmos limites e `ENCAMINHAR_PERMITIDOS` dos outros avisos internos).
+
+## Abastecimento, sugestão, avisos de etapa e resposta da equipe (bot de WhatsApp)
+
+- **Menu:** abre dizendo que o bot é um protótipo para facilitar a comunicação com a logística. Opção 5 = *Abastecimento de estoque ou troca de peça* (a vendedora manda só **produto e quantidade**; a logística vê onde tem saldo), 6 = Outros, 7 = Sugestão. O pedido de abastecimento e a sugestão chegam na Central como alerta, com o prefixo `ABASTECIMENTO:` / `SUGESTÃO:`.
+- **Resposta da equipe:** quando a equipe responde (resposta ou mensagem da logística) um item criado pelo bot, o conector (a cada 5 min, 08:00–18:05) encaminha o texto à vendedora, uma única vez por resposta (`acao: 'respostas_equipe'`; telefone guardado 3 dias em `whatsapp-bot-respostas.json`). Para avisar "sem saldo" ou "transferido" basta responder o item na Central.
+- **Avisos de etapa:** para os pedidos em que ela pediu prioridade, o bot avisa a cada avanço (separado, conferido, na expedição, despachado) até o despacho, numa única mensagem por vendedora por rodada. O ponto de partida é a etapa em que o pedido estava quando ela pediu; Retira 01 não entra. Mudou o conector: precisa de novo deploy do worker.
+- **Fixados:** pedido fixado por cancelamento (nota começa com `CANCELAR ·`) aparece em vermelho com a etiqueta "🚫 CANCELAR".

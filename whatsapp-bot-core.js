@@ -132,7 +132,7 @@ const RE_INT = {
   entrada: /(?<![a-z])(?:(?:da|dar|de|dah|faca|faz|fazer|lance|lancar|registr\w*) (?:a |uma )?entrada|entrada (?:d[aeo]s?|n[aeo]s?) (?:essa |esse |essas |esses )?(?:peca|pecas|produto|produtos|item|itens|material|mercadoria|nf|nota))(?![a-z])/,
   retirada: /(?<![a-z])(?:(?:mandar|manda|mande|enviar|envia|envie|pode|vai|quer|querem|prefere|preferem|ser|sair) (?:\w+ )?(?:pelo|por|via) correio|(?:vai|vem|vao|quer|querem|pode|ira|iram) (?:retirar|buscar|pegar)|(?:sera|vai ser|vai ficar) (?:uma )?retirad[oa]|retirada(?![a-z])(?! ?0\d)|retirar(?![a-z])|cliente (?:retira|busca|pega)(?![a-z])|(?:ele|ela|eles|elas|dr|dra|doutor|doutora|paciente|clinica|motoboy|motoqueiro) (?:retira|busca|pega)(?![a-z])|(?<![a-z])(?:motoboy|motoqueiro|uber|loggi|lalamove|99 ?entrega)(?![a-z])|(?<![a-z])retira(?![a-z0-9])(?! ?0\d)(?! (?:o|a|esse|essa|este|esta|isso|aquele|aquela) (?:pedido|pv|ped))|retira ?0?1(?![0-9]))/,
   emergencia: /(?<![a-z])(?:emergenc\w*|carenc\w*)(?![a-z])/,
-  estoque: /(?<![a-z])(?:transfer(?:e|ir|encia|encias)(?![a-z])(?![^.?!]*(?<![a-z])(?:pix|pagamento|bancaria|ted|boleto))|estoque|saldo|tem \d+ (?:pecas?|un\w*)|(?:preciso|precisamos) de \d+ pecas?|quantas pecas)(?![a-z])/,
+  estoque: /(?<![a-z])(?:abastec\w*|repor(?![a-z])|reposicao|transfer(?:e|ir|encia|encias)(?![a-z])(?![^.?!]*(?<![a-z])(?:pix|pagamento|bancaria|ted|boleto))|estoque|saldo|tem \d+ (?:pecas?|un\w*)|(?:preciso|precisamos) de \d+ pecas?|quantas pecas)(?![a-z])/,
   substituto: /(?<![a-z])(?:pedido anterior|veio (?:errado|trocado|faltando|incompleto)|foi errado|esta errado|errou|refaz\w*|substitu\w*|faltou \w+|faltando)(?![a-z])/,
   documento: /(?<![a-z])(?:nota fiscal|danfe|nf-?e?|boleto|segunda via|comprovante|xml)(?![a-z])/,
   humano: /(?<![a-z])(?:falar com (?:alguem|a equipe|voce|uma pessoa|atendente)|atendente|me liga|ligar|ligacao|telefone)(?![a-z])/,
@@ -181,7 +181,7 @@ const TEXTOS = Object.freeze({
   semNumeroGenerica: 'Claro, estou aqui! Me diz qual pedido ou o que você precisa?',
   semNumeroCancelar: 'Entendi que é um cancelamento. Qual é o número do pedido? Eu anoto e a equipe confirma se ainda dá tempo.',
   semNumeroEndereco: 'Para anotar a mudança de endereço preciso do número do pedido. Qual é?',
-  semNumeroEstoque: 'Para anotar a transferência preciso de duas coisas: qual é o produto e quantas peças. Pode me mandar?',
+  semNumeroEstoque: 'Para anotar o abastecimento preciso só de duas coisas: o produto e a quantidade. Onde tem saldo a equipe vê. Pode me mandar?',
   semNumeroSubstituto: 'Qual é o número do pedido que precisa de correção?',
   numeroDuvida: 'Vi um número aqui, mas não sei se é do pedido ou da nota. Qual é o número do pedido?',
   confirmaNao: 'Sem problema! Me manda o número do pedido certo que eu olho para você.',
@@ -214,8 +214,9 @@ const TEXTOS = Object.freeze({
   registrou: 'Como ele ainda não desceu para a expedição, vou pedir prioridade.',
   outrosAnotado: 'Anotei e já passei para a equipe: vai ser analisado e já estou pedindo prioridade. Eles te respondem em breve.',
   passeiEquipe: 'Anotei e já passei para a equipe; eles te respondem em breve.',
-  transfFalta: 'Anotei o produto! Me diz também a quantidade e de qual filial para a equipe, por favor.',
-  transfAnotada: 'Anotei e já passei para a equipe analisar, pedindo prioridade. Eles te confirmam em breve.',
+  transfFalta: 'Anotei o produto! Me diz também a quantidade que você precisa, por favor. Onde tem saldo a equipe vê.',
+  sugestaoAnotada: 'Obrigado pela sugestão! Já passei para a equipe.',
+  transfAnotada: 'Anotei o produto e a quantidade e já passei para a equipe de logística. Eles veem onde tem saldo e te respondem; se não tiver, também te avisam.',
   registrouFalha: 'Anotei e vou avisar a equipe para dar prioridade.',
   registrouUrgente: 'Entendi a urgência: vou pedir prioridade.',
   prioridadeDespacho: 'Vou pedir prioridade na saída dele.',
@@ -232,19 +233,29 @@ const TEXTO_INTENCAO = Object.freeze({
   substituto: 'Anotei que esse pedido precisa de correção; a equipe vê como resolver.'
 });
 /* Menu em texto simples (nunca botões do WhatsApp: no cliente não oficial são instáveis e arriscam bloqueio). Só aparece em resposta a algo que ela escreveu e o bot não entendeu, ou a um "oi". */
-const textoMenu = (saud) => (saud ? saud + '! ' : '') + 'Me manda o número do pedido que eu já te passo como está. Ou escolhe uma opção:\n\n1 – Ver o status de um pedido\n2 – Pedir prioridade\n3 – Retirada ou correio\n4 – Cancelar ou voltar pedido\n5 – Transferência ou troca de peça\n6 – Outros\n\nÉ só mandar o número da opção.';
+const textoMenu = (saud) => (saud ? saud + '! ' : '') + 'Sou um protótipo criado para deixar a comunicação com a logística mais fácil. Tudo que você pedir aqui eu passo para a equipe, para a operação seguir sem perder tempo com o que dá para resolver rápido.\n\nMe manda o número do pedido que eu já te passo como está. Ou escolhe uma opção:\n\n1 – Ver o status de um pedido\n2 – Pedir prioridade\n3 – Retirada ou correio\n4 – Cancelar ou voltar pedido\n5 – Abastecimento de estoque ou troca de peça\n6 – Outros\n7 – Sugestão\n\nÉ só mandar o número da opção.';
 const MENU_PERGUNTAS = Object.freeze({
   1: 'Claro! Qual é o número do pedido? Pode mandar mais de um.',
   2: 'Posso pedir prioridade, sim. Qual é o número do pedido?',
   3: 'Certo! Me manda o número do pedido e me diz se o cliente vai retirar aqui ou prefere o correio.',
   4: 'Certo. Qual é o número do pedido que precisa ser cancelado? Eu solicito a exclusão e a equipe confirma.',
-  5: 'Certo! É transferência de peça (me diz o produto, a quantidade e de qual filial) ou troca de peça de um pedido (me manda o número do pedido)?',
-  6: 'Pode me contar o que você precisa? Eu passo para a equipe analisar e já peço prioridade.'
+  5: 'Certo! É abastecimento de estoque (me manda só o produto e a quantidade, que a equipe vê onde tem saldo) ou troca de peça de um pedido (me manda o número do pedido)?',
+  6: 'Pode me contar o que você precisa? Eu passo para a equipe analisar e já peço prioridade.',
+  7: 'Pode mandar! Qualquer ideia para a gente melhorar este atendimento ou o dia a dia com a logística. Eu passo para a equipe.'
 });
-const MENU_INTENCOES = Object.freeze({ 1: [], 2: ['urgente'], 3: ['retirada'], 4: ['cancelar'], 5: ['substituto'], 6: ['urgente'] });
-const opcaoDoMenu = (t) => { const m = /^\s*(?:op[cç][aã]o\s*)?([1-6])\s*[.)\-–]?\s*$/i.exec(String(t || '')); return m ? Number(m[1]) : 0; };
+const MENU_INTENCOES = Object.freeze({ 1: [], 2: ['urgente'], 3: ['retirada'], 4: ['cancelar'], 5: ['substituto'], 6: ['urgente'], 7: [] });
+const opcaoDoMenu = (t) => { const m = /^\s*(?:op[cç][aã]o\s*)?([1-7])\s*[.)\-–]?\s*$/i.exec(String(t || '')); return m ? Number(m[1]) : 0; };
 const agradecer = (seed) => { const l = TEXTOS.agradecimentos; let h = 0; for (const c of String(seed || '')) h = (h * 31 + c.charCodeAt(0)) >>> 0; return l[h % l.length]; };
 const textoSaudacao = (saud) => (saud ? saud + '! ' : '') + TEXTOS.saudacao;
+
+/* Abastecimento: ela só precisa dizer produto e quantidade ("OSS123 10", "preciso de 10 unidades do 4010"); onde tem saldo a equipe vê. */
+function temProdutoEQuantidade(t) {
+  const s = sa(t).trim(), w = s.split(/\s+/).filter(Boolean);
+  if (w.length >= 5) return true;
+  if (/(?<![a-z\d])\d{1,5}\s*(?:x|un\w*|pcs?|pecas?|caixas?|cx)(?![a-z])|(?<![a-z])(?:x|qtd|quant\w*)\s*:?\s*\d{1,5}(?![a-z\d])/.test(s)) return true;
+  const num = w.filter((x) => /^\d{1,4}$/.test(x)), cod = w.filter((x) => /^[a-z0-9.\-\/]{3,}$/.test(x) && /\d/.test(x) && !/^\d{1,4}$/.test(x));
+  return num.length >= 1 && cod.length >= 1;
+}
 const textoAbertura = (pedidos) => 'Estou olhando ' + (pedidos.length > 1 ? 'os pedidos ' + lista(pedidos.map(String)) + ', os últimos que você me mandou' : 'o pedido ' + pedidos[0] + ', o último que você me mandou') + '. Se for outro, me avisa.';
 const textoConfirmaPedido = (pedidos) => 'É sobre ' + (pedidos.length > 1 ? 'os pedidos ' + lista(pedidos.map(String)) : 'o pedido ' + pedidos[0]) + ', o último que você me mandou?';
 // Pergunta certeira quando não há número de pedido: depende do assunto.
@@ -294,6 +305,25 @@ function decidirAcompanhamento(r, min) {
   if (min < (correio ? 990 : 1050)) return '';
   if (i.concluido) return 'saiu';
   return i.naExpedicao || i.separadoConferido ? 'sai' : '';
+}
+/* Etapa do pedido para avisar a vendedora a cada passo: 0 na fila, 1 separado, 2 conferido, 3 na expedição, 4 despachado. */
+function etapaDoPedido(r) {
+  const i = infoTransporte(r);
+  if (i.concluido) return 4;
+  const etapas = r && Array.isArray(r.etapas) ? r.etapas : [], feita = (c) => (etapas.find((x) => x.cod === c) || {}).estado === 'feita';
+  if (i.naExpedicao) return 3;
+  if (feita('sep') && feita('conf')) return 2;
+  return feita('sep') ? 1 : 0;
+}
+const FRASE_ETAPA = Object.freeze({ 1: ['já foi separado', 'já foram separados'], 2: ['já foi conferido', 'já foram conferidos'], 3: ['já está na expedição, esperando a coleta', 'já estão na expedição, esperando a coleta'], 4: ['já foi despachado', 'já foram despachados'] });
+/* grupos = { etapa: [pedidos] } da mesma vendedora; uma única mensagem por rodada. */
+function textoAvisoEtapa(nome, grupos) {
+  const p = String(nome || '').trim().split(/\s+/)[0], pl = (a) => a.join(', ').replace(/, ([^,]*)$/, ' e $1');
+  const partes = Object.keys(grupos || {}).map(Number).sort((a, b) => a - b).filter((e) => FRASE_ETAPA[e] && grupos[e].length).map((e) => {
+    const l = grupos[e];
+    return l.length > 1 ? 'os pedidos ' + pl(l) + ' ' + FRASE_ETAPA[e][1] : 'o pedido ' + l[0] + ' ' + FRASE_ETAPA[e][0];
+  });
+  return (p ? 'Oi, ' + p + '! ' : 'Oi! ') + 'Boa notícia: ' + pl(partes) + '.';
 }
 function textoAcompanhamento(nome, saiu, sai) {
   const p = String(nome || '').trim().split(/\s+/)[0], pl = (a) => a.join(', ').replace(/, ([^,]*)$/, ' e $1');
@@ -566,6 +596,8 @@ function registrarInteracao(diaAntigo, { em, vid, quem, telefone, tipo, pedidos,
 }
 
 module.exports = {
+  etapaDoPedido, textoAvisoEtapa,
+  temProdutoEQuantidade,
   agradecer, textoMenu, MENU_PERGUNTAS, MENU_INTENCOES, opcaoDoMenu,
   INTENCOES, ErroBot, FUSO, VERSAO_FORMATO, LIMITES_PADRAO, FAIXAS, MAX_PEDIDOS, MAX_TEXTO, MAX_RESPOSTA, MAX_VENDEDORAS, MAX_ALTERACOES, MAX_INTERACOES_DIA, MAX_FIXADOS_BOT, BASE_VELHA_H, TEXTOS, TEXTO_INTENCAO, INTENCOES,
   detectarIntencoes, saudacaoDoDia, saudacaoDaMensagem, textoSaudacao, textoAbertura, textoConfirmaPedido, respostaConfirmacao, infoTransporte, decidirAcompanhamento, textoAcompanhamento, decidirEncaminhamentos, limparTexto, perguntaSemPedido,

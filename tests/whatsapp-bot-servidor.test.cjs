@@ -228,7 +228,7 @@ test('resposta automática OPCIONAL (BOT_WHATSAPP_RESPONDE=1): envio pela Cloud 
   // saudação e agradecimento: resposta padrão curta, sem item
   const itens = (await todasZap()).length; saidas.length = 0;
   await msg(TEL_VERA, 'bom dia!'); await new Promise((r) => setTimeout(r, 150));
-  assert.match(saidas[0].corpo.text.body, /^(Bom dia|Boa tarde|Boa noite)! Me manda o número do pedido que eu já te passo como está\. Ou escolhe uma opção:/); assert.equal((await todasZap()).length, itens);
+  assert.match(saidas[0].corpo.text.body, /^(Bom dia|Boa tarde|Boa noite)! Sou um protótipo.*Me manda o número do pedido que eu já te passo como está\. Ou escolhe uma opção:/s); assert.equal((await todasZap()).length, itens);
   // assunto que o bot não entende e cobrança sem pedido recente: pergunta o que falta, sem criar item
   saidas.length = 0;
   await msg(TEL_VERA, 'me liga por favor'); await new Promise((r) => setTimeout(r, 120));
@@ -481,7 +481,7 @@ test('menu de opções: "oi" mostra o menu (1 vez a cada 30 min), a opção pede
   const ing = async (id, texto) => (await S.call('/api/whatsapp/ingest', { id, telefone: TEL, nome: 'Paula Menu', texto, hora: new Date().toISOString() }, { headers: H })).data;
   let r = await ing('menu-0', '3'); // sem menu pendente, um número solto não vira opção: ela recebe o menu
   assert.ok(!/se o cliente vai retirar aqui/.test(r.respostaSugerida), 'número solto sem menu pendente não é opção');
-  assert.match(r.respostaSugerida, /1 – Ver o status de um pedido\n2 – Pedir prioridade\n3 – Retirada ou correio\n4 – Cancelar ou voltar pedido\n5 – Transferência ou troca de peça\n6 – Outros/);
+  assert.match(r.respostaSugerida, /1 – Ver o status de um pedido\n2 – Pedir prioridade\n3 – Retirada ou correio\n4 – Cancelar ou voltar pedido\n5 – Abastecimento de estoque ou troca de peça\n6 – Outros\n7 – Sugestão/);
   r = await ing('menu-2', 'oi'); assert.ok(!/1 – Ver o status/.test(r.respostaSugerida), 'não repete o menu em 30 minutos');
   r = await ing('menu-3', '6'); assert.match(r.respostaSugerida, /Pode me contar o que você precisa\?.*analisar e já peço prioridade/);
   r = await ing('menu-4', 'o cliente quer trocar a cor do implante e não sei com quem falar');
@@ -491,7 +491,7 @@ test('menu de opções: "oi" mostra o menu (1 vez a cada 30 min), a opção pede
   r = await ing('menu-6', '2'); assert.match(r.respostaSugerida, /Posso pedir prioridade, sim\. Qual é o número do pedido\?/);
   r = await ing('menu-7', '400007'); assert.match(r.respostaSugerida, /\*Pedido 400007\*/); assert.match(r.respostaSugerida, /prioridade/i);
   r = await ing('menu-8', 'preciso transferir 10 peças do código 1234 da filial SP');
-  assert.match(r.respostaSugerida, /Anotei e já passei para a equipe analisar, pedindo prioridade/);
+  assert.match(r.respostaSugerida, /Anotei o produto e a quantidade e já passei para a equipe de logística/);
   assert.ok((await todasZap()).some((l) => l.zap.alerta === 'duvida' && /transferir 10 pe/.test(l.texto || '')), 'transferência com produto e quantidade vai direto para a equipe');
   r = await ing('menu-9', 'me manda a nota fiscal do cliente da Dra. Ana'); assert.match(r.respostaSugerida, /passei para a equipe; eles te respondem em breve/);
   assert.equal((await salvar({ acao: 'autocadastro', ativo: false })).status, 200);
@@ -501,12 +501,12 @@ test('transferência: o número é do PRODUTO e não de um pedido (opção 5 ou 
   const H = { 'X-Ingest-Token': INGEST }, TEL = '+5511966660078';
   assert.equal((await salvar({ acao: 'autocadastro', ativo: true })).status, 200);
   const ing = async (id, texto) => (await S.call('/api/whatsapp/ingest', { id, telefone: TEL, nome: 'Rita Transferência', texto, hora: new Date().toISOString() }, { headers: H })).data;
-  let r = await ing('tr-1', 'menu'); assert.match(r.respostaSugerida, /5 – Transferência ou troca de peça/);
-  r = await ing('tr-2', '5'); assert.match(r.respostaSugerida, /É transferência de peça/);
+  let r = await ing('tr-1', 'menu'); assert.match(r.respostaSugerida, /5 – Abastecimento de estoque ou troca de peça/);
+  r = await ing('tr-2', '5'); assert.match(r.respostaSugerida, /É abastecimento de estoque/);
   r = await ing('tr-3', '2300123'); // só o código do produto
-  assert.match(r.respostaSugerida, /Anotei o produto! Me diz também a quantidade e de qual filial/); assert.ok(!/Pedido 2300123/.test(r.respostaSugerida));
+  assert.match(r.respostaSugerida, /Anotei o produto! Me diz também a quantidade/); assert.ok(!/Pedido 2300123/.test(r.respostaSugerida));
   r = await ing('tr-4', '10 peças da filial SP');
-  assert.match(r.respostaSugerida, /Anotei e já passei para a equipe analisar, pedindo prioridade/);
+  assert.match(r.respostaSugerida, /Anotei o produto e a quantidade e já passei para a equipe de logística/);
   const it = (await todasZap()).find((l) => l.zap.alerta === 'duvida' && /2300123/.test(l.texto || '')); assert.ok(it, 'a equipe lê produto, quantidade e filial juntos'); assert.match(it.texto, /10 pe[çc]as da filial SP/); assert.equal(it.prioridade, 'urgente');
   r = await ing('tr-5', 'tem estoque do produto 12345678 na filial SP?'); assert.ok(!/\*Pedido/.test(r.respostaSugerida), 'código de produto não vira pedido'); assert.match(r.respostaSugerida, /passei para a equipe/);
   r = await ing('tr-6', 'preciso transferir o pedido 400007 para outra filial'); assert.match(r.respostaSugerida, /\*Pedido 400007\*/, 'com a palavra "pedido" o número é de pedido');
@@ -560,4 +560,22 @@ test('pedido que ainda não estava no SC9: retirada/cobrança é guardada e, qua
     x = await rev(); assert.deepEqual(x.encaminhar, [], 'só uma vez');
     assert.equal((await S.call('/api/whatsapp/ingest', { acao: 'reverificar' }, { headers: { 'X-Ingest-Token': 'errado' } })).status, 401);
   } finally { delete process.env.BOT_RETIRA_TELEFONE; delete process.env.BOT_EXPEDICAO_TELEFONE; assert.equal((await S.call('/api/save', base(), { cookie: S.admin })).status, 200); }
+});
+
+test('abastecimento: opção 7 (sugestão) e a resposta da equipe na Central é encaminhada à vendedora uma única vez', async () => {
+  const H = { 'X-Ingest-Token': INGEST }, TEL = '+5511966660079';
+  assert.equal((await salvar({ acao: 'autocadastro', ativo: true })).status, 200);
+  const ing = async (id, texto) => (await S.call('/api/whatsapp/ingest', { id, telefone: TEL, nome: 'Bia Abastece', texto, hora: new Date().toISOString() }, { headers: H })).data;
+  let r = await ing('ab-1', 'menu'); assert.match(r.respostaSugerida, /Sou um protótipo[\s\S]*7 – Sugestão/);
+  r = await ing('ab-2', '7'); assert.match(r.respostaSugerida, /Pode mandar!/);
+  r = await ing('ab-3', 'colocar um botão de abastecimento no menu'); assert.match(r.respostaSugerida, /Obrigado pela sugestão/);
+  r = await ing('ab-4', 'preciso abastecer OSS4010 20 unidades'); assert.match(r.respostaSugerida, /Anotei o produto e a quantidade e já passei para a equipe de logística/);
+  const l = (await lista()); const todas = l.ativos.concat(l.demais || []);
+  const it = todas.find((x) => /OSS4010/.test(x.texto || '')); assert.ok(it, 'a equipe vê o abastecimento na Central');
+  let a = await S.call('/api/whatsapp/ingest', { acao: 'respostas_equipe' }, { headers: H }); assert.deepEqual(a.data.avisos, [], 'sem resposta da equipe ainda não manda nada');
+  assert.equal((await S.call('/api/solicitacoes', { acao: 'status', id: it.id, status: 'concluida', resposta: 'Transferido do Cambuci, chega amanhã.' }, { cookie: S.admin })).status, 200);
+  a = await S.call('/api/whatsapp/ingest', { acao: 'respostas_equipe' }, { headers: H });
+  assert.equal(a.data.avisos.length, 1); assert.match(a.data.avisos[0].texto, /^Oi, \w+! A logística respondeu: Transferido do Cambuci, chega amanhã\./); assert.match(a.data.avisos[0].tel, /^\+?55119/);
+  a = await S.call('/api/whatsapp/ingest', { acao: 'respostas_equipe' }, { headers: H }); assert.deepEqual(a.data.avisos, [], 'cada resposta sai só uma vez');
+  assert.equal((await S.call('/api/whatsapp/ingest', { acao: 'respostas_equipe' }, {})).status === 200, false, 'sem o token do conector não vale');
 });
