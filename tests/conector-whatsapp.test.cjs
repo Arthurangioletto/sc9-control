@@ -225,7 +225,7 @@ test('humano entrou na conversa: o bot não responde por 1 h (a mensagem ainda v
   assert.equal(await b.o.receber(b.msg('h1')), 'processada');
   assert.equal(b.mundo.enviados.length, 0, 'durante a pausa não responde');
   assert.equal(b.mundo.chamadas[0].id, 'h1', 'mas a mensagem foi entregue ao SC9 (pedido fixado e item na Central)');
-  assert.ok(b.mundo.logs.some((l) => /Humano na conversa/.test(l)));
+  assert.ok(b.mundo.logs.some((l) => /Humano na conversa|já foi respondida por um humano/.test(l)));
   assert.equal(await b.o.receber(b.msg('h2', 'x', { jid: '5511900000002@s.whatsapp.net', telefone: '5511900000002' })), 'processada');
   assert.equal(b.mundo.enviados.length, 1, 'outro contato é respondido normalmente');
   b.mundo.t = t0 + 61 * 60e3;
@@ -274,4 +274,20 @@ test('humano responde enquanto o bot espera para enviar: o bot desiste e não fa
   await b.o.receber(b.msg('hx1'));
   assert.equal(b.mundo.enviados.length, 0, 'nada enviado');
   assert.ok(b.mundo.logs.some((l) => /enquanto eu esperava/.test(l)));
+});
+
+test('mensagem da véspera: guardada fora do horário, respondida na abertura com "Vi sua mensagem de ontem"; se um humano já respondeu depois dela, o bot não responde', async () => {
+  const b2 = montar({ inicio: em('2026-12-09', 19, 0) });
+  await b2.o.receber(b2.msg('v2', 'cadê o 400001?', { jid: '5511900000007@s.whatsapp.net', telefone: '5511900000007' }));
+  const antes = b2.mundo.enviados.length;
+  b2.mundo.t = em('2026-12-10', 8, 5);
+  await b2.o.tick();
+  const novas = b2.mundo.enviados.slice(antes);
+  assert.equal(novas.length, 1); assert.match(novas[0].texto, /^Bom dia! Vi sua mensagem de ontem\. Oi! O pedido está em separação\.$/);
+  const b3 = montar({ inicio: em('2026-12-09', 19, 0) });
+  await b3.o.receber(b3.msg('v3', 'cadê o 400001?', { jid: '5511900000008@s.whatsapp.net', telefone: '5511900000008' }));
+  await b3.o.humanoEntrou({ telefone: '5511900000008', hora: em('2026-12-09', 19, 30) });
+  const antes3 = b3.mundo.enviados.length; b3.mundo.t = em('2026-12-10', 8, 5); await b3.o.tick();
+  assert.equal(b3.mundo.enviados.length, antes3, 'humano já respondeu à noite: bot não repete');
+  assert.ok(b3.mundo.logs.some((l) => /já foi respondida por um humano/.test(l)));
 });
