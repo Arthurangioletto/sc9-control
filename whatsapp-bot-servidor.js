@@ -16,6 +16,7 @@ const OBJ_CONFIRMACOES = 'whatsapp-bot-confirmacoes.json';
 const OBJ_SUGESTOES = 'whatsapp-bot-sugestoes.json'; // sem telefone nem nome: só trechos de mensagens que o bot não entendeu, contagem por assunto e as regras aprovadas pelo administrador
 const OBJ_REVER = 'whatsapp-bot-reverificar.json'; // pedidos que ainda não estavam no SC9 quando a vendedora pediu retirada/cobrou: conferidos de novo durante o dia para avisar o Retira/Expedição (só os do dia; sem telefone)
 const OBJ_ACOMP = 'whatsapp-bot-acompanhamento.json'; // pedidos com prioridade pedida pelo WhatsApp, conferidos no fim do dia (só os do dia; telefone completo, apagado à noite)
+const OBJ_RESP = 'whatsapp-bot-respostas.json'; // itens da Central que a equipe responde à mão (abastecimento, sugestão, dúvida): guarda o telefone para encaminhar a resposta (expira em 3 dias)
 const VALIDADE_CONFIRMACAO_MS = 30 * 60e3;
 const arquivoDoDia = (dia) => 'whatsapp-bot-' + dia + '.json';
 const VERSAO_API_PADRAO = 'v26.0'; // versão do Graph API usada nos exemplos da documentação oficial da Meta (consultada em 12/2026)
@@ -125,34 +126,70 @@ module.exports = function criar(d) {
     for (const [k, v] of Object.entries(s.itens)) if (t - Date.parse(v.ultima || v.primeira || 0) > 14 * 864e5) delete s.itens[k]; // trechos expiram em 14 dias
     sugSujo = true; await sugGravar(false);
   };
-  /* ---------- acompanhamento do fim do dia ---------- */
-  const acompGravar = async (tel, pedidos, nome, agora) => {
+  /* ---------- acompanhamento: avisa a vendedora a cada passo do pedido (separado, conferido, na expedição, despachado) ---------- */
+  const acompGravar = async (tel, pedidos, nome, agora, etapas) => {
     try {
       await d.comFila('whatsapp-bot-acomp', async () => {
         const hoje = B.diaSP(agora), atual = (await d.objLoadParaGravar(OBJ_ACOMP)) || {}, itens = (atual.itens || []).filter((x) => x && x.dia === hoje);
-        for (const p of pedidos) if (!itens.some((x) => x.tel === tel && x.pedido === p)) itens.push({ dia: hoje, tel, pedido: p, nome: String(nome || '').slice(0, 60), avisado: false });
+        for (const p of pedidos) if (!itens.some((x) => x.tel === tel && x.pedido === p)) itens.push({ dia: hoje, tel, pedido: p, nome: String(nome || '').slice(0, 60), avisado: false, etapa: Number.isInteger(etapas && etapas[p]) ? etapas[p] : undefined });
         await d.objSave(OBJ_ACOMP, { itens: itens.slice(-300) });
       });
     } catch (e) { console.error('Bot de WhatsApp: falha ao gravar o acompanhamento:', e && e.message); }
   };
-  /* Chamado pelo conector no fim do dia: devolve as mensagens a enviar ({ tel, texto }); cada pedido é avisado uma única vez. */
+  /* Chamado pelo conector a cada ~5 min em horário comercial: devolve as mensagens a enviar ({ tel, texto }), no máximo uma por vendedora por rodada.
+     Cada pedido é avisado só quando AVANÇA de etapa (o ponto de partida é o que ela viu quando pediu); ao despachar sai da lista. */
   const acompanhar = async (ctx) => {
     const agora = agoraMs(), hoje = B.diaSP(agora), hm = new Intl.DateTimeFormat('en-GB', { timeZone: B.FUSO, hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(agora)).split(':'), min = Number(hm[0]) * 60 + Number(hm[1]);
-    if (min < 990 || min > 1080) return [];
+    if (min < 480 || min > 1080) return [];
     return d.comFila('whatsapp-bot-acomp', async () => {
       const atual = (await d.objLoadParaGravar(OBJ_ACOMP)) || {}, itens = (atual.itens || []).filter((x) => x && x.dia === hoje), pend = itens.filter((x) => !x.avisado);
       if (!pend.length) { if ((atual.itens || []).length !== itens.length) await d.objSave(OBJ_ACOMP, { itens }); return []; } // também apaga os telefones de dias anteriores
       const ocorr = await Promise.resolve(ctx.ocorrencias()).catch(() => []), por = new Map();
       for (const x of pend) {
         let r = null; try { r = await ctx.rastrear(x.pedido, ocorr); } catch { continue; }
-        const q = B.decidirAcompanhamento(r, min);
-        if (!q) continue;
-        x.avisado = true;
-        if (q === 'descartar') continue;
-        const g = por.get(x.tel) || { tel: x.tel, nome: x.nome, saiu: [], sai: [] }; g[q].push(x.pedido); por.set(x.tel, g);
+        if (!r || (!r.achado && !r.bloqueio)) continue;
+        if (B.infoTransporte(r).retira01) { x.avisado = true; continue; } // Retira 01 é retirada no local: não entra
+        const e = B.etapaDoPedido(r);
+        if (!Number.isInteger(x.etapa)) { x.etapa = e; if (e >= 4) x.avisado = true; continue; } // sem ponto de partida: só anota o que já está
+        if (e <= x.etapa) continue;
+        x.etapa = e; if (e >= 4) x.avisado = true;
+        const g = por.get(x.tel) || { tel: x.tel, nome: x.nome, grupos: {}, primeiro: x.pedido }; (g.grupos[e] = g.grupos[e] || []).push(x.pedido); por.set(x.tel, g);
       }
       await d.objSave(OBJ_ACOMP, { itens });
-      return [...por.values()].map((g) => ({ tel: g.tel, pedido: (g.saiu.concat(g.sai))[0], texto: B.textoAcompanhamento(g.nome, g.saiu, g.sai) }));
+      return [...por.values()].map((g) => ({ tel: g.tel, pedido: g.primeiro, texto: B.textoAvisoEtapa(g.nome, g.grupos) }));
+    });
+  };
+  /* ---------- resposta da equipe na Central: o conector pergunta e encaminha à vendedora que pediu (uma única vez por resposta) ---------- */
+  const respGravar = async (itemId, tel, nome, agora) => {
+    try {
+      await d.comFila('whatsapp-bot-resp', async () => {
+        const atual = (await d.objLoadParaGravar(OBJ_RESP)) || {}, itens = (atual.itens || []).filter((x) => x && agora - Date.parse(x.em || 0) < 3 * 864e5);
+        if (!itens.some((x) => x.item === itemId)) itens.push({ item: itemId, tel, nome: String(nome || '').slice(0, 60), em: new Date(agora).toISOString(), enviada: '' });
+        await d.objSave(OBJ_RESP, { itens: itens.slice(-200) });
+      });
+    } catch (e) { console.error('Bot de WhatsApp: falha ao guardar o destino da resposta:', e && e.message); }
+  };
+  const respostasEquipe = async (ctx) => {
+    if (!ctx || !ctx.solicitacoesLer) return [];
+    const agora = agoraMs(), hm = new Intl.DateTimeFormat('en-GB', { timeZone: B.FUSO, hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(agora)).split(':'), min = Number(hm[0]) * 60 + Number(hm[1]);
+    if ((min < 480 || min > 1080) && E().NODE_ENV !== 'test') return [];
+    return d.comFila('whatsapp-bot-resp', async () => {
+      const atual = (await d.objLoadParaGravar(OBJ_RESP)) || {}, itens = (atual.itens || []).filter((x) => x && agora - Date.parse(x.em || 0) < 3 * 864e5);
+      if (!itens.length) { if ((atual.itens || []).length) await d.objSave(OBJ_RESP, { itens }); return []; }
+      const linhas = await Promise.resolve(ctx.solicitacoesLer()).catch(() => null), saida = [];
+      if (!Array.isArray(linhas)) return [];
+      for (const x of itens) {
+        const l = linhas.find((y) => y.id === x.item); if (!l) continue;
+        const ms = (l.mensagens || []).filter((m) => m.de === 'equipe'), ult = ms[ms.length - 1];
+        const t = String((ult && ult.texto) || l.resposta || '').trim();
+        if (!t || /^(Respondido automaticamente|Simulação)/.test(t)) continue;
+        const assin = (ult ? ult.id : 'r') + '|' + t.slice(0, 60); if (x.enviada === assin) continue;
+        x.enviada = assin;
+        const p = String(x.nome || '').trim().split(/\s+/)[0];
+        saida.push({ tel: x.tel, pedido: '', texto: (p ? 'Oi, ' + p + '! ' : 'Oi! ') + 'A logística respondeu: ' + t.slice(0, 600) });
+      }
+      await d.objSave(OBJ_RESP, { itens });
+      return saida;
     });
   };
   /* ---------- pedido que ainda não estava no SC9: confere de novo e avisa Retira/Expedição quando aparecer ---------- */
@@ -284,9 +321,9 @@ module.exports = function criar(d) {
         await menuGravar(chaveMenu, null);
       } else if (mp && mp.estado === 'opcao' && mp.opcao >= 5 && !['ciente', 'agradecimento'].includes(classe)) { // transferência ou outros, só com texto (sem pedido): a equipe lê e analisa
         const junto = (mp.texto ? mp.texto + ' | ' : '') + textoMsg;
-        if (mp.opcao === 5 && !mp.perguntou && junto.trim().split(/\s+/).length < 5) { // só o código do produto: pergunta quantidade e filial UMA vez e guarda o que ela já disse
+        if (mp.opcao === 5 && !mp.perguntou && !B.temProdutoEQuantidade(junto)) { // só o código do produto: pergunta a quantidade UMA vez e guarda o que ela já disse
           menuResp = B.TEXTOS.transfFalta; await menuGravar(chaveMenu, { kind: 'menu', estado: 'opcao', opcao: 5, perguntou: true, texto: B.limparTexto(junto, 200), em: agora });
-        } else { outrosSemPedido = mp.opcao === 6 ? B.TEXTOS.outrosAnotado : B.TEXTOS.transfAnotada; textoEquipe = junto; await menuGravar(chaveMenu, null); }
+        } else { outrosSemPedido = mp.opcao === 6 ? B.TEXTOS.outrosAnotado : mp.opcao === 7 ? B.TEXTOS.sugestaoAnotada : B.TEXTOS.transfAnotada; textoEquipe = (mp.opcao === 7 ? 'SUGESTÃO: ' : mp.opcao === 5 ? 'ABASTECIMENTO: ' : '') + junto; await menuGravar(chaveMenu, null); }
       }
       if (real && !pedidos.length) { // resposta ("sim", "isso mesmo", "não é esse") à pergunta "é sobre o pedido X?": sempre tem retorno
         const sn = B.respostaConfirmacao(textoMsg);
@@ -295,7 +332,7 @@ module.exports = function criar(d) {
         else if (pend && sn === 'nao') negouPedido = true;
         if (pend) { confirmacoes.delete(chave); await confirmacoesGravar(chave, null); }
       }
-      const leitura = ['cobranca', 'rastreio', 'urgente'].some((k) => intencoes.includes(k)), estoqueLongo = intencoes.includes('estoque') && textoMsg.trim().split(/\s+/).length >= 5, alteracao = ['endereco', 'cancelar', 'estoque', 'substituto', 'retirada', 'emergencia', 'entrada'].some((k) => intencoes.includes(k) && !(k === 'estoque' && estoqueLongo)); // transferência com produto e quantidade na própria frase não é sobre um pedido
+      const leitura = ['cobranca', 'rastreio', 'urgente'].some((k) => intencoes.includes(k)), estoqueLongo = intencoes.includes('estoque') && B.temProdutoEQuantidade(textoMsg), alteracao = ['endereco', 'cancelar', 'estoque', 'substituto', 'retirada', 'emergencia', 'entrada'].some((k) => intencoes.includes(k) && !(k === 'estoque' && estoqueLongo)); // transferência com produto e quantidade na própria frase não é sobre um pedido
       let confirmar = null;
       if (negouPedido) { tipo = 'sem_pedido'; resposta = B.TEXTOS.confirmaNao; }
       else if (!pedidos.length && (leitura || alteracao)) { // "Conseguiu??", "coloca emergência": só consulta vale para o último pedido (até 2 h); alterar algo exige confirmar o pedido
@@ -321,7 +358,7 @@ module.exports = function criar(d) {
         else if (classe === 'saudacao') { if (real && mp) resposta = B.TEXTOS.saudacaoCurta; else { resposta = B.textoMenu(B.saudacaoDaMensagem(textoMsg, agora)); mostrarMenu = true; } } // o menu aparece no máximo 1 vez a cada 30 minutos por pessoa
         else if (intencoes.includes('entrada')) { resposta = B.TEXTOS.entradaAnotada; alertar = 'entrada'; }
         else if (!prim && ['documento', 'humano', 'itens'].some((k) => intencoes.includes(k))) { resposta = B.TEXTOS.passeiEquipe; alertar = 'duvida'; } // nota, boleto, "me liga", mudança de itens: a equipe lê e responde
-        else if (!prim && intencoes.includes('estoque') && palavras >= 5) { resposta = B.TEXTOS.transfAnotada; alertar = 'duvida'; } // ela já disse produto, quantidade e filial: não pergunta de novo
+        else if (!prim && intencoes.includes('estoque') && B.temProdutoEQuantidade(textoMsg)) { resposta = B.TEXTOS.transfAnotada; alertar = 'duvida'; } // ela já disse produto, quantidade e filial: não pergunta de novo
         else {
           resposta = B.perguntaSemPedido(intencoes, x.ignorados) || (!intencoes.length && palavras > 3 ? (alertar = 'duvida', B.TEXTOS.duvidaEquipe) : null);
           if (!resposta) { if (real && mp) resposta = palavras <= 3 ? B.TEXTOS.semNumeroGenerica : B.TEXTOS.semPedido; else { resposta = B.textoMenu(''); mostrarMenu = true; } }
@@ -335,6 +372,7 @@ module.exports = function criar(d) {
       try {
         const r = await opc.ctx.solicitacoes({ acao: 'whatsapp', pedidoPor: v.nome, pedidos, texto: '', textoMsg: extra.textoMsg || '', zap: Object.assign({ tel: B.mascararTelefone(telefone), hora, fonte: origem, simulacao: simulando, tipoMsg: tipo === 'midia' ? 'midia' : 'pedidos', int: intencoes }, extra.zap), pedidosInfo: extra.pedidosInfo, statusInicial: simulando ? 'concluida' : '' });
         if (r && r.erro) { console.error('Bot de WhatsApp: item não criado na Central: ' + r.erro); return { erro: r.erro }; }
+        if (r && r.id && !simulando && extra.zap && extra.zap.alerta) await respGravar(r.id, B.telefoneE164(telefone), v && v.nome, agoraMs()); // a equipe responde na Central e o conector encaminha
         return r;
       } catch (e) { console.error('Bot de WhatsApp: falha ao criar o item na Central:', e && e.message); return { erro: 'falha' }; }
     };
@@ -433,7 +471,7 @@ module.exports = function criar(d) {
     if (saiu === 'duplicada') return Object.assign(base, { duplicada: true, ignorada: true });
     if (real && origem === 'ingest' && saiu === 'ok') { // confirmação do fim do dia: todo pedido em aberto em que o bot disse "vou pedir prioridade" (também o que já estava fixado), não só o recém-fixado
       const paraConfirmar = [...new Set(fixados.concat(resultados.filter((x) => x.resumo && !x.resumo.concluido && ['ja_fixado', 'ja_hoje'].includes((decisoes.find((y) => y.pedido === x.pedido) || {}).fixacao)).map((x) => x.pedido)))];
-      if (paraConfirmar.length) await acompGravar(B.telefoneE164(msg.de), paraConfirmar, v && v.nome, agora);
+      if (paraConfirmar.length) await acompGravar(B.telefoneE164(msg.de), paraConfirmar, v && v.nome, agora, Object.fromEntries(resultados.filter((x) => x.r && !x.erro).map((x) => [x.pedido, B.etapaDoPedido(x.r)])));
     }
     if (real && pedidos.length && !resultados.every((x) => x.erro)) { if (ultimos.size > 5000) ultimos.clear(); ultimos.set(chave, { pedidos: pedidos.slice(), em: agora }); }
     if (real) for (const e of aEnviar) encaminhados.set(e.destino + '|' + e.pedido, agora);
@@ -604,6 +642,10 @@ module.exports = function criar(d) {
     let corpo;
     try { corpo = await d.readJsonBody(req); } catch (err) { return d.sendJson(res, 400, { error: err.message || 'JSON inválido' }); }
     corpo = corpo && typeof corpo === 'object' && !Array.isArray(corpo) ? corpo : {};
+    if (corpo.acao === 'respostas_equipe') { // o conector busca respostas que a equipe escreveu na Central para encaminhar à vendedora (só com o token do conector)
+      if (origem !== 'ingest') return d.sendJson(res, 403, { error: 'ação permitida apenas ao conector' });
+      return d.sendJson(res, 200, { ok: true, avisos: await respostasEquipe(ctx).catch((e) => { console.error('Bot de WhatsApp: respostas da equipe:', e && e.message); return []; }) });
+    }
     if (corpo.acao === 'acompanhar') { // o conector pergunta, no fim do dia, o que avisar às vendedoras que pediram prioridade (só com o token do conector)
       if (origem !== 'ingest') return d.sendJson(res, 403, { error: 'ação permitida apenas ao conector' });
       return d.sendJson(res, 200, { ok: true, avisos: await acompanhar(ctx).catch((e) => { console.error('Bot de WhatsApp: acompanhamento:', e && e.message); return []; }) });
