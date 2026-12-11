@@ -99,10 +99,10 @@ async function aoReceber(lote) {
   for (const msg of lote.messages || []) {
     try {
       const k = msg && msg.key;
-      if (lote.type === 'append' && !(L.segundosDaMensagem(msg && msg.messageTimestamp) * 1000 > Date.now() - 6 * 3600e3)) continue; // histórico antigo sincronizado: nunca responde
+      if (lote.type === 'append' && !(L.segundosDaMensagem(msg && msg.messageTimestamp) * 1000 > Date.now() - 72 * 3600e3)) continue; // histórico antigo sincronizado: nunca responde
       if (k && k.fromMe && k.id && L.ehConversaIndividual(k.remoteJid)) { // fala do próprio número: se não foi o bot, é um humano da equipe na conversa
         const seg0 = L.segundosDaMensagem(msg.messageTimestamp), ms0 = seg0 ? seg0 * 1000 : Date.now();
-        if (!idsDoBot.has(k.id) && Date.now() - (enviandoPara.get(k.remoteJid) || 0) > 4000 && L.lerMensagem(msg.message) && Date.now() - ms0 < 3600e3) {
+        if (!idsDoBot.has(k.id) && Date.now() - (enviandoPara.get(k.remoteJid) || 0) > 4000 && L.lerMensagem(msg.message) && Date.now() - ms0 < 72 * 3600e3) {
           const tel0 = await telefoneDaMensagem(msg);
           if (tel0) await orq.humanoEntrou({ telefone: tel0, hora: ms0 });
         }
