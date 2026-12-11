@@ -46,10 +46,14 @@ function criarOrquestrador(d) {
     const falta = ultimoEnvio + L.intervaloEntreEnvios(d.rnd) - agora();
     if (falta > 0) await d.esperar(falta);
     await d.esperar(L.atrasoAntesDeResponder(d.rnd));
+    const cedeAoHumano = rotulo !== 'aviso interno' && pausado(contato); // um humano pode ter respondido enquanto o bot esperava: nunca falar por cima
+    const desiste = () => { log('info', 'Humano entrou na conversa com ***' + String(contato).slice(-4) + ' enquanto eu esperava: não envio (' + rotulo + ').'); return false; };
+    if (cedeAoHumano) return desiste();
     try {
       await d.presenca.digitando(jid);
       await d.esperar(L.atrasoDigitando(texto, d.rnd));
       await d.presenca.parou(jid);
+      if (rotulo !== 'aviso interno' && pausado(contato)) return desiste();
       await d.enviar(jid, texto);
     } catch (e) { log('erro', 'Falha ao enviar (' + rotulo + '): ' + (e && e.message)); return false; }
     ultimoEnvio = agora();

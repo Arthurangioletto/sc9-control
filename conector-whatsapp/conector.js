@@ -66,7 +66,7 @@ const sc9 = { ingest: chamarSc9, respondida: chamarSc9 };
 /* ---------- WhatsApp (Baileys) ---------- */
 let sock = null, parado = false, tentativas = 0, motivoParada = '', reiniciando = false;
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
-const idsDoBot = new Set(), enviandoPara = new Map();
+const idsDoBot = new Set(), enviandoPara = new Map(), telDoJid = new Map(); // telDoJid: jid -> telefone visto em mensagens de clientes (para reconhecer o humano quando o contato é LID sem mapeamento)
 const imagens = new Map(); // id da mensagem -> { mime, b64 }: só em memória (nunca vai para o disco) e só para quem pediu leitura de imagem (LER_IMAGENS=1)
 const LER_IMAGENS = env.LER_IMAGENS === '1', MAX_IMAGEM = 1.5 * 1024 * 1024;
 const orq = criarOrquestrador({
@@ -86,9 +86,9 @@ const orq = criarOrquestrador({
 });
 
 async function telefoneDaMensagem(msg) {
-  const direto = L.telefoneDaChave(msg.key);
-  if (direto) return direto;
-  const jid = msg.key && msg.key.remoteJid;
+  const direto = L.telefoneDaChave(msg.key), jid = msg.key && msg.key.remoteJid;
+  if (direto) { if (jid) { telDoJid.set(jid, direto); if (telDoJid.size > 2000) telDoJid.delete(telDoJid.keys().next().value); } return direto; }
+  if (jid && telDoJid.has(jid)) return telDoJid.get(jid);
   if (jid && /@lid$/.test(jid) && sock && sock.signalRepository && sock.signalRepository.lidMapping) { // contato "LID": tenta descobrir o telefone no mapa do Baileys
     try { return L.telefoneDoJid(await sock.signalRepository.lidMapping.getPNForLID(jid)); } catch { return ''; }
   }
@@ -102,7 +102,7 @@ async function aoReceber(lote) {
       if (lote.type === 'append' && !(L.segundosDaMensagem(msg && msg.messageTimestamp) * 1000 > Date.now() - 6 * 3600e3)) continue; // histórico antigo sincronizado: nunca responde
       if (k && k.fromMe && k.id && L.ehConversaIndividual(k.remoteJid)) { // fala do próprio número: se não foi o bot, é um humano da equipe na conversa
         const seg0 = L.segundosDaMensagem(msg.messageTimestamp), ms0 = seg0 ? seg0 * 1000 : Date.now();
-        if (!idsDoBot.has(k.id) && Date.now() - (enviandoPara.get(k.remoteJid) || 0) > 30000 && L.lerMensagem(msg.message) && Date.now() - ms0 < 3600e3) {
+        if (!idsDoBot.has(k.id) && Date.now() - (enviandoPara.get(k.remoteJid) || 0) > 4000 && L.lerMensagem(msg.message) && Date.now() - ms0 < 3600e3) {
           const tel0 = await telefoneDaMensagem(msg);
           if (tel0) await orq.humanoEntrou({ telefone: tel0, hora: ms0 });
         }

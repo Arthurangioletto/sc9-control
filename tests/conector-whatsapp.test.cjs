@@ -106,7 +106,7 @@ function montar(opc = {}) {
   const cfg = Object.assign({ modo: 'responde', horario: H, limites: Object.assign({}, L.LIMITES_PADRAO), ausenciaAtiva: true, ausenciaTexto: L.TEXTO_AUSENCIA_PADRAO, ausenciaParaTodos: false, responderDesconhecidos: false }, opc.cfg || {});
   const o = criarOrquestrador({
     cfg, agora: () => mundo.t, rnd: () => 0.5, log: (n, t) => mundo.logs.push(n + ': ' + t),
-    esperar: async (ms) => { mundo.t += ms; },
+    esperar: async (ms) => { mundo.t += ms; if (mundo.aoEsperar) { const f = mundo.aoEsperar; mundo.aoEsperar = null; await f(); } },
     armazem: { ler: async (n) => (memoria.has(n) ? JSON.parse(memoria.get(n)) : null), gravar: async (n, v) => { memoria.set(n, JSON.stringify(v)); } },
     sc9: { ingest: async (c) => { mundo.chamadas.push(c); if (c.acao === 'respondida') return { ok: true, status: 200, dados: { ok: true } }; return mundo.ingest(c); }, respondida: async (c) => { mundo.chamadas.push(c); return { ok: true, status: 200, dados: { ok: true } }; } },
     enviar: async (jid, texto) => { mundo.enviados.push({ jid, texto, em: mundo.t }); },
@@ -266,4 +266,12 @@ test('avisos internos saem mesmo com humano na conversa (o servidor já marcou c
   await a.o.receber(a.msg('hp1'));
   assert.equal(a.mundo.enviados.length, 1, 'só o aviso interno; a vendedora não recebe resposta do bot');
   assert.equal(a.mundo.enviados[0].jid, '5511966119549@s.whatsapp.net');
+});
+
+test('humano responde enquanto o bot espera para enviar: o bot desiste e não fala por cima', async () => {
+  const b = montar(); b.mundo.enviados.length = 0;
+  b.mundo.aoEsperar = async () => { await b.o.humanoEntrou({ telefone: '5511900000001', hora: b.mundo.t }); };
+  await b.o.receber(b.msg('hx1'));
+  assert.equal(b.mundo.enviados.length, 0, 'nada enviado');
+  assert.ok(b.mundo.logs.some((l) => /enquanto eu esperava/.test(l)));
 });
