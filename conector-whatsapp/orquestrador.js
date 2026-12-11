@@ -181,8 +181,7 @@ function criarOrquestrador(d) {
      'acompanhar' = o pedido em que ela pediu prioridade mudou de etapa; 'respostas_equipe' = a logística respondeu algo na Central. */
   const adiados = { acompanhar: [], respostas_equipe: [] }; // avisos que esperam o humano sair da conversa (só em memória)
   async function avisosProativos(acao, rotulo) {
-    const t = L.partesSP(agora()), min = t.hh * 60 + t.mm;
-    if (min < 480 || min > 1085) return 0;
+    if (!L.aberto(agora(), cfg.horario)) return 0; // só em dia útil e dentro do horário de atendimento (nunca fim de semana, feriado ou fora do expediente)
     return serial(async () => {
       let r; try { r = await d.sc9.ingest({ acao }); } catch (e) { log('aviso', rotulo + ': SC9 inacessível (' + (e && e.message) + ').'); return 0; }
       const novos = r && r.ok && r.dados && Array.isArray(r.dados.avisos) ? r.dados.avisos.slice(0, 20) : [];
