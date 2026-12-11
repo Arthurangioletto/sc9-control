@@ -241,7 +241,7 @@ test('resposta automática OPCIONAL (BOT_WHATSAPP_RESPONDE=1): envio pela Cloud 
   delete process.env.BOT_WHATSAPP_RESPONDE;
 });
 
-test('urgência e cobrança sem número: item urgente na Central, nota URGENTE no pedido fixado e "Conseguiu??" volta ao último pedido', async () => {
+test('urgência e cobrança sem número: item urgente na Central, nota PRIORIDADE no pedido fixado e "Conseguiu??" volta ao último pedido', async () => {
   process.env.BOT_WHATSAPP_RESPONDE = '1'; saidas.length = 0;
   await msg(TEL_ANA, 'Bom dia, PV_400013 pode sair hoje? pedido urgente'); await new Promise((r) => setTimeout(r, 200));
   assert.equal(saidas.length, 1);
@@ -249,7 +249,7 @@ test('urgência e cobrança sem número: item urgente na Central, nota URGENTE n
   assert.match(t1, /^(Bom dia|Boa tarde|Boa noite)!\n\n\*Pedido 400013\*/);
   assert.match(t1, /Entendi a urgência: vou pedir prioridade\./); assert.ok(!/atras|prazo/i.test(t1));
   const it = (await todasZap()).find((l) => l.pedido === '400013'); assert.ok(it); assert.equal(it.prioridade, 'urgente'); assert.match(it.texto, /urgente/); assert.ok(it.zap.int.includes('urgente'));
-  assert.match((await fixados()).find((x) => x.pedido === '400013').nota, /URGENTE/);
+  assert.match((await fixados()).find((x) => x.pedido === '400013').nota, /PRIORIDADE/);
   // cobrança sem número: usa o último pedido consultado e avisa isso
   saidas.length = 0;
   await msg(TEL_ANA, 'Conseguiu??'); await new Promise((r) => setTimeout(r, 200));
@@ -435,6 +435,8 @@ test('/ingest: retirada e emergência — aviso ao telefone do Retira (uma vez),
   r = await ing('preciso do pedido 400016 como emergência');
   assert.match(r.respostaSugerida, /Iremos fazer uma análise se o pedido pode ser como emergência, mas já estamos pedindo uma prioridade\./);
   assert.match((await fixados()).find((x) => x.pedido === '400016').nota, /EMERGÊNCIA\? · Solicitado por/);
+  r = await ing('o pedido 400008 está em carência, preciso dele logo');
+  assert.match((await fixados()).find((x) => x.pedido === '400008').nota, /^CARÊNCIA\? · Solicitado por/);
   delete process.env.BOT_RETIRA_TELEFONE; delete process.env.BOT_EXPEDICAO_TELEFONE;
 });
 

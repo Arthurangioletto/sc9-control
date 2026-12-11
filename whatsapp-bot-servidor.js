@@ -425,6 +425,8 @@ module.exports = function criar(d) {
       const dia = fixar || gravarLog ? B.normalizarDia(await d.objLoadParaGravar(arquivoDoDia(hoje)), hoje) : await diaLer(hoje);
       if (real && chaveMsg && await idJaGravado(dia, chaveMsg, hoje, agora)) return 'duplicada';
       if (candidatos.length) {
+        const rotuloNota = intencoes.includes('cancelar') ? 'CANCELAR · ' : intencoes.includes('emergencia') ? (intencoes.includes('carencia') ? (/emerg[eê]nc/i.test(textoMsg) ? 'EMERGÊNCIA/CARÊNCIA? · ' : 'CARÊNCIA? · ') : 'EMERGÊNCIA? · ') : intencoes.includes('entrada') ? 'ENTRADA · ' : intencoes.includes('retirada') ? 'RETIRADA · ' : intencoes.includes('urgente') ? 'PRIORIDADE · ' : '';
+        const destaque = /^(CANCELAR|EMERGÊNCIA|CARÊNCIA|PRIORIDADE)/.test(rotuloNota), baseRotulo = rotuloNota.replace(/[?· ]+$/, ''); // no painel Fixados estes piscam
         const decidir = async (itens) => {
           let atuais = itens, mudou = false, diaTemp = dia;
           for (const x of candidatos) {
@@ -432,15 +434,15 @@ module.exports = function criar(d) {
             const alvo = decisoes.find((y) => y.pedido === x.pedido);
             alvo.fixacao = dec.motivo;
             if (!dec.fixa) { // já fixado (por ela mesma, por outra pessoa ou ontem): se agora é cancelamento, a observação do pedido passa a dizer isso
-              if (fixar && intencoes.includes('cancelar') && ['ja_fixado', 'ja_hoje'].includes(dec.motivo)) {
-                const marcado = atuais.map((i) => (i.pedido === x.pedido && !/CANCELAR/.test(i.nota || '') ? Object.assign({}, i, { nota: ('CANCELAR · Solicitado por ' + v.nome + ' via WhatsApp' + (i.nota ? ' · ' + i.nota : '')).slice(0, 120) }) : i));
+              if (fixar && destaque && ['ja_fixado', 'ja_hoje'].includes(dec.motivo)) { // já estava fixado: a observação passa a dizer o que ela pediu agora (cancelamento vence os demais)
+                const marcado = atuais.map((i) => (i.pedido === x.pedido && !/CANCELAR/.test(i.nota || '') && !(i.nota || '').includes(baseRotulo) ? Object.assign({}, i, { nota: (rotuloNota + 'Solicitado por ' + v.nome + ' via WhatsApp' + (i.nota ? ' · ' + i.nota : '')).slice(0, 120) }) : i));
                 if (marcado.some((i, n) => i !== atuais[n])) { atuais = marcado; mudou = true; }
               }
               continue;
             }
             fixaria.push(x.pedido);
             if (!fixar) { atuais = atuais.concat([{ pedido: x.pedido }]); diaTemp = Object.assign({}, diaTemp, { fixacoes: diaTemp.fixacoes.concat([{ vid: v.id, pedido: x.pedido }]) }); continue; } // simulação: conta como se tivesse fixado (limite do dia e repetidos na mesma mensagem)
-            const res = Fixados.fixarDeOrigem(atuais, { pedido: x.pedido, nota: (x.resumo.encontrado ? '' : 'NÃO ACHADO NO SC9 · ') + (intencoes.includes('cancelar') ? 'CANCELAR · ' : intencoes.includes('emergencia') ? 'EMERGÊNCIA? · ' : intencoes.includes('entrada') ? 'ENTRADA · ' : intencoes.includes('retirada') ? 'RETIRADA · ' : intencoes.includes('urgente') ? 'URGENTE · ' : '') + 'Solicitado por ' + v.nome + ' via WhatsApp', por: 'WhatsApp · ' + v.nome, origem: 'whatsapp', vid: v.id }, agora, B.MAX_FIXADOS_BOT);
+            const res = Fixados.fixarDeOrigem(atuais, { pedido: x.pedido, nota: (x.resumo.encontrado ? '' : 'NÃO ACHADO NO SC9 · ') + rotuloNota + 'Solicitado por ' + v.nome + ' via WhatsApp', por: 'WhatsApp · ' + v.nome, origem: 'whatsapp', vid: v.id }, agora, B.MAX_FIXADOS_BOT);
             if (res.fixou) { atuais = res.itens; mudou = true; fixados.push(x.pedido); diaTemp = Object.assign({}, diaTemp, { fixacoes: diaTemp.fixacoes.concat([{ vid: v.id, pedido: x.pedido }]) }); } else alvo.fixacao = res.motivo === 'lista_cheia' ? 'lista_cheia' : 'ja_fixado';
           }
           return { itens: atuais, mudou };

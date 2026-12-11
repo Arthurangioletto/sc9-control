@@ -335,7 +335,7 @@ const mesmaVendedora = (a, b) => (a.conta ? a.conta === b.conta : !b.conta && a.
 
 // Itens que vieram do WhatsApp (origem 'whatsapp'): { tel (MASCARADO), hora (da mensagem), fonte, simulacao, tipoMsg ('pedidos'|'midia'), fx (pedido -> o que o bot fez), repeticoes }.
 // Nunca guarda o telefone inteiro nem o texto da mensagem: só os números de pedido citados (em pedidos[]).
-const INT_ZAP = ['urgente', 'rastreio', 'cobranca', 'endereco', 'cancelar', 'estoque', 'substituto', 'retirada', 'emergencia', 'entrada'];
+const INT_ZAP = ['urgente', 'rastreio', 'cobranca', 'endereco', 'cancelar', 'estoque', 'substituto', 'retirada', 'emergencia', 'carencia', 'entrada'];
 const ENC_ZAP = ['retira', 'expedicao']; // para quem o bot avisou por WhatsApp (Retira e Expedição)
 const FX = ['fixou', 'ja_fixado', 'ja_hoje', 'limite', 'lista_cheia', 'falha', 'nenhuma', 'concluido', 'nao_encontrado'];
 function zapDaLinha(z) {
@@ -472,7 +472,7 @@ function criarDoWhatsapp(linhas, corpo, now, quando) {
   if (!zap.simulacao && linhas.filter((l) => mesma(l) && Date.parse(l.criadoEm) >= desde).length >= LIMITE_WHATSAPP_POR_DIA) return { linhas, erro: 'Limite diário de itens do WhatsApp atingido para esta vendedora.', limite: true };
   if (linhas.length >= MAX_LINHAS) return { linhas, erro: 'A lista de solicitações está cheia no momento.' };
   const pedidos = lista.map((p) => ({ pedido: p, etapa: ETAPAS.includes((info.get(p) || {}).etapa) ? info.get(p).etapa : '', naoAchado: Boolean((info.get(p) || {}).naoAchado), concluido: false, concluidoEm: '', concluidoPor: '' }));
-  const ASSUNTO = { urgente: 'urgente', rastreio: 'rastreio', endereco: 'troca de endereço', retirada: 'cliente vai retirar', emergencia: 'pedido de emergência', entrada: 'entrada de peça', cancelar: 'cancelamento', estoque: 'estoque/transferência', substituto: 'pedido errado/substituto' };
+  const ASSUNTO = { urgente: 'urgente', rastreio: 'rastreio', endereco: 'troca de endereço', retirada: 'cliente vai retirar', emergencia: 'pedido de emergência', carencia: 'pedido de carência', entrada: 'entrada de peça', cancelar: 'cancelamento', estoque: 'estoque/transferência', substituto: 'pedido errado/substituto' };
   const assuntos = zap.int.filter((k) => ASSUNTO[k]).map((k) => ASSUNTO[k]);
   const tm = zap.alerta ? texto(corpo.textoMsg, 300) : '';
   const resumo = zap.alerta ? (zap.alerta === 'entrada' ? 'ALERTA · pedido de entrada de peça' : 'ALERTA · o bot não soube responder') + (lista.length ? ' (pedido ' + lista.join(', ') + ')' : '') + (tm ? ': "' + tm + '"' : '') + '. Responder a vendedora pelo WhatsApp.' : zap.tipoMsg === 'midia' ? 'Mensagem de mídia (áudio, imagem ou outro formato) recebida pelo WhatsApp; o conteúdo não é lido. Responder pedindo o número do pedido por escrito.' : 'Consulta pelo WhatsApp sobre o(s) pedido(s) ' + lista.join(', ') + (assuntos.length ? ' (' + assuntos.join(', ') + ')' : '') + '.';
