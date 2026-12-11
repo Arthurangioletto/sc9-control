@@ -275,6 +275,10 @@ function perguntaSemPedido(intencoes, ignorados) {
   if (ignorados > 0) return TEXTOS.numeroDuvida;
   return '';
 }
+/* Aviso temporário da logística, anexado às respostas de abastecimento/transferência. Vale até o fim de segunda 14/12/2026 (18:00, Brasília); depois some sozinho. */
+const AVISO_TRANSFERENCIA = 'Aviso: a transferência do armazém 02 para o 01 está interrompida e as peças estão indo para o Tamboré. Na segunda-feira os itens já estarão no Tamboré 01, e aí vocês poderão tirar os pedidos.';
+const AVISO_TRANSFERENCIA_ATE = Date.parse('2026-12-14T18:00:00-03:00');
+const comAvisoTransferencia = (texto, agora) => (texto && (agora || Date.now()) < AVISO_TRANSFERENCIA_ATE ? texto + '\n\n' + AVISO_TRANSFERENCIA : texto);
 const textoLimiteDia = () => 'Já recebi vários pedidos seus hoje; a equipe vai olhar este junto com os demais.';
 const textoListaCheia = 'A equipe vai olhar este pedido junto com os demais.';
 
@@ -596,6 +600,7 @@ function registrarInteracao(diaAntigo, { em, vid, quem, telefone, tipo, pedidos,
 }
 
 module.exports = {
+  comAvisoTransferencia, AVISO_TRANSFERENCIA,
   etapaDoPedido, textoAvisoEtapa,
   temProdutoEQuantidade,
   agradecer, textoMenu, MENU_PERGUNTAS, MENU_INTENCOES, opcaoDoMenu,

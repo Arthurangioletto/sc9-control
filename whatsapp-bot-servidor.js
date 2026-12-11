@@ -315,7 +315,7 @@ module.exports = function criar(d) {
       if (pedidos.length && (intencoes.includes('estoque') || (mp && mp.estado === 'opcao' && mp.opcao === 5)) && !/(?:\bpedidos?|\bped\b|\bpdd|\bpv)(?![a-z])/i.test(textoMsg)) pedidos = [];
       if (real && pedidos.length && confirmacoes.has(chave)) { confirmacoes.delete(chave); await confirmacoesGravar(chave, null); } // mandou o número: a pergunta pendente perde o sentido
       let menuResp = '', mostrarMenu = false, outrosSemPedido = '';
-      if (mp && !pedidos.length && nOpcao) { menuResp = B.MENU_PERGUNTAS[nOpcao]; await menuGravar(chaveMenu, { kind: 'menu', estado: 'opcao', opcao: nOpcao, em: agora }); } // escolheu uma opção: o bot pergunta só o que falta
+      if (mp && !pedidos.length && nOpcao) { menuResp = nOpcao === 5 ? B.comAvisoTransferencia(B.MENU_PERGUNTAS[nOpcao], agora) : B.MENU_PERGUNTAS[nOpcao]; await menuGravar(chaveMenu, { kind: 'menu', estado: 'opcao', opcao: nOpcao, em: agora }); } // escolheu uma opção: o bot pergunta só o que falta
       else if (mp && pedidos.length) { // mandou o pedido: vale a opção escolhida (prioridade, retirada, cancelamento, troca de peça, outros)
         if (mp.estado === 'opcao') { intencoes = [...new Set(intencoes.concat(B.MENU_INTENCOES[mp.opcao] || []))]; menuOutros = mp.opcao >= 5; }
         await menuGravar(chaveMenu, null);
@@ -323,7 +323,7 @@ module.exports = function criar(d) {
         const junto = (mp.texto ? mp.texto + ' | ' : '') + textoMsg;
         if (mp.opcao === 5 && !mp.perguntou && !B.temProdutoEQuantidade(junto)) { // só o código do produto: pergunta a quantidade UMA vez e guarda o que ela já disse
           menuResp = B.TEXTOS.transfFalta; await menuGravar(chaveMenu, { kind: 'menu', estado: 'opcao', opcao: 5, perguntou: true, texto: B.limparTexto(junto, 200), em: agora });
-        } else { outrosSemPedido = mp.opcao === 6 ? B.TEXTOS.outrosAnotado : mp.opcao === 7 ? B.TEXTOS.sugestaoAnotada : B.TEXTOS.transfAnotada; textoEquipe = (mp.opcao === 7 ? 'SUGESTÃO: ' : mp.opcao === 5 ? 'ABASTECIMENTO: ' : '') + junto; await menuGravar(chaveMenu, null); }
+        } else { outrosSemPedido = mp.opcao === 6 ? B.TEXTOS.outrosAnotado : mp.opcao === 7 ? B.TEXTOS.sugestaoAnotada : B.comAvisoTransferencia(B.TEXTOS.transfAnotada, agora); textoEquipe = (mp.opcao === 7 ? 'SUGESTÃO: ' : mp.opcao === 5 ? 'ABASTECIMENTO: ' : '') + junto; await menuGravar(chaveMenu, null); }
       }
       if (real && !pedidos.length) { // resposta ("sim", "isso mesmo", "não é esse") à pergunta "é sobre o pedido X?": sempre tem retorno
         const sn = B.respostaConfirmacao(textoMsg);
@@ -358,7 +358,7 @@ module.exports = function criar(d) {
         else if (classe === 'saudacao') { if (real && mp) resposta = B.TEXTOS.saudacaoCurta; else { resposta = B.textoMenu(B.saudacaoDaMensagem(textoMsg, agora)); mostrarMenu = true; } } // o menu aparece no máximo 1 vez a cada 30 minutos por pessoa
         else if (intencoes.includes('entrada')) { resposta = B.TEXTOS.entradaAnotada; alertar = 'entrada'; }
         else if (!prim && ['documento', 'humano', 'itens'].some((k) => intencoes.includes(k))) { resposta = B.TEXTOS.passeiEquipe; alertar = 'duvida'; } // nota, boleto, "me liga", mudança de itens: a equipe lê e responde
-        else if (!prim && intencoes.includes('estoque') && B.temProdutoEQuantidade(textoMsg)) { resposta = B.TEXTOS.transfAnotada; alertar = 'duvida'; } // ela já disse produto, quantidade e filial: não pergunta de novo
+        else if (!prim && intencoes.includes('estoque') && B.temProdutoEQuantidade(textoMsg)) { resposta = B.comAvisoTransferencia(B.TEXTOS.transfAnotada, agora); alertar = 'duvida'; } // ela já disse produto, quantidade e filial: não pergunta de novo
         else {
           resposta = B.perguntaSemPedido(intencoes, x.ignorados) || (!intencoes.length && palavras > 3 ? (alertar = 'duvida', B.TEXTOS.duvidaEquipe) : null);
           if (!resposta) { if (real && mp) resposta = palavras <= 3 ? B.TEXTOS.semNumeroGenerica : B.TEXTOS.semPedido; else { resposta = B.textoMenu(''); mostrarMenu = true; } }
