@@ -291,3 +291,12 @@ test('mensagem da véspera: guardada fora do horário, respondida na abertura co
   assert.equal(b3.mundo.enviados.length, antes3, 'humano já respondeu à noite: bot não repete');
   assert.ok(b3.mundo.logs.some((l) => /já foi respondida por um humano/.test(l)));
 });
+
+test('avisos proativos (etapa do pedido, resposta da equipe) só em dia útil e dentro do horário: sábado não sai nada; segunda sai', async () => {
+  const aviso = { tel: '+5511900000001', texto: 'Oi, Vera! Boa notícia: o pedido 400001 já foi despachado.' };
+  const mk = (inicio) => montar({ inicio, ingest: async (c) => (c.acao === 'acompanhar' ? { ok: true, status: 200, dados: { ok: true, avisos: [aviso] } } : { ok: true, status: 200, dados: { autorizada: true, duplicada: false, respostaSugerida: 'Oi!' } }) });
+  const sab = mk(em('2026-12-12', 10, 0)); await sab.o.receber(sab.msg('p0')); sab.mundo.enviados.length = 0; await sab.o.acompanhar();
+  assert.equal(sab.mundo.enviados.length, 0, 'sábado: nenhum aviso proativo');
+  const seg = mk(em('2026-12-14', 10, 0)); await seg.o.receber(seg.msg('p1')); seg.mundo.enviados.length = 0; await seg.o.acompanhar();
+  assert.equal(seg.mundo.enviados.length, 1); assert.match(seg.mundo.enviados[0].texto, /já foi despachado/);
+});

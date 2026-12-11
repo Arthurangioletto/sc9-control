@@ -15,7 +15,8 @@ const OBJ_FIXADOS = 'pedidos-fixados.json';
 const OBJ_CONFIRMACOES = 'whatsapp-bot-confirmacoes.json';
 const OBJ_SUGESTOES = 'whatsapp-bot-sugestoes.json'; // sem telefone nem nome: só trechos de mensagens que o bot não entendeu, contagem por assunto e as regras aprovadas pelo administrador
 const OBJ_REVER = 'whatsapp-bot-reverificar.json'; // pedidos que ainda não estavam no SC9 quando a vendedora pediu retirada/cobrou: conferidos de novo durante o dia para avisar o Retira/Expedição (só os do dia; sem telefone)
-const OBJ_ACOMP = 'whatsapp-bot-acompanhamento.json'; // pedidos com prioridade pedida pelo WhatsApp, conferidos no fim do dia (só os do dia; telefone completo, apagado à noite)
+const OBJ_ACOMP = 'whatsapp-bot-acompanhamento.json'; // pedidos com prioridade pedida pelo WhatsApp: a vendedora é avisada a cada etapa até o DESPACHO, mesmo que passe da data prevista (guarda por até 15 dias; telefone completo, apagado ao despachar)
+const ACOMP_DIAS_MAX = 15;
 const OBJ_RESP = 'whatsapp-bot-respostas.json'; // itens da Central que a equipe responde à mão (abastecimento, sugestão, dúvida): guarda o telefone para encaminhar a resposta (expira em 3 dias)
 const VALIDADE_CONFIRMACAO_MS = 30 * 60e3;
 const arquivoDoDia = (dia) => 'whatsapp-bot-' + dia + '.json';
@@ -127,10 +128,11 @@ module.exports = function criar(d) {
     sugSujo = true; await sugGravar(false);
   };
   /* ---------- acompanhamento: avisa a vendedora a cada passo do pedido (separado, conferido, na expedição, despachado) ---------- */
+  const acompManter = (itens, hoje, agora) => itens.filter((x) => x && (x.dia === hoje || (!x.avisado && agora - Date.parse(x.dia + 'T12:00:00-03:00') < ACOMP_DIAS_MAX * 864e5))); // pendente continua até despachar; o que já foi avisado só fica no dia
   const acompGravar = async (tel, pedidos, nome, agora, etapas) => {
     try {
       await d.comFila('whatsapp-bot-acomp', async () => {
-        const hoje = B.diaSP(agora), atual = (await d.objLoadParaGravar(OBJ_ACOMP)) || {}, itens = (atual.itens || []).filter((x) => x && x.dia === hoje);
+        const hoje = B.diaSP(agora), atual = (await d.objLoadParaGravar(OBJ_ACOMP)) || {}, itens = acompManter(atual.itens || [], hoje, agora);
         for (const p of pedidos) if (!itens.some((x) => x.tel === tel && x.pedido === p)) itens.push({ dia: hoje, tel, pedido: p, nome: String(nome || '').slice(0, 60), avisado: false, etapa: Number.isInteger(etapas && etapas[p]) ? etapas[p] : undefined });
         await d.objSave(OBJ_ACOMP, { itens: itens.slice(-300) });
       });
@@ -142,7 +144,7 @@ module.exports = function criar(d) {
     const agora = agoraMs(), hoje = B.diaSP(agora), hm = new Intl.DateTimeFormat('en-GB', { timeZone: B.FUSO, hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(agora)).split(':'), min = Number(hm[0]) * 60 + Number(hm[1]);
     if (min < 480 || min > 1080) return [];
     return d.comFila('whatsapp-bot-acomp', async () => {
-      const atual = (await d.objLoadParaGravar(OBJ_ACOMP)) || {}, itens = (atual.itens || []).filter((x) => x && x.dia === hoje), pend = itens.filter((x) => !x.avisado);
+      const atual = (await d.objLoadParaGravar(OBJ_ACOMP)) || {}, itens = acompManter(atual.itens || [], hoje, agora), pend = itens.filter((x) => !x.avisado);
       if (!pend.length) { if ((atual.itens || []).length !== itens.length) await d.objSave(OBJ_ACOMP, { itens }); return []; } // também apaga os telefones de dias anteriores
       const ocorr = await Promise.resolve(ctx.ocorrencias()).catch(() => []), por = new Map();
       for (const x of pend) {
