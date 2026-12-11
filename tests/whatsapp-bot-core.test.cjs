@@ -402,3 +402,9 @@ test('abastecimento: produto + quantidade bastam; etapa do pedido e aviso de boa
   const t = B.textoAvisoEtapa('Maria Silva', { 2: ['10'], 4: ['11', '12'] });
   assert.match(t, /^Oi, Maria! Boa notícia: o pedido 10 já foi conferido e os pedidos 11 e 12 já foram despachados\.$/); assert.doesNotMatch(t, /atras|hoje/i);
 });
+
+test('aviso temporário da transferência 02→01 só até segunda 14/12 às 18:00', () => {
+  const antes = Date.parse('2026-12-11T10:40:00-03:00'), depois = Date.parse('2026-12-14T18:01:00-03:00');
+  assert.match(B.comAvisoTransferencia('Anotei.', antes), /^Anotei\.\n\nAviso: a transferência do armazém 02 para o 01 está interrompida.*Tamboré 01/s);
+  assert.equal(B.comAvisoTransferencia('Anotei.', depois), 'Anotei.'); assert.equal(B.comAvisoTransferencia('', antes), '');
+});
