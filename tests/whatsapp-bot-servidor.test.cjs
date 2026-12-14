@@ -163,7 +163,7 @@ test('a caixa na Central: resposta sugerida com a situação atual, sem nomes de
   const d = await lista(); const it = d.ativos.find((l) => l.origem === 'whatsapp' && l.pedido === '400002');
   assert.ok(it, 'item com vários pedidos'); assert.equal(it.pedidos.length, 5);
   const t = it.respostaSugerida;
-  semNomes(t); assert.match(t, /\*Pedido 400002\*\n(?:[^\n]*→[^\n]*\n)?Saiu em \d\d\/\d\d/); assert.ok(!/atras|prazo|venc/i.test(t), 'a vendedora não recebe a palavra atraso');
+  semNomes(t); assert.match(t, /\*Pedido 400002\*\n(?:[^\n]*→[^\n]*\n)?(?:Saiu em|Já está liberado para o cliente retirar, liberado desde) \d\d\/\d\d/); assert.ok(!/atras|prazo|venc/i.test(t), 'a vendedora não recebe a palavra atraso');
   assert.match(t, /\*Pedido 400003\*\n(?:[^\n]*→[^\n]*\n)?[\s\S]*vou pedir prioridade\./);
   assert.equal(it.prioridade, 'alta', 'pedido que não desceu: item da Central já nasce como prioridade');
   assert.match(t, /\*Pedido 400004\*[\s\S]*ainda não desceu para a expedição/); assert.ok(!/\*Pedido 400004\*[^*]*pronto/i.test(t), '"só a saída prova": nota emitida sem saída não é "pronto"');
@@ -487,7 +487,7 @@ test('menu de opções: "oi" mostra o menu (1 vez a cada 30 min), a opção pede
   r = await ing('menu-2', 'oi'); assert.ok(!/1 – Ver o status/.test(r.respostaSugerida), 'não repete o menu em 30 minutos');
   r = await ing('menu-3', '6'); assert.match(r.respostaSugerida, /Pode me contar o que você precisa\?.*analisar e já peço prioridade/);
   r = await ing('menu-4', 'o cliente quer trocar a cor do implante e não sei com quem falar');
-  assert.match(r.respostaSugerida, /Anotei e já passei para a equipe: vai ser analisado e já estou pedindo prioridade/);
+  assert.match(r.respostaSugerida, /Anotei e já passei para a equipe; eles te respondem em breve/);
   let it = (await todasZap()).find((l) => l.zap.alerta === 'duvida' && /trocar a cor do implante/.test(l.texto || '')); assert.ok(it, 'a equipe lê o texto do "Outros"'); assert.equal(it.prioridade, 'urgente');
   r = await ing('menu-5', 'menu'); assert.match(r.respostaSugerida, /1 – Ver o status/);
   r = await ing('menu-6', '2'); assert.match(r.respostaSugerida, /Posso pedir prioridade, sim\. Qual é o número do pedido\?/);
