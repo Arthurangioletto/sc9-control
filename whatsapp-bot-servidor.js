@@ -316,7 +316,7 @@ module.exports = function criar(d) {
       // transferência / estoque: o número é do PRODUTO, não de um pedido, a menos que ela escreva "pedido"
       if (pedidos.length && (intencoes.includes('estoque') || (mp && mp.estado === 'opcao' && mp.opcao === 5)) && !/(?:\bpedidos?|\bped\b|\bpdd|\bpv)(?![a-z])/i.test(textoMsg)) pedidos = [];
       if (real && pedidos.length && confirmacoes.has(chave)) { confirmacoes.delete(chave); await confirmacoesGravar(chave, null); } // mandou o número: a pergunta pendente perde o sentido
-      let menuResp = '', mostrarMenu = false, outrosSemPedido = '';
+      let menuResp = '', mostrarMenu = false, outrosSemPedido = '', simNaoSolto = false;
       if (mp && !pedidos.length && nOpcao) { menuResp = nOpcao === 5 ? B.comAvisoTransferencia(B.MENU_PERGUNTAS[nOpcao], agora) : B.MENU_PERGUNTAS[nOpcao]; await menuGravar(chaveMenu, { kind: 'menu', estado: 'opcao', opcao: nOpcao, em: agora }); } // escolheu uma opção: o bot pergunta só o que falta
       else if (mp && pedidos.length) { // mandou o pedido: vale a opção escolhida (prioridade, retirada, cancelamento, troca de peça, outros)
         if (mp.estado === 'opcao') { intencoes = [...new Set(intencoes.concat(B.MENU_INTENCOES[mp.opcao] || []))]; menuOutros = mp.opcao >= 5; }
@@ -332,6 +332,7 @@ module.exports = function criar(d) {
         const pend = sn ? await confirmacaoPendente(chave, agora) : null;
         if (pend && sn === 'sim') { pedidos = pend.pedidos.slice(0, B.MAX_PEDIDOS); intencoes = pend.intencoes.slice(); confirmouPedido = true; }
         else if (pend && sn === 'nao') negouPedido = true;
+        if (!pend && sn && !intencoes.length) simNaoSolto = true; // "sim, é esse" / "não, é outro" sem pergunta pendente: não devolve o menu
         if (pend) { confirmacoes.delete(chave); await confirmacoesGravar(chave, null); }
       }
       const leitura = ['cobranca', 'rastreio', 'urgente'].some((k) => intencoes.includes(k)), estoqueLongo = intencoes.includes('estoque') && B.temProdutoEQuantidade(textoMsg), alteracao = ['endereco', 'cancelar', 'estoque', 'substituto', 'retirada', 'emergencia', 'entrada'].some((k) => intencoes.includes(k) && !(k === 'estoque' && estoqueLongo)); // transferência com produto e quantidade na própria frase não é sobre um pedido
@@ -354,7 +355,8 @@ module.exports = function criar(d) {
         if (menuResp) { tipo = 'sem_pedido'; resposta = menuResp; }
         else if (outrosSemPedido) { tipo = 'sem_pedido'; resposta = outrosSemPedido; alertar = 'duvida'; }
         else if (confirmar) resposta = confirmar;
-        else if (classe === 'ciente') resposta = '';
+        else if (classe === 'ciente' || simNaoSolto) resposta = '';
+        else if (/^\s*sugest[aã]o\s*[:\-–]/i.test(textoMsg)) { resposta = B.TEXTOS.sugestaoAnotada; textoEquipe = 'SUGESTÃO: ' + textoMsg; alertar = 'duvida'; }
         else if (classe === 'agradecimento') resposta = real && jaAvisou('obrigado|' + chave, agora, 30 * 60e3) ? '' : B.agradecer(msg.id || textoMsg);
         else if (classe === 'bem') resposta = B.TEXTOS.bem;
         else if (classe === 'saudacao') { if (real && mp) resposta = B.TEXTOS.saudacaoCurta; else { resposta = B.textoMenu(B.saudacaoDaMensagem(textoMsg, agora)); mostrarMenu = true; } } // o menu aparece no máximo 1 vez a cada 30 minutos por pessoa
@@ -362,7 +364,7 @@ module.exports = function criar(d) {
         else if (!prim && ['documento', 'humano', 'itens'].some((k) => intencoes.includes(k))) { resposta = B.TEXTOS.passeiEquipe; alertar = 'duvida'; } // nota, boleto, "me liga", mudança de itens: a equipe lê e responde
         else if (!prim && intencoes.includes('estoque') && B.temProdutoEQuantidade(textoMsg)) { resposta = B.comAvisoTransferencia(B.TEXTOS.transfAnotada, agora); alertar = 'duvida'; } // ela já disse produto, quantidade e filial: não pergunta de novo
         else {
-          resposta = B.perguntaSemPedido(intencoes, x.ignorados) || (!intencoes.length && palavras > 3 ? (alertar = 'duvida', B.TEXTOS.duvidaEquipe) : null);
+          resposta = B.perguntaSemPedido(intencoes, x.ignorados) || (!intencoes.length && (palavras > 3 || (palavras >= 2 && /\?/.test(textoMsg))) ? (alertar = 'duvida', B.TEXTOS.duvidaEquipe) : null);
           if (!resposta) { if (real && mp) resposta = palavras <= 3 ? B.TEXTOS.semNumeroGenerica : B.TEXTOS.semPedido; else { resposta = B.textoMenu(''); mostrarMenu = true; } }
         }
         if (mostrarMenu && real) await menuGravar(chaveMenu, { kind: 'menu', estado: 'escolher', em: agora });
@@ -462,7 +464,8 @@ module.exports = function criar(d) {
       const fx = {}; for (const y of decisoes) fx[y.pedido] = y.fixacao;
       const saiu_ = (x) => Array.isArray(x.r && x.r.etapas) && x.r.etapas.some((e) => e.cod === 'saida' && e.estado === 'feita');
       const prometeu = !intencoes.includes('emergencia') && resultados.some((x) => x.resumo && !x.resumo.concluido && !saiu_(x) && ['fixou', 'ja_fixado', 'ja_hoje', 'limite', 'lista_cheia', 'falha'].includes(fx[x.pedido])); // o texto disse "vou pedir prioridade": o item da Central sobe junto, mesmo que a fixação tenha falhado
-      item = await novoItem({ textoMsg: intencoes.includes('entrada') || menuOutros ? B.limparTexto(textoMsg, 300) : '', zap: { fx, prio: prometeu, alerta: intencoes.includes('entrada') ? 'entrada' : menuOutros ? 'duvida' : undefined, enc: Object.keys(enc.avisos).length ? [...new Set(Object.values(enc.avisos).flatMap((a) => Object.keys(a)))] : undefined }, pedidosInfo: resultados.map((x) => ({ pedido: x.pedido, etapa: x.r && x.r.etapa, naoAchado: !x.resumo || !x.resumo.encontrado })) });
+      const equipeLe = B.paraEquipe(intencoes, textoMsg); // nota/boleto, mudar item, "me liga", reclamação: a equipe precisa LER a mensagem
+      item = await novoItem({ textoMsg: intencoes.includes('entrada') || menuOutros || equipeLe ? B.limparTexto(textoMsg, 300) : '', zap: { fx, prio: prometeu && !equipeLe, alerta: intencoes.includes('entrada') ? 'entrada' : menuOutros || equipeLe ? 'duvida' : undefined, enc: Object.keys(enc.avisos).length ? [...new Set(Object.values(enc.avisos).flatMap((a) => Object.keys(a)))] : undefined }, pedidosInfo: resultados.map((x) => ({ pedido: x.pedido, etapa: x.r && x.r.etapa, naoAchado: !x.resumo || !x.resumo.encontrado })) });
       if (gravarLog) {
         try {
           const novo = B.registrarInteracao(dia, { em: agora, vid: v.id, quem: v.nome, telefone, tipo: 'pedidos', pedidos, fixou: fixados, origem, mid: chaveMsg, item: item && item.protocolo });
@@ -479,7 +482,7 @@ module.exports = function criar(d) {
     }
     if (real && pedidos.length && !resultados.every((x) => x.erro)) { if (ultimos.size > 5000) ultimos.clear(); ultimos.set(chave, { pedidos: pedidos.slice(), em: agora }); }
     if (real) for (const e of aEnviar) encaminhados.set(e.destino + '|' + e.pedido, agora);
-    const blocos = resultados.map((x) => B.blocoPedido(x.erro ? null : x.r, x.pedido, { intencoes, avisos: enc.avisos[x.pedido], baseEm: x.r && x.r.atualizadoEm || baseEm, fixacao: x.erro ? '' : fixacaoDoTexto(decisoes.find((y) => y.pedido === x.pedido).fixacao, fixaria.includes(x.pedido)), limiteDia: cfg.limites.fixadosPorDia }));
+    const blocos = resultados.map((x) => B.blocoPedido(x.erro ? null : x.r, x.pedido, { intencoes, textoMsg, reclama: B.temReclamacao(textoMsg), equipeLe: B.paraEquipe(intencoes, textoMsg), avisos: enc.avisos[x.pedido], baseEm: x.r && x.r.atualizadoEm || baseEm, fixacao: x.erro ? '' : fixacaoDoTexto(decisoes.find((y) => y.pedido === x.pedido).fixacao, fixaria.includes(x.pedido)), limiteDia: cfg.limites.fixadosPorDia }));
     resultados.forEach((x, i) => { if (x.erro) blocos[i] = '*Pedido ' + x.pedido + '*\n' + B.TEXTOS.erro; });
     const texto = B.montarResposta({ blocos, excedeu, baseEm, agora, algumEncontrado: resultados.some((x) => x.resumo && x.resumo.encontrado), saudacao: B.saudacaoDaMensagem(msg.texto, agora), abertura: reaproveitou ? B.textoAbertura(pedidos) : '' });
     return Object.assign(base, { tipo: 'pedidos', pedidos, decisoes, resposta: texto, fixou: fixados, fixaria, gravou: gravouLog, item: item && !item.erro ? item : null, encaminhar: aEnviar.map((e) => ({ para: e.para, texto: e.texto, destino: e.destino, pedido: e.pedido })) });
