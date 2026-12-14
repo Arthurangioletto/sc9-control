@@ -337,7 +337,8 @@ function textoAvisoEtapa(nome, grupos) {
     const l = grupos[e];
     return l.length > 1 ? 'os pedidos ' + pl(l) + ' ' + FRASE_ETAPA[e][1] : 'o pedido ' + l[0] + ' ' + FRASE_ETAPA[e][0];
   });
-  return (p ? 'Oi, ' + p + '! ' : 'Oi! ') + 'Boa notícia: ' + (partes.length === 2 && !partes.some((x) => x.includes(',')) ? partes.join(' e ') : partes.join('; ')) + '.';
+  const base = Object.keys(grupos || {}).map(Number).sort((x, y) => x - y).map((e) => (grupos[e] || [])[0]).find(Boolean), abre = ['Boa notícia:', 'Passando para avisar:', 'Andamento:'][(parseInt(String(base || '0').replace(/\D/g, '').slice(-3), 10) || 0) % 3]; // abertura varia (sempre igual parece robô)
+  return (p ? 'Oi, ' + p + '! ' : 'Oi! ') + abre + ' ' + (partes.length === 2 && !partes.some((x) => x.includes(',')) ? partes.join(' e ') : partes.join('; ')) + '.';
 }
 function textoAcompanhamento(nome, saiu, sai) {
   const p = primeiroNome(nome), pl = (a) => a.join(', ').replace(/, ([^,]*)$/, ' e $1');

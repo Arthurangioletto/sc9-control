@@ -400,7 +400,7 @@ test('abastecimento: produto + quantidade bastam; etapa do pedido e aviso de boa
   assert.equal(B.etapaDoPedido(mk([])), 0); assert.equal(B.etapaDoPedido(mk(['sep'])), 1); assert.equal(B.etapaDoPedido(mk(['sep', 'conf'])), 2);
   assert.equal(B.etapaDoPedido(mk(['sep', 'conf', 'saida'])), 3); assert.equal(B.etapaDoPedido(mk([], { resumo: { nivel: 'concluido' } })), 4);
   const t = B.textoAvisoEtapa('Maria Silva', { 2: ['10'], 4: ['11', '12'] });
-  assert.match(t, /^Oi, Maria! Boa notícia: o pedido 10 já foi conferido e os pedidos 11 e 12 já foram despachados\.$/); assert.doesNotMatch(t, /atras|hoje/i);
+  assert.match(t, /^Oi, Maria! (?:Boa notícia|Passando para avisar|Andamento): o pedido 10 já foi conferido e os pedidos 11 e 12 já foram despachados\.$/); assert.doesNotMatch(t, /atras|hoje/i);
 });
 
 test('aviso temporário da transferência 02→01 só até segunda 14/12 às 18:00', () => {

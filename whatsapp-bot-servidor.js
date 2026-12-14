@@ -183,7 +183,8 @@ module.exports = function criar(d) {
       for (const x of itens) {
         const l = linhas.find((y) => y.id === x.item); if (!l) continue;
         const ms = (l.mensagens || []).filter((m) => m.de === 'equipe'), ult = ms[ms.length - 1];
-        const t = String((ult && ult.texto) || l.resposta || '').trim();
+        const bruto = String((ult && ult.texto) || l.resposta || '').trim(), temLink = /(?:https?:\/\/|www\.)\S+/i.test(bruto);
+        const t = bruto.replace(/(?:https?:\/\/|www\.)\S+/gi, '').replace(/\s{2,}/g, ' ').trim() + (temLink ? ' (tinha um link; a equipe te manda por aqui)' : ''); // o bot nunca manda link por conta própria (parece spam)
         if (!t || /^(Respondido automaticamente|Simulação)/.test(t)) continue;
         const assin = (ult ? ult.id : 'r') + '|' + t.slice(0, 60); if (x.enviada === assin) continue;
         x.enviada = assin;

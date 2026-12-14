@@ -84,13 +84,24 @@ test('tetos de envio: total por dia e por contato; novo dia zera', () => {
   e = L.contarEnvio(e, 'b', '2026-12-09');
   assert.equal(L.podeEnviar(e, 'c', '2026-12-09', lim).ok, false, 'total');
   assert.ok(L.podeEnviar(e, 'a', '2026-12-10', lim).ok, 'dia seguinte');
-  assert.deepEqual(L.lerLimites({ LIMITE_ENVIOS_DIA: '-5', LIMITE_ENVIOS_CONTATO_DIA: 'x' }), { porDia: 250, porContatoDia: 40, idadeMaximaH: 72 });
+  assert.deepEqual(L.lerLimites({ LIMITE_ENVIOS_DIA: '-5', LIMITE_ENVIOS_CONTATO_DIA: 'x' }), { porDia: 250, porContatoDia: 15, idadeMaximaH: 72, proativoContatoDia: 6, janelaProativoH: 24 });
 });
 test('reconexão: PARA quando o WhatsApp desconecta o aparelho (401), recusa (403), outra instância (440) ou versão incompatível (411); o resto tem espera crescente e limite', () => {
-  for (const c of [401, 403, 411, 440]) { const d = L.decidirReconexao(c, 0); assert.equal(d.acao, 'parar', String(c)); assert.ok(d.motivo.length > 20); }
-  assert.equal(L.decidirReconexao(515, 0).acao, 'reconectar'); assert.equal(L.decidirReconexao(515, 0).esperaMs, 1500);
-  assert.equal(L.decidirReconexao(428, 0).esperaMs, 5000); assert.equal(L.decidirReconexao(428, 1).esperaMs, 10000); assert.equal(L.decidirReconexao(428, 8).esperaMs, 300000);
-  assert.equal(L.decidirReconexao(500, 12).acao, 'parar', 'muitas falhas seguidas');
+  const meio = () => 0.5;
+  for (const c of [401, 403, 411, 440, 500]) { const d = L.decidirReconexao(c, 0, meio); assert.equal(d.acao, 'parar', String(c)); assert.ok(d.motivo.length > 20); }
+  assert.equal(L.decidirReconexao(515, 0, meio).acao, 'reconectar'); assert.equal(L.decidirReconexao(515, 0, meio).esperaMs, 3000); assert.equal(L.decidirReconexao(515, 3, meio).acao, 'parar', 'laço de 515');
+  assert.equal(L.decidirReconexao(428, 0, meio).esperaMs, 5000); assert.equal(L.decidirReconexao(428, 1, meio).esperaMs, 10000); assert.equal(L.decidirReconexao(428, 8, meio).esperaMs, 300000);
+  assert.equal(L.decidirReconexao(408, 12, meio).acao, 'parar', 'muitas falhas seguidas');
+  const j = L.decidirReconexao(428, 0, () => 0).esperaMs, k = L.decidirReconexao(428, 0, () => 0.999).esperaMs; assert.ok(j >= 4000 && k <= 6000 && j < k, 'jitter de ±20%');
+});
+test('anti-ban: aviso sozinho só dentro de 24 h da última fala dela, teto de avisos por contato, fila não enche com estranho, espera na abertura', () => {
+  const lim = L.lerLimites({}), t = Date.parse('2026-12-14T12:00:00Z');
+  assert.ok(L.dentroDaJanela(t - 3600e3, t, lim)); assert.equal(L.dentroDaJanela(t - 25 * 3600e3, t, lim), false); assert.equal(L.dentroDaJanela(undefined, t, lim), false);
+  let e = L.estadoNovo('d'); for (let i = 0; i < 6; i++) e = L.contarEnvio(e, 'a', 'd', true);
+  assert.equal(L.podeEnviar(e, 'a', 'd', lim, true).ok, false, '6 avisos sozinhos no dia'); assert.ok(L.podeEnviar(e, 'a', 'd', lim, false).ok, 'resposta a ela continua livre');
+  let f = []; for (let i = 0; i < 3; i++) f = L.enfileirar(f, { id: 'x' + i, telefone: '5511900000000' });
+  assert.equal(L.filaCheia(f, '5511900000000', false), true); assert.equal(L.filaCheia(f, '5511900000000', true), false); assert.equal(L.filaCheia(f, '5511911111111', false), false);
+  assert.ok(L.esperaAbertura(() => 0) === 180000 && L.esperaAbertura(() => 1) === 720000);
 });
 test('fila: sem duplicar, ordem de chegada, teto de mensagens', () => {
   let f = []; f = L.enfileirar(f, { id: 'a' }); f = L.enfileirar(f, { id: 'b' }); f = L.enfileirar(f, { id: 'a' });
@@ -299,4 +310,28 @@ test('avisos proativos (etapa do pedido, resposta da equipe) só em dia útil e 
   assert.equal(sab.mundo.enviados.length, 0, 'sábado: nenhum aviso proativo');
   const seg = mk(em('2026-12-14', 10, 0)); await seg.o.receber(seg.msg('p1')); seg.mundo.enviados.length = 0; await seg.o.acompanhar();
   assert.equal(seg.mundo.enviados.length, 1); assert.match(seg.mundo.enviados[0].texto, /já foi despachado/);
+});
+
+test('anti-ban: aviso sozinho espera se ela não fala com o bot há mais de 24 h e sai assim que ela escreve; teto de 6 avisos por dia; modo quieto após reconectar', async () => {
+  const aviso = (n) => ({ tel: '+5511900000001', texto: 'Oi, Vera! Andamento: o pedido 40000' + n + ' já foi despachado.' });
+  let lote = [aviso(1)];
+  const ingest = async (c) => (c.acao === 'acompanhar' ? { ok: true, status: 200, dados: { ok: true, avisos: lote.splice(0) } } : { ok: true, status: 200, dados: { autorizada: true, duplicada: false, respostaSugerida: 'Oi!' } });
+  const { o, mundo, msg } = montar({ inicio: em('2026-12-14', 10, 0), ingest });
+  await o.receber(msg('q1')); mundo.enviados.length = 0; // ela falou agora: conhecida e dentro de 24 h
+  mundo.t = em('2026-12-15', 11, 0); await o.acompanhar(); // 25 h depois
+  assert.equal(mundo.enviados.length, 0, 'fora da janela de 24 h: fica esperando');
+  assert.ok(mundo.logs.some((l) => /há mais de 24 h/.test(l)));
+  await o.receber(msg('q2', 'oi', { hora: mundo.t })); mundo.enviados.length = 0; // ela voltou a falar
+  await o.acompanhar(); assert.equal(mundo.enviados.length, 1); assert.match(mundo.enviados[0].texto, /já foi despachado/);
+  mundo.enviados.length = 0; lote = [1, 2, 3, 4, 5, 6, 7, 8].map(aviso); await o.acompanhar();
+  assert.equal(mundo.enviados.length, 5, 'teto de 6 avisos sozinhos por contato/dia (1 já saiu)');
+  o.reconectou(); mundo.enviados.length = 0; lote = [aviso(9)]; await o.acompanhar();
+  assert.equal(mundo.enviados.length, 0, 'logo depois de reconectar não envia aviso sozinho');
+});
+test('anti-ban: estranho não enche a fila fora do horário e a fila só começa a esvaziar alguns minutos depois de abrir', async () => {
+  const { o, mundo, msg } = montar({ inicio: em('2026-12-09', 19, 0), ingest: async () => ({ ok: true, status: 200, dados: { autorizada: true, duplicada: false, respostaSugerida: 'Oi!' } }) });
+  const r = []; for (let i = 0; i < 5; i++) r.push(await o.receber(msg('z' + i, 'oi ' + i, { telefone: '5511977770000', jid: '5511977770000@s.whatsapp.net' })));
+  assert.deepEqual(r, ['enfileirada', 'enfileirada', 'enfileirada', 'ignorada', 'ignorada']);
+  await o.tick(); mundo.t = em('2026-12-10', 8, 0); await o.tick(); assert.equal(mundo.enviados.length, 0, 'abriu às 08:00: ainda espera (3 a 12 min)');
+  mundo.t = em('2026-12-10', 8, 15); const x = await o.tick(); assert.equal(x.processadas, 3);
 });
