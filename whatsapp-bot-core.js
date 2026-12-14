@@ -67,7 +67,7 @@ function numeroDoPedido(x) {
   return d.length >= 4 && d.length <= 10 ? d : '';
 }
 const RE_FIM_PEDIDO = /(?:\bpedidos?|\bped\.?|\bpdd|\bpd)\W{0,3}(?:(?:n[ºo°.]*|n[úu]mero|nro|num)\W{0,3})?$/i;
-const RE_FIM_OUTRO = /(?:\bnota(?:\s+fiscal)?|\bnfe?|\bnf-e|\bcnpj|\bcpf|\bcep|\btel(?:efone)?|\bcel(?:ular)?|\bfone|\bwhats(?:app)?|\bzap|\bvalor|r\$|\btotal|\bboleto|\bprotocolo|\bchamado|\blote|\bc[óo]d(?:igo)?|\bsku|\bref(?:er[êe]ncia)?|\bproduto|\bitem|\bpe[çc]a|\bmaterial|\bmodelo|\bimplante|\bkit|\brastreio|\bcontrato|\bcarga)\W{0,3}(?:(?:n[ºo°.]*|n[úu]mero|nro|num)\W{0,3})?$/i;
+const RE_FIM_OUTRO = /(?:(?:\bnota(?:\s+fiscal)?|\bnfe?|\bnf-e|\bcnpj|\bcpf|\bcep|\btel(?:efone)?|\bcel(?:ular)?|\bfone|\bwhats(?:app)?|\bzap|\bvalor|r\$|\btotal|\bboleto|\bprotocolo|\bchamado|\brastreio|\bcontrato|\bcarga)\W{0,3}(?:(?:n[ºo°.]*|n[úu]mero|nro|num)\W{0,3})?|(?:\blote|\bc[óo]d(?:igo)?|\bsku|\bref(?:er[êe]ncia)?|\bproduto|\bitem|\bpe[çc]a|\bmaterial|\bmodelo|\bimplante|\bkit)\W{0,3}(?:(?:n[º°]\.?|n\.|no\.|n[úu]mero|nro|num)\W{0,3})?)$/i; // 'no' sem ponto é a preposição (\"item no 400003\"), não 'nº'
 const RE_SO_LIGACAO = /^(?:[\s,;&/+.:]|\be\b|\bou\b|\bo\b|\bos\b|\bdo\b|\bdos\b|\bpedidos?\b|\bped\b|\bn[ºo°]?\b|\bnúmero\b|\bnumero\b)+$/i;
 const RE_UNIDADE_DEPOIS = /^\s*(?:reais|real|r\$|%|kg|un\b|und\b|unid|pe[çc]as?|caixas?|m[²2]|metros?|litros?|dias?\b|horas?\b|h\b|min\b)/i;
 
@@ -75,6 +75,7 @@ const RE_UNIDADE_DEPOIS = /^\s*(?:reais|real|r\$|%|kg|un\b|und\b|unid|pe[çc]as?
 function extrairPedidos(bruto) {
   let t = String(bruto == null ? '' : bruto).slice(0, MAX_TEXTO);
   t = t.replace(/(?<![\w])pv[\s_\-.]*(?=\d)/gi, 'pedido '); // "PV 370142", "PV_370142.pdf": o número do pedido de venda
+  t = t.replace(/(?<![\p{L}])(?:(?:zero|uma?|dois|duas|tr[eê]s|quatro|cinco|seis|sete|oito|nove)(?![\p{L}])[\s,.\-]*){6,10}/giu, (m) => (m.match(/\p{L}+/gu).map((w) => ({ zero: 0, um: 1, uma: 1, dois: 2, duas: 2, tres: 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8, nove: 9 })[w.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()]).join('') + ' ')); // áudio transcrito por extenso: "pedido quatro zero zero zero zero um"
   // telefones escritos com DDD entre parênteses ou com espaços não são pedidos
   t = t.replace(/(?:\+\d{2}\s?)?\(\d{2}\)\s?\d{4,5}[\s-]?\d{4}/g, (m) => ' '.repeat(m.length)).replace(/(?<!\d)\d{2}\s\d{5}[\s-]\d{4}(?!\d)/g, (m) => ' '.repeat(m.length));
   const re = /(?<![\w])\d+(?:[.\-]\d+)*(?![\w])/g;
@@ -109,7 +110,7 @@ const RE_AGRADECE = /(?<![a-z])(?:obrigad[oa]s?|obrigadaa+|brigad[oa]|obg|valeu|
 const RE_BEM = /(?<![a-z])(?:tudo (?:bem|certo|otimo|ok|tranquilo|joia|sim)|(?:estou|to|tou|vou) bem|bem(?: obrigad[oa])?(?:,| e (?:voce|vc))|gracas a deus|na paz|de boa)(?![a-z])/;
 const RE_E_VOCE = /(?<![a-z])e (?:voce|vc|c|contigo|com voce)(?![a-z])/;
 const RE_ABRE = /(?<![a-z])(?:oi+e?|ola|bom dia|boa tarde|boa noite|e ai|eai|opa|hello|hey|salve)(?![a-z])/;
-const RE_CIENTE = /^(?:ok+|okay|certo|entendi|ta bom|ta|blz|beleza|sim|isso|\u{1F44D}|\u{1F64F})[\s.!]*$/u;
+const RE_CIENTE = /^(?:ok+|okay|certo|entendi|ta bom|ta|blz|beleza|sim|isso|tudo certo|tchau|flw|falou|tmj|de nada|disponha|ate mais|ate logo|bom trabalho|boa semana|bom fim de semana|k{3,}|(?:ha|he|rs){2,}|[\p{Extended_Pictographic}\u200d\ufe0f\s]+)[\s.!]*$/u;
 // Resposta à pergunta "É sobre o pedido X?": só vale quando o bot acabou de perguntar (o servidor guarda a pergunta pendente).
 const PALAVRAS_SIM = new Set(['sim', 'ss', 's', 'isso', 'esse', 'essa', 'mesmo', 'mesma', 'e', 'eh', 'ai', 'uhum', 'aham', 'positivo', 'correto', 'exato', 'confirmo', 'confirmado', 'certo', 'claro', 'pode', 'ser', 'com', 'certeza', 'ok', 'ta', '\u{1F44D}']);
 const NUCLEO_SIM = new Set(['sim', 'ss', 's', 'isso', 'esse', 'essa', 'uhum', 'aham', 'positivo', 'correto', 'exato', 'confirmo', 'confirmado', 'certo', 'claro', 'ok', 'certeza', '\u{1F44D}']);
@@ -124,20 +125,20 @@ const RE_PEDE = /(?<![a-z])(?:mas|porem|preciso|precisa|precisamos|pode|quero|qu
 
 /* O que a vendedora quer além de "como está o pedido": só reconhece o assunto e ajusta a resposta; nunca promete o que depende da equipe. */
 const RE_INT = {
-  urgente: /(?<![a-z])(?:urgen\w*|emergenc\w*|priori[zd]\w*|prioridade|asap|sem falta(?! de)|o mais rapido|pra ontem|para ontem|quanto antes|com pressa)(?![a-z])|(?<!\b(?:vou|vamos|irei|nao|sera|vai|vai ser|sera que) )(?<![a-z])(?:sair|sai|saia|saindo|saida|enviar|envie|envia|enviado|entregar|entregue|entrega|despachar|despache|despacha|mandar|mande|manda|embarcar|embarque)(?![a-z])(?:\W+\w+){0,4}?\W+(?:hoje|hj)(?![a-z])|(?<![a-z])(?:preciso|precisa|precisamos|tem que (?:chegar|sair))(?![a-z])[^.?!]{0,25}(?<![a-z])(?:hoje|hj|amanha cedo)(?![a-z])/,
+  urgente: /(?<!\b(?:nao|sem) (?:e |eh |ha |tem |precisa ser |precisa de )?)(?<![a-z])(?:urgen\w*|emergenc\w*|priori[zd]\w*|prioridade|asap|sem falta(?! de)|o mais rapido|pra ontem|para ontem|quanto antes|com pressa)(?![a-z])|(?<!\b(?:vou|vamos|irei|nao|sera|vai|vai ser|sera que) )(?<![a-z])(?:sair|sai|saia|saindo|saida|enviar|envie|envia|enviado|entregar|entregue|entrega|despachar|despache|despacha|mandar|mande|manda|embarcar|embarque)(?![a-z])(?:\W+\w+){0,4}?\W+(?:hoje|hj)(?![a-z])|(?<![a-z])(?:preciso|precisa|precisamos|tem que (?:chegar|sair))(?![a-z])[^.?!]{0,25}(?<![a-z])(?:hoje|hj|amanha cedo)(?![a-z])/,
   rastreio: /(?<![a-z])rastre\w*|(?<![a-z])onde (?:esta|ta)(?![a-z])|(?<![a-z])cade(?![a-z])|(?<![a-z])quando chega(?![a-z])|(?<![a-z])(?:ja )?chegou(?![a-z])(?=[^.!]*\?)/,
   cobranca: /(?<![a-z])(?:sera|vai) (?:que )?(?:ser )?(?:enviad\w+|entregue|despachad\w+|faturad\w+|sair|chegar)(?![a-z])|(?<![a-z])ainda nao (?:saiu|chegou|foi|enviou|veio)(?![a-z])|(?<![a-z])nao (?:saiu|chegou)(?![a-z])|(?<![a-z])nao foi (?:enviad\w+|despachad\w+|entregue)(?![a-z])|(?<![a-z])tem como\s*\?|(?<![a-z])e ai\s*\?|(?<![a-z])(?:conseguiu|conseguiram|novidades?|posicao|retorno|ja (?:saiu|foi)|alguma (?:noticia|posicao)|ficou pronto)(?![a-z])|(?<![a-z])saiu(?![a-z])(?=[^.!]*\?)/,
   endereco: /(?<![a-z])endereco(?![a-z])|(?<![a-z])cep(?![a-z])[^.?!]{0,20}errad\w*|(?<![a-z])(?:outro|novo) local(?![a-z])|(?<![a-z])(?:mudar|trocar|alterar) (?:o )?(?:local|entrega)(?![a-z])/,
   cancelar: /(?<!\bnao (?:precisa |quero |vou |e |precisa mais )?)(?<![a-z])(?:cancel(?:a|ar|e|em|amento)|estorn(?:a|ar|e)|suspend(?:e|er)|segur(?:a|ar))(?![a-z])|(?<![a-z])desist\w*|(?<![a-z])nao quer(?:em)? mais(?![a-z])|(?<![a-z])nao (?:precisa|preciso|precisam|vai precisar) mais(?![a-z])(?![^.?!]*(?<![a-z])(?:urgen\w*|prioridade|boleto|nota|nf|danfe))|(?<![a-z])nao vai (?:querer|levar)(?![a-z])|(?<!\bnao (?:precisa |quero |vou |e |precisa mais )?)(?<![a-z])volt(?:a|ar|e|em)(?![a-z])(?: (?:esse|este|aquele|o|ele|ela|isso|esse ai))* ?pedido(?![a-z])|(?<![a-z])volt(?:a|ar|e|em) (?:ele|ela|isso)(?![a-z])|(?<![a-z])(?:exclu(?:i|ir|ao|sao|a|am|ido)|apag(?:a|ar|ue|uem)|delet(?:a|ar|e)|desfaz(?:er)?|desfa(?:ca|zer)|anul(?:a|ar|e|em|acao)|cenc\w+|cancl\w+|cacel\w+)(?![a-z])|(?<!\bnao (?:precisa |quero |vou |e |precisa mais )?)(?<![a-z])(?:remov(?:e|er|a|am)|tir(?:a|ar|e)|retorn(?:a|ar|e)|devolv(?:e|er|a)|estorn\w+)(?![a-z])(?: (?:esse|este|aquele|o|ele|ela|isso))* ?pedido(?![a-z])/,
   entrada: /(?<![a-z])(?:(?:da|dar|de|dah|faca|faz|fazer|lance|lancar|registr\w*) (?:a |uma )?entrada|entrada (?:d[aeo]s?|n[aeo]s?) (?:essa |esse |essas |esses )?(?:peca|pecas|produto|produtos|item|itens|material|mercadoria|nf|nota))(?![a-z])/,
-  retirada: /(?<![a-z])(?:(?:mandar|manda|mande|enviar|envia|envie|pode|vai|quer|querem|prefere|preferem|ser|sair) (?:\w+ )?(?:pelo|por|via) correio|(?:vai|vem|vao|quer|querem|pode|ira|iram) (?:retirar|buscar|pegar)|(?:sera|vai ser|vai ficar) (?:uma )?retirad[oa]|retirada(?![a-z])(?! ?0\d)|retirar(?![a-z])|cliente (?:retira|busca|pega)(?![a-z])|(?:ele|ela|eles|elas|dr|dra|doutor|doutora|paciente|clinica|motoboy|motoqueiro) (?:retira|busca|pega)(?![a-z])|(?<![a-z])(?:motoboy|motoqueiro|uber|loggi|lalamove|99 ?entrega)(?![a-z])|(?<![a-z])retira(?![a-z0-9])(?! ?0\d)(?! (?:o|a|esse|essa|este|esta|isso|aquele|aquela) (?:pedido|pv|ped))|retira ?0?1(?![0-9]))/,
-  emergencia: /(?<![a-z])(?:emergenc\w*|carenc\w*)(?![a-z])/,
-  carencia: /(?<![a-z])carenc\w*(?![a-z])/, // junto com 'emergencia' (mesmo atendimento); só serve para escrever CARÊNCIA na mensagem fixada
-  estoque: /(?<![a-z])(?:abastec\w*|repor(?![a-z])|reposicao|transfer(?:e|ir|encia|encias)(?![a-z])(?![^.?!]*(?<![a-z])(?:pix|pagamento|bancaria|ted|boleto))|estoque|saldo|tem \d+ (?:pecas?|un\w*)|(?:preciso|precisamos) de \d+ pecas?|quantas pecas)(?![a-z])/,
+  retirada: /(?<![a-z])(?:(?:mandar|manda|mande|enviar|envia|envie|pode|vai|quer|querem|prefere|preferem|ser|sair) (?:\w+ )?(?:pelo|por|via) correio|(?:vai|vem|vao|quer|querem|pode|ira|iram) (?:retirar|buscar|pegar)|(?:sera|vai ser|vai ficar) (?:uma )?retirad[oa]|retirada(?![a-z])(?! ?0\d)|retirar(?![a-z])(?! (?:mais )?(?:um|uma|\d+)? ?(?:item|itens|produto|peca|implante))|cliente (?:retira|busca|pega)(?![a-z])|(?:ele|ela|eles|elas|dr|dra|doutor|doutora|paciente|clinica|motoboy|motoqueiro) (?:retira|busca|pega)(?![a-z])|(?<![a-z])(?:motoboy|motoqueiro|uber|loggi|lalamove|99 ?entrega)(?![a-z])|(?<![a-z])retira(?![a-z0-9])(?! ?0\d)(?! (?:o|a|esse|essa|este|esta|isso|aquele|aquela) (?:pedido|pv|ped))|retira ?0?1(?![0-9]))/,
+  emergencia: /(?<!\b(?:nao|sem) (?:e |eh |ha |tem |precisa ser |precisa de )?)(?<![a-z])(?:emergenc\w*|carenc\w*)(?![a-z])/,
+  carencia: /(?<!\b(?:nao|sem) (?:e |eh |ha |tem |precisa ser |precisa de )?)(?<![a-z])carenc\w*(?![a-z])/, // junto com 'emergencia' (mesmo atendimento); só serve para escrever CARÊNCIA na mensagem fixada
+  estoque: /(?<![a-z])(?:abastec\w*|repor(?![a-z])|reposicao|transfer(?:e|ir|encia|encias)(?![a-z])(?![^.?!]*(?<![a-z])(?:pix|pagamento|bancaria|ted|boleto))|estoque|saldo|tem \d+ (?:pecas?|un\w*)|(?:preciso|precisamos|queria|quero|vou precisar) de \d+ (?:pecas?|un\w*|pcs?|caixas?|cx|do|da|dos|das)|quantas pecas)(?![a-z])|(?<![a-z\d])[a-z]{2,4}-?\d{2,}[\w.\/-]*\s+x?\d{1,4}(?![a-z\d])/,
   substituto: /(?<![a-z])(?:pedido anterior|veio (?:errado|trocado|faltando|incompleto)|foi errado|esta errado|errou|refaz\w*|substitu\w*|faltou \w+|faltando)(?![a-z])/,
   documento: /(?<![a-z])(?:nota fiscal|danfe|nf-?e?|boleto|segunda via|comprovante|xml)(?![a-z])/,
   humano: /(?<![a-z])(?:falar com (?:alguem|a equipe|voce|uma pessoa|atendente)|atendente|me liga|ligar|ligacao|telefone)(?![a-z])/,
-  itens: /(?<![a-z])(?:incluir|adicionar|acrescentar|tirar|retirar|remover) (?:mais )?(?:um|uma|\d+)?\s*(?:item|produto|peca)(?![a-z])|(?<![a-z])(?:mudar|alterar|trocar) (?:a )?(?:quantidade|produto|item)(?![a-z])/
+  itens: /(?<![a-z])(?:incluir|inclui|inclua|adicionar|adiciona|adicione|acrescentar|acrescenta|acrescente|tirar|tira|tire|retirar|remover|remove|remova|colocar|coloca|bota|botar) (?:mais )?(?:um|uma|\d+)?\s*(?:item|itens|produto|peca|implante)(?![a-z])|(?<![a-z])(?:mudar|alterar|trocar) (?:a )?(?:quantidade|produto|item)(?![a-z])/
 };
 const INTENCOES = Object.freeze(Object.keys(RE_INT));
 function detectarIntencoes(t, regras) {
@@ -164,6 +165,10 @@ function tipoSemPedido(t) {
   return 'sem_pedido';
 }
 
+const RE_RECLAMA = /(?<![a-z])(?:absurdo|inaceitavel|palhacada|vergonha|pessimo|horrivel|insatisfe\w+|decepcion\w+|reclam\w+|cansad[oa] de)(?![a-z])/;
+const temReclamacao = (t) => RE_RECLAMA.test(sa(t));
+const paraEquipe = (ints, t) => { const i = ints || [], s = sa(t); return i.includes('itens') || (i.includes('documento') && /(?<![a-z])(?:segunda via|2a via|manda\w*|envi\w+|preciso|precisa\w*|quero|queria|pode|xml|danfe|boleto|copia)(?![a-z])/.test(s)) || (i.includes('humano') && /(?<![a-z])(?:liga\w*|ligacao|falar com|atendente)(?![a-z])/.test(s)) || temReclamacao(t); }; // pedido com número + 2ª via de nota, mudança de item, "me liga", reclamação: a equipe precisa LER a mensagem ("nf 885001 pedido 400002" é só identificação)
+
 /* ---------------------------------------------------------------- textos padrão */
 const TEXTOS = Object.freeze({
   naoAutorizado: 'Oi! Este número ainda não está liberado para consultar pedidos por aqui. Peça ao seu contato da logística para fazer o cadastro, combinado?',
@@ -186,12 +191,14 @@ const TEXTOS = Object.freeze({
   semNumeroSubstituto: 'Qual é o número do pedido que precisa de correção?',
   numeroDuvida: 'Vi um número aqui, mas não sei se é do pedido ou da nota. Qual é o número do pedido?',
   confirmaNao: 'Sem problema! Me manda o número do pedido certo que eu olho para você.',
-  semNumeroRetirada: 'Anotei que o cliente vai retirar. Qual é o número do pedido? Eu aviso o pessoal da retirada.',
+  semNumeroRetirada: 'Combinado, retirada ou correio. Qual é o número do pedido? Eu aviso o pessoal.',
   semNumeroEmergencia: 'Posso pedir análise de emergência. Qual é o número do pedido?',
   retiradaEncaminhada: 'Encaminhei para o pessoal da retirada; passamos o aviso assim que possível.',
   entradaAnotada: 'Anotei o pedido de entrada e já avisei a equipe; eles confirmam assim que fizerem.',
   duvidaEquipe: 'Vou passar isso para a equipe, e alguém te responde em breve.',
   retiradaAnotada: 'Anotei que o cliente vai retirar; a equipe passa o aviso assim que possível.',
+  retiradaAnotadaCorreio: 'Anotei o envio pelo correio; a equipe passa o aviso assim que possível.',
+  reclamacao: 'Entendo a preocupação. Já deixei a equipe ciente para olhar com atenção.',
   emergenciaAnalise: 'Iremos fazer uma análise se o pedido pode ser como emergência, mas já estamos pedindo uma prioridade.',
   emergenciaJa: 'Ele já está como emergência; já estamos acompanhando.',
   expedicaoAvisada: 'Mandei mensagem para a expedição verificar.',
@@ -213,6 +220,7 @@ const TEXTOS = Object.freeze({
   naoAchadoPrioridade: 'Ainda não vejo esse pedido na base; pode ser que tenha acabado de ser lançado. Já pedi prioridade e avisei a equipe para atualizar os dados.',
   naoAchadoJaPedido: 'Ainda não vejo esse pedido na base, e a prioridade já está pedida; a equipe acompanha e atualiza os dados.',
   registrou: 'Como ele ainda não desceu para a expedição, vou pedir prioridade.',
+  registrouVar: ['Como ele ainda não desceu para a expedição, vou pedir prioridade.', 'Já que ele ainda não desceu para a expedição, vou pedir prioridade.', 'Como ainda não desceu para a expedição, vou pedir prioridade.'],
   outrosAnotado: 'Anotei e já passei para a equipe: vai ser analisado e já estou pedindo prioridade. Eles te respondem em breve.',
   passeiEquipe: 'Anotei e já passei para a equipe; eles te respondem em breve.',
   transfFalta: 'Anotei o produto! Me diz também a quantidade que você precisa, por favor. Onde tem saldo a equipe vê.',
@@ -322,16 +330,17 @@ function etapaDoPedido(r) {
 }
 const FRASE_ETAPA = Object.freeze({ 1: ['já foi separado', 'já foram separados'], 2: ['já foi conferido', 'já foram conferidos'], 3: ['já está na expedição, esperando a coleta', 'já estão na expedição, esperando a coleta'], 4: ['já foi despachado', 'já foram despachados'] });
 /* grupos = { etapa: [pedidos] } da mesma vendedora; uma única mensagem por rodada. */
+const primeiroNome = (n) => { const p = String(n || '').trim().split(/\s+/)[0]; return p ? p.charAt(0).toUpperCase() + p.slice(1).toLowerCase() : ''; };
 function textoAvisoEtapa(nome, grupos) {
-  const p = String(nome || '').trim().split(/\s+/)[0], pl = (a) => a.join(', ').replace(/, ([^,]*)$/, ' e $1');
+  const p = primeiroNome(nome), pl = (a) => a.join(', ').replace(/, ([^,]*)$/, ' e $1');
   const partes = Object.keys(grupos || {}).map(Number).sort((a, b) => a - b).filter((e) => FRASE_ETAPA[e] && grupos[e].length).map((e) => {
     const l = grupos[e];
     return l.length > 1 ? 'os pedidos ' + pl(l) + ' ' + FRASE_ETAPA[e][1] : 'o pedido ' + l[0] + ' ' + FRASE_ETAPA[e][0];
   });
-  return (p ? 'Oi, ' + p + '! ' : 'Oi! ') + 'Boa notícia: ' + pl(partes) + '.';
+  return (p ? 'Oi, ' + p + '! ' : 'Oi! ') + 'Boa notícia: ' + (partes.length === 2 && !partes.some((x) => x.includes(',')) ? partes.join(' e ') : partes.join('; ')) + '.';
 }
 function textoAcompanhamento(nome, saiu, sai) {
-  const p = String(nome || '').trim().split(/\s+/)[0], pl = (a) => a.join(', ').replace(/, ([^,]*)$/, ' e $1');
+  const p = primeiroNome(nome), pl = (a) => a.join(', ').replace(/, ([^,]*)$/, ' e $1');
   const partes = [];
   if (saiu.length) partes.push(saiu.length > 1 ? 'os pedidos ' + pl(saiu) + ' já foram despachados' : 'o pedido ' + saiu[0] + ' já foi despachado');
   if (sai.length) partes.push(sai.length > 1 ? 'os pedidos ' + pl(sai) + ' estão separados e conferidos, e devem sair hoje' : 'o pedido ' + sai[0] + ' está separado e conferido, e deve sair hoje');
@@ -419,15 +428,17 @@ function blocoPedido(r, pedido, opc) {
   if (aberto) {
     if (ints.includes('rastreio') && !ints.includes('urgente')) L.push(TEXTOS.rastreioPendente);
     for (const k of pedidoAlteracao) L.push(TEXTO_INTENCAO[k]);
-    if (quer) L.push(av.retira ? TEXTOS.retiradaEncaminhada : TEXTOS.retiradaAnotada);
+    if (quer) L.push(av.retira ? TEXTOS.retiradaEncaminhada : /correio|motoboy|motoqueiro|uber|loggi|lalamove|99 ?entrega/.test(sa(o.textoMsg)) ? TEXTOS.retiradaAnotadaCorreio : TEXTOS.retiradaAnotada);
     else if (av.retira) L.push(TEXTOS.retiradaEncaminhada);
     if (emerg) L.push(tr.emergencia ? TEXTOS.emergenciaJa : TEXTOS.emergenciaAnalise);
   } else if (achado && (pedidoAlteracao.length || quer || emerg)) L.push(TEXTOS.jaDespachado);
   else if (ints.includes('rastreio')) L.push(TEXTOS.rastreioDespachado);
   if (av.expedicao) L.push(TEXTOS.expedicaoAvisada);
+  const equipeLe = o.equipeLe != null ? Boolean(o.equipeLe) : ints.includes('itens'); // já anotado para a equipe: não promete prioridade que ela não pediu
+  if (o.reclama) L.push(TEXTOS.reclamacao); else if (equipeLe) L.push(TEXTOS.passeiEquipe);
   // Prioridade (a fixação para a equipe acontece por trás, sem expor controle interno): não se promete para cancelamento nem para pedido de outra unidade.
   const desceu = Array.isArray(r.etapas) && r.etapas.some((e) => e.cod === 'saida' && e.estado === 'feita');
-  if (aberto && !desceu && !outraUnidade && !ints.includes('cancelar') && !emerg) L.push(totalBloq ? TEXTOS.prioridadeBloqueio : o.fixacao === 'falha' ? TEXTOS.registrouFalha : ints.includes('urgente') ? TEXTOS.registrouUrgente : TEXTOS.registrou);
+  if (aberto && !desceu && !outraUnidade && !ints.includes('cancelar') && !emerg && !(equipeLe && !o.reclama && !ints.includes('urgente'))) L.push(totalBloq ? TEXTOS.prioridadeBloqueio : o.fixacao === 'falha' ? TEXTOS.registrouFalha : ints.includes('urgente') ? TEXTOS.registrouUrgente : TEXTOS.registrouVar[(parseInt(String(pedido).slice(-2), 10) || 0) % TEXTOS.registrouVar.length]);
   else if (aberto && desceu && ints.includes('urgente') && !ints.includes('cancelar') && !emerg) L.push(TEXTOS.prioridadeDespacho);
   else if (aberto && o.fixacao === 'ja_fixado' && !ints.includes('cancelar')) L.push(TEXTOS.jaAcompanhado);
   return L.join('\n');
@@ -471,7 +482,7 @@ function decidirEncaminhamentos({ resultados, intencoes, nome, textoMsg, destino
     const t = infoTransporte(x.r), p = x.pedido, a = {};
     if (dst.retira && !t.concluido && (ints.includes('retirada') || (t.retira01 && cobra))) {
       a.retira = true;
-      envios.push({ destino: 'retira', para: dst.retira, pedido: p, texto: 'Oi, retirada! ' + quem + ' avisou do pedido ' + p + (t.retira01 ? ' (Retira 01, retirada no local)' : '') + (ints.includes('retirada') ? ': o cliente vai retirar.' : ': está cobrando o andamento.') + (dela ? ' Mensagem dela: "' + dela + '"' : '') + ' Podem verificar e avisar por aqui assim que possível? Obrigado!' });
+      envios.push({ destino: 'retira', para: dst.retira, pedido: p, texto: 'Oi, retirada! ' + quem + ' avisou do pedido ' + p + (t.retira01 ? ' (Retira 01, retirada no local)' : '') + (ints.includes('retirada') ? (/correio|motoboy|motoqueiro|uber|loggi|lalamove|99 ?entrega/.test(semAc(textoMsg)) ? ': pediu envio pelo correio/motoboy.' : ': o cliente vai retirar.') : ': está cobrando o andamento.') + (dela ? ' Mensagem dela: "' + dela + '"' : '') + ' Podem verificar e avisar por aqui assim que possível? Obrigado!' });
     } else if (dst.expedicao && cobra && (t.concluido || t.naExpedicao)) {
       a.expedicao = true;
       envios.push({ destino: 'expedicao', para: dst.expedicao, pedido: p, texto: 'Oi, expedição! ' + quem + ' perguntou pelo pedido ' + p + '. No SC9 consta ' + (t.concluido ? 'despachado' : 'separado, conferido e na expedição para despachar') + (t.nome ? ' (' + t.nome + ')' : '') + '. Podem verificar, por favor?' });
@@ -603,7 +614,7 @@ function registrarInteracao(diaAntigo, { em, vid, quem, telefone, tipo, pedidos,
 module.exports = {
   comAvisoTransferencia, AVISO_TRANSFERENCIA,
   etapaDoPedido, textoAvisoEtapa,
-  temProdutoEQuantidade,
+  temProdutoEQuantidade, temReclamacao, paraEquipe,
   agradecer, textoMenu, MENU_PERGUNTAS, MENU_INTENCOES, opcaoDoMenu,
   INTENCOES, ErroBot, FUSO, VERSAO_FORMATO, LIMITES_PADRAO, FAIXAS, MAX_PEDIDOS, MAX_TEXTO, MAX_RESPOSTA, MAX_VENDEDORAS, MAX_ALTERACOES, MAX_INTERACOES_DIA, MAX_FIXADOS_BOT, BASE_VELHA_H, TEXTOS, TEXTO_INTENCAO, INTENCOES,
   detectarIntencoes, saudacaoDoDia, saudacaoDaMensagem, textoSaudacao, textoAbertura, textoConfirmaPedido, respostaConfirmacao, infoTransporte, decidirAcompanhamento, textoAcompanhamento, decidirEncaminhamentos, limparTexto, perguntaSemPedido,

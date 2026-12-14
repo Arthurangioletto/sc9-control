@@ -408,3 +408,14 @@ test('aviso temporário da transferência 02→01 só até segunda 14/12 às 18:
   assert.match(B.comAvisoTransferencia('Anotei.', antes), /^Anotei\.\n\nAviso: a transferência do armazém 02 para o 01 está interrompida.*Tamboré 01/s);
   assert.equal(B.comAvisoTransferencia('Anotei.', depois), 'Anotei.'); assert.equal(B.comAvisoTransferencia('', antes), '');
 });
+
+test('conversas reais: "no" não é nº, negação, abastecimento solto, correio, número por extenso e equipe lê a mensagem', () => {
+  const ped = (t) => B.extrairPedidos(t).pedidos;
+  assert.deepEqual(ped('incluir um item no 400003'), ['400003']); assert.deepEqual(ped('faltou um implante no 400010'), ['400010']);
+  assert.deepEqual(ped('pedido quatro zero zero zero zero um'), ['400001']); assert.deepEqual(ped('um dois três quatro cinco filhos'), []);
+  assert.deepEqual(B.detectarIntencoes('não é urgente 400001'), []); assert.deepEqual(B.detectarIntencoes('não é emergência 400010'), []);
+  assert.ok(B.detectarIntencoes('preciso de 10 do implante X').includes('estoque')); assert.ok(B.detectarIntencoes('OSS123 10').includes('estoque'));
+  assert.ok(B.detectarIntencoes('adiciona mais um produto no pedido 400005').includes('itens'));
+  assert.ok(B.paraEquipe(['documento'], 'segunda via da nota do 400001')); assert.ok(!B.paraEquipe(['documento'], 'nf 885001 pedido 400002'));
+  assert.ok(B.paraEquipe([], 'que absurdo, 3 dias e nao saiu o 400003'));
+});
