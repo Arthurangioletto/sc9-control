@@ -1,5 +1,7 @@
 # Revisão local das conexões da entrega
 
+> Atualização em 14/12/2026: a ligação com o Resumo foi implementada e validada localmente. Veja [configuração e limites da integração](sharepoint-delivery-integration.md). A revisão abaixo registra a situação anterior, de 19/11/2026; a ativação na hospedagem continua dependendo da configuração da conta correta do Render.
+
 ## Resultado
 
 O leitor SharePoint funciona no protótipo local. Ainda falta ligar essa leitura ao Resumo da operação do SC9. O experimento tem entrada própria e não altera o servidor, os acessos ou as telas do painel publicado.

@@ -539,7 +539,39 @@ test('compatibilidade: perfis antigos (recebimento, despacho) seguem como antes 
 
 test('bundle.js: só entraram os 3 perfis novos (cadastro, botões da lista e aba Recebimento Expedição); o resto ficou byte a byte igual (mais o bloqueio guardado à parte, com a lista de filiais)', () => {
   const crypto2 = require('node:crypto');
-  const atual = fs.readFileSync(path.join(__dirname, '..', 'bundle.js'), 'utf8');
+  let atual = fs.readFileSync(path.join(__dirname, '..', 'bundle.js'), 'utf8');
+  // Desfaz somente os ganchos revisados da entrega antes de verificar a baseline histórica dos perfis.
+  const entregaPatches = [
+  [
+    "[De,Be]=(0,g.useState)(\"\"),sc9Delivery=window.SC9DeliveryLive?.useDelivery?window.SC9DeliveryLive.useDelivery({enabled:!!p&&D===\"geral\"}):{state:null},Xe=",
+    "[De,Be]=(0,g.useState)(\"\"),Xe="
+  ],
+  [
+    "N=(0,g.useMemo)(()=>{let c=p?as(Ie,Ce,p.entregaCounts).filter(c=>!c.dayKey||!r||c.dayKey<=r):[];return window.SC9DeliveryLive?window.SC9DeliveryLive.forOverview(c,sc9Delivery.state,D):c},[Ie,Ce,p,r,D,sc9Delivery.state?.version,sc9Delivery.state?.ready])",
+    "N=(0,g.useMemo)(()=>p?as(Ie,Ce,p.entregaCounts).filter(c=>!c.dayKey||!r||c.dayKey<=r):[],[Ie,Ce,p,r])"
+  ],
+  [
+    "let c=as(Ie,Ce,p.entregaCounts);c=window.SC9DeliveryLive?window.SC9DeliveryLive.forOverview(c,sc9Delivery.state,D):c;return c.map(w=>w.dayKey&&r&&w.dayKey>r&&w.status===\"Atrasado\"?{...w,status:\"Pendente\"}:w)},[Ie,Ce,p,r,D,sc9Delivery.state?.version,sc9Delivery.state?.ready])",
+    "let c=as(Ie,Ce,p.entregaCounts);return c.map(w=>w.dayKey&&r&&w.dayKey>r&&w.status===\"Atrasado\"?{...w,status:\"Pendente\"}:w)},[Ie,Ce,p,r])"
+  ],
+  [
+    "deliveryConnection:sc9Delivery,sourceOrders:N,sourceFilter:{warehouse:f,day:x.day,status:x.status,item:x.item,itemKeys:x.item?p.itemToOrderKeys.get(x.item):null},",
+    ""
+  ],
+  [
+    "Na base importada, Cambuci considera Nota Fiscal ",
+    "No Cambuci, \"Enviado\" exige Nota Fiscal "
+  ],
+  [
+    " presença na Entrega; a conexão online atualiza este Resumo quando disponível. Outros armazéns seguem a base.",
+    " presença na Entrega; nos demais armazéns, considera Nota Fiscal"
+  ],
+  [
+    "A base importada não trouxe a aba Entrega. Sem conexão online, a classificação usa Nota Fiscal.",
+    "Aba Entrega não encontrada neste arquivo — \"Enviado\" está considerando só Nota Fiscal (sem confirmar despacho)"
+  ]
+];
+  for (const [novo, anterior] of entregaPatches) { assert.equal(atual.split(novo).length - 1, 1, 'gancho de entrega único'); atual = atual.replace(novo, anterior); }
   const trocas = [
     ['et.includes("recebimento")||et.includes("despacho"),Ae=', 'et.includes("recebimento")||et.includes("despacho")||et.includes("exp_bipar")||et.includes("exp_planilha")||et.includes("exp_pod"),Ae='],
     ['["ocorrencias","Ocorrências da expedição (digitar e acompanhar)"]]', '["ocorrencias","Ocorrências da expedição (digitar e acompanhar)"],["exp_bipar","Expedição: só bipar o pedido recebido"],["exp_planilha","Expedição: planilha de entrega (ver, filtrar, imprimir)"],["exp_pod","Expedição: conferir entregas (POD)"]]'],

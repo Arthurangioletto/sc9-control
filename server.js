@@ -1,5 +1,4 @@
-// Servidor sem dependências externas (só Node puro) — mais rápido de instalar
-// no Render e mais fácil de eu testar aqui antes de te entregar.
+// Servidor HTTP em Node; a conexão opcional com a entrega utiliza o MSAL da Microsoft.
 const Inventory = require("./inventory-integrity.js");
 const Stock = require("./stock-position.js");
 // carregado só quando a rota da gaveta é usada (os outros testes copiam só alguns arquivos do servidor)
@@ -25,7 +24,7 @@ const COOKIE_NAME = "sc9_auth";
 const PUBLIC_DIR = __dirname; // tudo solto na raiz do projeto agora — sem pasta "public"
 // só estes dois arquivos podem ser servidos por HTTP — evita expor server.js/storage.js
 // (que não têm segredo nenhum dentro, mas não custa não servir código-fonte à toa)
-const SERVABLE = new Set(["index.html", "bundle.js", "navigation.js", "navigation.css", "lot-filters.js", "lot-records.js", "expiry-panel.js", "operation-overview.js", "operation-flow.js", "operation-shipping.js", "operation-handoff.js", "operation-transfers.js", "inventory-presentation.js", "operation-live.js", "operation-productivity.js", "separador-dia.js", "inventory-integrity.js", "stock-position.js", "stock-import.js", "entradas-tdc.js", "entradas-tdc-ui.js", "entradas-tdc-relatorio.js"]);
+const SERVABLE = new Set(["delivery-live.js", "index.html", "bundle.js", "navigation.js", "navigation.css", "lot-filters.js", "lot-records.js", "expiry-panel.js", "operation-overview.js", "operation-flow.js", "operation-shipping.js", "operation-handoff.js", "operation-transfers.js", "inventory-presentation.js", "operation-live.js", "operation-productivity.js", "separador-dia.js", "inventory-integrity.js", "stock-position.js", "stock-import.js", "entradas-tdc.js", "entradas-tdc-ui.js", "entradas-tdc-relatorio.js"]);
 // ---- Armazenamento AUTOSSUFICIENTE (não depende do storage.js) ----
 // Arquivos próprios, separados do snapshot do SC9, pra atualizar o SC9 todo dia
 // nunca apagar nada disso:
@@ -39,6 +38,25 @@ const SB_URL = process.env.SUPABASE_URL;
 const SB_KEY = process.env.SUPABASE_SERVICE_KEY;
 const SB_BUCKET = process.env.SUPABASE_BUCKET || "sc9-data";
 const LOCAL_DIR = path.join(__dirname, "data");
+// A entrega online é separada do snapshot SC9 e só projeta confirmações no Resumo.
+let sharepointDeliveryMod = null;
+function sharepointDelivery() {
+  if (sharepointDeliveryMod) return sharepointDeliveryMod;
+  const file = process.env.SHAREPOINT_DELIVERY_CONFIG || path.join(LOCAL_DIR, "sharepoint-delivery-config.json");
+  let config = null, key = process.env.SHAREPOINT_DELIVERY_KEY || "";
+  if (process.env.SHAREPOINT_DELIVERY_CONFIG_JSON) {
+    try { config = JSON.parse(process.env.SHAREPOINT_DELIVERY_CONFIG_JSON); } catch { config = {}; }
+  } else if (fs.existsSync(file)) {
+    try { config = JSON.parse(fs.readFileSync(file, "utf8")); } catch { config = {}; }
+  }
+  if (config && !key && !EM_PRODUCAO) {
+    fs.mkdirSync(LOCAL_DIR, { recursive: true });
+    const keyFile = path.join(LOCAL_DIR, "sharepoint-delivery-key.txt");
+    if (!fs.existsSync(keyFile)) fs.writeFileSync(keyFile, crypto.randomBytes(32).toString("base64"), { mode: 0o600, flag: "wx" });
+    key = fs.readFileSync(keyFile, "utf8").trim();
+  }
+  return sharepointDeliveryMod = require("./sharepoint-delivery.js").createService({ config, key, load: objLoad, save: objSave });
+}
 const CONTROLE_OBJ = "controle-0201.json";
 const USUARIOS_OBJ = "usuarios-controle.json";
 const SALDO_OBJ = "saldo-lotes.json";
@@ -2007,6 +2025,30 @@ async function handleApi(req, res, pathname) {
 
   if (pathname === "/api/health" && method === "GET") {
     return sendJson(res, 200, { ok: true, time: new Date().toISOString() }); // público: só "está no ar" (sem detalhes de infraestrutura)
+  }
+
+  if (pathname === "/api/entrega-online" && method === "GET") {
+    const sess = await exigir(req, res, ["admin", "operador"], "geral"); if (!sess) return;
+    const service = sharepointDelivery();
+    const since = new URL(req.url, "http://localhost").searchParams.get("since") || "";
+    const result = await service.state({ canManage: sess.role === "admin", since });
+    void service.synchronize().catch(() => {});
+    return sendJson(res, 200, result);
+  }
+  if (["/api/entrega-online/conectar", "/api/entrega-online/atualizar", "/api/entrega-online/callback"].includes(pathname)) {
+    if (method !== (pathname.endsWith("/callback") ? "GET" : "POST")) return sendJson(res, 405, { error: "método não permitido" });
+    const sess = await exigir(req, res, ["admin"]); if (!sess) return;
+    const service = sharepointDelivery();
+    const binding = crypto.createHash("sha256").update(req.headers.cookie || sess.usuario || "local-admin").digest("hex");
+    try {
+      if (pathname.endsWith("/conectar")) return sendJson(res, 200, { url: await service.connect(binding) });
+      if (pathname.endsWith("/callback")) {
+        await service.callback(new URL(req.url, "http://localhost").searchParams, binding);
+        res.writeHead(303, { Location: "/" }); res.end(); return;
+      }
+      await service.synchronize({ manual: true });
+      return sendJson(res, 200, await service.state({ canManage: true }));
+    } catch (error) { return sendJson(res, 400, { error: error.publicMessage || "Não foi possível atualizar a conexão com a entrega." }); }
   }
 
   // Consumo do armazenamento desde que o servidor subiu (só administrador): quantas leituras reais ao Supabase (download = egress),
@@ -5544,8 +5586,8 @@ const server = http.createServer((req, res) => {
   } catch {
     res.writeHead(400); res.end("URL inválida"); return;
   }
-  if (url.pathname.startsWith("/api/")) {
-    handleApi(req, res, url.pathname).catch((e) => {
+  if (url.pathname.startsWith("/api/") || url.pathname === "/auth/callback") {
+    handleApi(req, res, url.pathname === "/auth/callback" ? "/api/entrega-online/callback" : url.pathname).catch((e) => {
       console.error("Erro inesperado:", e);
       sendJson(res, 500, { error: "erro interno" });
     });

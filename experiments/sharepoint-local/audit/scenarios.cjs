@@ -148,7 +148,7 @@ test('a última página permanece acessível quando as pendências caem de 51 pa
   const context={React:{createElement:(component,value)=>{
     if(component==='overview')props=value;
     else listProps=value;
-  }},window:{SC9OperationOverview:'overview'},ae:original,_e:[],f:'__ALL__',
+  }},window:{SC9OperationOverview:'overview'},sc9Delivery:{state:null},N:original,ae:original,_e:[],f:'__ALL__',
     p:{warehousesPresent:['Cambuci'],entregaPresent:true},lo:{},ye:'Todos',r:'2026-11-19',
     x:{day:null,status:null,item:null},J:{savedAt:'2026-11-19'},mt:()=>{},Ce:new Date('2026-11-19'),
     Ol:'table',Q:()=>{},H:()=>{}};
