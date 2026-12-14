@@ -116,39 +116,51 @@ const atrasoDigitando = (texto, rnd) => Math.round(limitar(String(texto || '').l
 const intervaloEntreEnvios = (rnd) => Math.round(6000 + rnd() * 6000);              // nunca duas mensagens com menos de 6 s de intervalo no número todo
 
 /* ---------- tetos diários (disjuntor: se estourar, para de responder até o dia seguinte) ---------- */
-const LIMITES_PADRAO = { porDia: 250, porContatoDia: 40, idadeMaximaH: 72 };
+const LIMITES_PADRAO = { porDia: 250, porContatoDia: 15, idadeMaximaH: 72, proativoContatoDia: 6, janelaProativoH: 24 }; // proativo = aviso de etapa / resposta da equipe: no máximo 6 por contato por dia e só a quem falou com o bot nas últimas 24 h
 function lerLimites(env) {
   const e = env || {}, n = (v, p) => { const x = Number(v); return Number.isFinite(x) && x > 0 ? Math.floor(x) : p; };
-  return { porDia: n(e.LIMITE_ENVIOS_DIA, LIMITES_PADRAO.porDia), porContatoDia: n(e.LIMITE_ENVIOS_CONTATO_DIA, LIMITES_PADRAO.porContatoDia), idadeMaximaH: n(e.IDADE_MAXIMA_HORAS, LIMITES_PADRAO.idadeMaximaH) };
+  return { porDia: n(e.LIMITE_ENVIOS_DIA, LIMITES_PADRAO.porDia), porContatoDia: n(e.LIMITE_ENVIOS_CONTATO_DIA, LIMITES_PADRAO.porContatoDia), idadeMaximaH: n(e.IDADE_MAXIMA_HORAS, LIMITES_PADRAO.idadeMaximaH), proativoContatoDia: n(e.LIMITE_PROATIVO_CONTATO_DIA, LIMITES_PADRAO.proativoContatoDia), janelaProativoH: n(e.JANELA_PROATIVO_HORAS, LIMITES_PADRAO.janelaProativoH) };
 }
 const estadoNovo = (dia) => ({ dia, total: 0, porContato: {} });
 function estadoDoDia(estado, dia) { return estado && estado.dia === dia ? estado : estadoNovo(dia); }
-function podeEnviar(estado, contato, dia, lim) {
+function podeEnviar(estado, contato, dia, lim, proativo) {
   const e = estadoDoDia(estado, dia);
   if (e.total >= lim.porDia) return { ok: false, motivo: 'teto diário de envios atingido' };
   if ((e.porContato[contato] || 0) >= lim.porContatoDia) return { ok: false, motivo: 'teto diário deste contato atingido' };
+  if (proativo && ((e.proativos || {})[contato] || 0) >= (lim.proativoContatoDia || LIMITES_PADRAO.proativoContatoDia)) return { ok: false, motivo: 'teto diário de avisos proativos deste contato atingido' };
   return { ok: true };
 }
-function contarEnvio(estado, contato, dia) {
-  const e = estadoDoDia(estado, dia), porContato = Object.assign({}, e.porContato);
+function contarEnvio(estado, contato, dia, proativo) {
+  const e = estadoDoDia(estado, dia), porContato = Object.assign({}, e.porContato), proativos = Object.assign({}, e.proativos);
   porContato[contato] = (porContato[contato] || 0) + 1;
-  return { dia, total: e.total + 1, porContato };
+  if (proativo) proativos[contato] = (proativos[contato] || 0) + 1;
+  return { dia, total: e.total + 1, porContato, proativos };
 }
+/* Aviso que o bot começa sozinho (etapa do pedido, resposta da equipe) só vai a quem falou com ele nas últimas 24 h (janela de atendimento do WhatsApp). */
+const dentroDaJanela = (ultimaEntrada, agora, lim) => Number(ultimaEntrada) > 0 && agora - Number(ultimaEntrada) <= (lim.janelaProativoH || 24) * 3600e3;
+/* Espera aleatória antes de esvaziar a fila quando o atendimento abre (3 a 12 min): evita uma rajada exatamente às 08:00. */
+const esperaAbertura = (rnd) => Math.round(3 * 60e3 + rnd() * 9 * 60e3);
 
 /* ---------- reconexão: PARAR em vez de insistir quando o WhatsApp derruba o aparelho ---------- */
 const MOTIVOS_PARADA = {
   401: 'O aparelho foi desconectado (saiu de "Aparelhos conectados" ou a sessão foi encerrada). Escaneie o QR de novo; não vou reconectar sozinho.',
+  500: 'A sessão do WhatsApp ficou inválida (sessão corrompida). Escaneie o QR de novo; não vou insistir.',
   403: 'O WhatsApp recusou a conexão (possível restrição do número). Parei de propósito: não tente de novo antes de verificar o número no celular.',
   411: 'Versão incompatível com o app do celular. Atualize o WhatsApp Business e o conector.',
   440: 'Outra instância assumiu a sessão (conexão substituída). Parei para não brigar pela conexão.',
 };
-function decidirReconexao(codigo, tentativas) {
-  const c = Number(codigo);
+/* tentativas = falhas seguidas SEM uma conexão estável (a conexão só conta como boa depois de ESTAVEL_MS aberta). rnd = função 0..1 (jitter). */
+const ESTAVEL_MS = 2 * 60e3, MAX_REINICIOS_515 = 3;
+function decidirReconexao(codigo, tentativas, rnd) {
+  const c = Number(codigo), r = typeof rnd === 'function' ? rnd : Math.random, jitter = (ms) => Math.round(ms * (0.8 + r() * 0.4));
   if (MOTIVOS_PARADA[c]) return { acao: 'parar', motivo: MOTIVOS_PARADA[c] };
-  if (c === 515) return { acao: 'reconectar', esperaMs: 1500, motivo: 'reinício pedido pelo WhatsApp (normal após o pareamento)' };
   const n = Math.max(0, Number(tentativas) || 0);
+  if (c === 515) { // reinício normal logo depois do pareamento; se repetir sem a conexão ficar estável, é laço: para
+    if (n >= MAX_REINICIOS_515) return { acao: 'parar', motivo: 'O WhatsApp pediu reinício várias vezes seguidas (' + n + '). Parei para não ficar em laço de conexão.' };
+    return { acao: 'reconectar', esperaMs: jitter(3000 * Math.pow(2, n)), motivo: 'reinício pedido pelo WhatsApp (normal após o pareamento)' };
+  }
   if (n >= 12) return { acao: 'parar', motivo: 'Muitas falhas seguidas de conexão (' + n + '). Parei; verifique a rede e o celular.' };
-  return { acao: 'reconectar', esperaMs: Math.min(300000, 5000 * Math.pow(2, n)), motivo: 'conexão perdida (código ' + (c || '?') + ')' };
+  return { acao: 'reconectar', esperaMs: jitter(Math.min(300000, 5000 * Math.pow(2, n))), motivo: 'conexão perdida (código ' + (c || '?') + ')' };
 }
 
 /* ---------- fila das mensagens recebidas fora do horário (processadas na próxima abertura) ---------- */
@@ -159,6 +171,9 @@ function enfileirar(fila, msg) {
   const nova = f.concat([msg]);
   return nova.length > MAX_FILA ? nova.slice(nova.length - MAX_FILA) : nova;
 }
+/* Quem o SC9 ainda não reconheceu como cadastrado pode ter no máximo 3 mensagens na fila (um estranho não enche a fila de 500 e empurra as das vendedoras). */
+const MAX_FILA_DESCONHECIDO = 3;
+const filaCheia = (fila, telefone, conhecido) => !conhecido && (Array.isArray(fila) ? fila : []).filter((x) => x.telefone === telefone).length >= MAX_FILA_DESCONHECIDO;
 const retirar = (fila, id) => (Array.isArray(fila) ? fila.filter((x) => x.id !== id) : []);
 
 /* ---------- mensagem de ausência (uma por contato por janela fechada) ---------- */
@@ -170,6 +185,6 @@ module.exports = {
   partesSP, somaDias, msDeSP, lerHorario, aberto, proximaAbertura, chaveJanelaFechada,
   ehConversaIndividual, telefoneDoJid, telefoneDaChave, desembrulhar, lerMensagem, segundosDaMensagem, MIMES_IMAGEM,
   atrasoAntesDeResponder, atrasoDigitando, intervaloEntreEnvios,
-  lerLimites, estadoNovo, estadoDoDia, podeEnviar, contarEnvio, decidirReconexao,
-  enfileirar, retirar,
+  lerLimites, estadoNovo, estadoDoDia, podeEnviar, contarEnvio, decidirReconexao, dentroDaJanela, esperaAbertura, ESTAVEL_MS,
+  enfileirar, retirar, filaCheia,
 };

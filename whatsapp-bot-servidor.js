@@ -106,10 +106,10 @@ module.exports = function criar(d) {
     const s = await sugLer().catch(() => null); if (!s) return;
     const t = agoraMs(), k = String(tel || '').replace(/[^\d+]/g, '').slice(0, 20); if (k.length < 8) return;
     const it = s.quem[k] || (s.quem[k] = { nome: '', n: 0, primeira: new Date(t).toISOString() });
-    it.n += 1; it.ultima = new Date(t).toISOString(); const nm = B.limparTexto(nome, 40); if (nm) it.nome = nm;
+    const novoNumero = it.n === 0; it.n += 1; it.ultima = new Date(t).toISOString(); const nm = B.limparTexto(nome, 40); if (nm) it.nome = nm;
     for (const [q, v] of Object.entries(s.quem)) if (t - Date.parse(v.ultima || v.primeira) > 7 * 864e5) delete s.quem[q];
     const ks = Object.keys(s.quem); if (ks.length > 100) for (const q of ks.sort((a, b) => String(s.quem[a].ultima).localeCompare(String(s.quem[b].ultima))).slice(0, ks.length - 100)) delete s.quem[q];
-    sugSujo = true; await sugGravar(true); // evento raro e importante: grava já (o servidor grátis dorme)
+    sugSujo = true; await sugGravar(novoNumero); // número novo: grava já (o servidor grátis dorme); o mesmo número de novo só marca para gravar (no máximo a cada 10 min), então estranho insistente não gera gravação a cada mensagem
   };
   const sugContar = async ({ intencoes, duvida }) => {
     const s = await sugLer().catch(() => null); if (!s) return;
@@ -183,7 +183,8 @@ module.exports = function criar(d) {
       for (const x of itens) {
         const l = linhas.find((y) => y.id === x.item); if (!l) continue;
         const ms = (l.mensagens || []).filter((m) => m.de === 'equipe'), ult = ms[ms.length - 1];
-        const t = String((ult && ult.texto) || l.resposta || '').trim();
+        const bruto = String((ult && ult.texto) || l.resposta || '').trim(), temLink = /(?:https?:\/\/|www\.)\S+/i.test(bruto);
+        const t = bruto.replace(/(?:https?:\/\/|www\.)\S+/gi, '').replace(/\s{2,}/g, ' ').trim() + (temLink ? ' (tinha um link; a equipe te manda por aqui)' : ''); // o bot nunca manda link por conta própria (parece spam)
         if (!t || /^(Respondido automaticamente|Simulação)/.test(t)) continue;
         const assin = (ult ? ult.id : 'r') + '|' + t.slice(0, 60); if (x.enviada === assin) continue;
         x.enviada = assin;
@@ -265,6 +266,7 @@ module.exports = function criar(d) {
    *        fixar: boolean (só o simulador escolhe; as origens reais sempre fixam), criarItem: boolean (idem; o simulador cria item de teste), ctx: { rastrear, ocorrencias, solicitacoes } }.
    * Devolve { resposta ('' = nada a enviar), tipo, pedidos, decisoes, vendedora, fixou, fixaria, item, gravou, duplicada, ignorada }. */
   async function atender(msg, opc) {
+    let veioDoMenu = false; // pedido fora da base só é fixado se ela escreveu "pedido" (a leitura de print também acrescenta a palavra) ou escolheu uma opção do menu
     const origem = opc.origem, simulando = origem === 'simulador', real = !simulando;
     const fixar = real || opc.fixar === true, criarItem = real || opc.criarItem !== false, gravarLog = real || fixar;
     const agora = agoraMs(), hoje = B.diaSP(agora), telefone = '+' + String(msg.de || '').replace(/\D/g, '');
@@ -313,6 +315,7 @@ module.exports = function criar(d) {
       let classe = B.tipoSemPedido(textoMsg), confirmouPedido = false, negouPedido = false;
       const chaveMenu = 'menu|' + chave, nOpcao = B.opcaoDoMenu(textoMsg);
       const mp = real ? await menuPendente(chaveMenu, agora) : null;
+      veioDoMenu = Boolean(mp);
       // transferência / estoque: o número é do PRODUTO, não de um pedido, a menos que ela escreva "pedido"
       if (pedidos.length && (intencoes.includes('estoque') || (mp && mp.estado === 'opcao' && mp.opcao === 5)) && !/(?:\bpedidos?|\bped\b|\bpdd|\bpv)(?![a-z])/i.test(textoMsg)) pedidos = [];
       if (real && pedidos.length && confirmacoes.has(chave)) { confirmacoes.delete(chave); await confirmacoesGravar(chave, null); } // mandou o número: a pergunta pendente perde o sentido
@@ -425,7 +428,7 @@ module.exports = function criar(d) {
     const decisoes = resultados.map((x) => ({ pedido: x.pedido, situacao: x.resumo ? x.resumo.situacao : 'erro', fixacao: !x.resumo ? 'nenhuma' : x.resumo.concluido ? 'concluido' : 'nenhuma' }));
     const fixados = [], fixaria = []; let gravouLog = false, item = null, saiu = '';
     const trabalho = async () => {
-      const candidatos = resultados.filter((x) => x.resumo && !x.resumo.concluido && (x.resumo.encontrado || x.resumo.situacao === 'nao_achado')); // todo pedido em aberto citado é fixado (cancelamento também: a equipe precisa ver)
+      const candidatos = resultados.filter((x) => x.resumo && !x.resumo.concluido && (x.resumo.encontrado || (x.resumo.situacao === 'nao_achado' && (veioDoMenu || /(?:\bpedidos?|\bped\b|\bpdd|\bpv)(?![a-z])/i.test(textoMsg))))); // pedido que NÃO está na base só é fixado se ela escreveu "pedido" (ou veio do menu): um número qualquer não ocupa a lista de fixados. Todo pedido em aberto citado é fixado (cancelamento também: a equipe precisa ver)
       const dia = fixar || gravarLog ? B.normalizarDia(await d.objLoadParaGravar(arquivoDoDia(hoje)), hoje) : await diaLer(hoje);
       if (real && chaveMsg && await idJaGravado(dia, chaveMsg, hoje, agora)) return 'duplicada';
       if (candidatos.length) {
@@ -628,6 +631,7 @@ module.exports = function criar(d) {
     return true;
   }
 
+  let avisouTokenFraco = false;
   const falhasToken = new Map();
   const tokenInvalidoDemais = (ip) => { const t = agoraMs(), r = falhasToken.get(ip); return Boolean(r && t - r.inicio < 10 * 60e3 && r.n >= 20); };
   const registraFalhaToken = (ip) => { const t = agoraMs(), r = falhasToken.get(ip); if (!r || t - r.inicio > 10 * 60e3) falhasToken.set(ip, { inicio: t, n: 1 }); else r.n++; if (falhasToken.size > 2000) falhasToken.clear(); };
@@ -639,8 +643,10 @@ module.exports = function criar(d) {
     let origem, ip = !xff.length ? String(req.socket.remoteAddress || '') : saltos > 0 ? xff[Math.max(0, xff.length - saltos)] : xff[0];
     if (cab) {
       if (!ativo()) return d.sendJson(res, 404, { error: 'não encontrado' });
-      if (tokenInvalidoDemais(ip)) return d.sendJson(res, 429, { error: 'Muitas tentativas com token inválido. Aguarde alguns minutos.' });
-      if (!e.WHATSAPP_INGEST_TOKEN || !iguaisSeguro(cab, e.WHATSAPP_INGEST_TOKEN)) { registraFalhaToken(ip); return d.sendJson(res, 401, { error: 'token inválido' }); }
+      const tokenCerto = Boolean(e.WHATSAPP_INGEST_TOKEN) && iguaisSeguro(cab, e.WHATSAPP_INGEST_TOKEN); // o token certo nunca fica bloqueado (quem forja X-Forwarded-For não consegue trancar o conector); o bloqueio só vale para token errado
+      if (!tokenCerto && tokenInvalidoDemais(ip)) return d.sendJson(res, 429, { error: 'Muitas tentativas com token inválido. Aguarde alguns minutos.' });
+      if (!tokenCerto) { registraFalhaToken(ip); return d.sendJson(res, 401, { error: 'token inválido' }); }
+      if (String(e.WHATSAPP_INGEST_TOKEN).length < 32 && !avisouTokenFraco) { avisouTokenFraco = true; console.warn('Bot de WhatsApp: WHATSAPP_INGEST_TOKEN tem menos de 32 caracteres; troque por um token longo e aleatório (mesmo valor no conector).'); }
       origem = 'ingest';
     } else {
       const sess = await d.exigir(req, res, ['admin']); if (!sess) return;
@@ -665,6 +671,9 @@ module.exports = function criar(d) {
       if (origem !== 'ingest') return d.sendJson(res, 403, { error: 'ação permitida apenas ao conector' });
       const itemId = typeof corpo.item === 'string' ? corpo.item : '';
       if (!/^[\w.:\-]{1,80}$/.test(itemId)) return d.sendJson(res, 400, { error: 'Informe "item" (o id do item da Central).' });
+      let podeFechar = false; // só fecha item que o próprio bot abriu pelo WhatsApp e que ninguém da equipe assumiu ainda
+      try { const linhas = ctx && ctx.solicitacoesLer ? await Promise.resolve(ctx.solicitacoesLer()) : null; const l = Array.isArray(linhas) ? linhas.find((x) => x && x.id === itemId) : null; podeFechar = Boolean(l && l.zap && ['ingest', 'whatsapp'].includes(l.zap.fonte) && !l.zap.simulacao && l.status === 'recebida'); } catch { podeFechar = false; }
+      if (!podeFechar) return d.sendJson(res, 200, { ok: true, ignorado: true });
       if (ctx && ctx.solicitacoes) await ctx.solicitacoes({ acao: 'status', id: itemId, status: 'concluida', resposta: 'Respondido automaticamente pelo conector de WhatsApp.' }).catch((e) => console.error('Bot de WhatsApp: item não marcado como respondido:', e && e.message));
       return d.sendJson(res, 200, { ok: true });
     }

@@ -16,7 +16,8 @@ const agoraTxt = () => new Date().toLocaleString('pt-BR', { timeZone: L.FUSO });
 const log = (nivel, texto) => { (nivel === 'erro' ? console.error : console.log)('[' + agoraTxt() + '] [conector] ' + texto); };
 
 /* ---------- configuração ---------- */
-const SC9_URL = String(env.SC9_URL || '').replace(/\/+$/, '');
+let SC9_URL = String(env.SC9_URL || '').replace(/\/+$/, '');
+if (/^http:\/\//i.test(SC9_URL) && !/^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|$)/i.test(SC9_URL)) { SC9_URL = SC9_URL.replace(/^http:/i, 'https:'); console.warn('[conector] SC9_URL em http:// fora da máquina local: usando https:// (o token nunca vai sem criptografia).'); }
 const TOKEN = String(env.WHATSAPP_INGEST_TOKEN || '');
 const DIR = path.resolve(env.SESSAO_DIR || path.join(__dirname, 'sessao'));
 const modo = String(env.MODO || 'sombra').toLowerCase() === 'responde' ? 'responde' : 'sombra';
@@ -56,7 +57,8 @@ const armazem = {
 async function chamarSc9(corpo) {
   const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 70000);
   try {
-    const r = await fetch(SC9_URL + '/api/whatsapp/ingest', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Ingest-Token': TOKEN }, body: JSON.stringify(corpo), signal: ctl.signal });
+    const r = await fetch(SC9_URL + '/api/whatsapp/ingest', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Ingest-Token': TOKEN }, body: JSON.stringify(corpo), signal: ctl.signal, redirect: 'manual' }); // nunca segue redirecionamento: o token não pode ir para outro endereço
+    if (r.status >= 300 && r.status < 400) return { ok: false, status: 503, dados: null }; // tratado como indisponível: a mensagem fica na fila
     let dados = null; try { dados = await r.json(); } catch { dados = null; }
     return { ok: r.ok, status: r.status, dados };
   } finally { clearTimeout(t); }
@@ -64,7 +66,7 @@ async function chamarSc9(corpo) {
 const sc9 = { ingest: chamarSc9, respondida: chamarSc9 };
 
 /* ---------- WhatsApp (Baileys) ---------- */
-let sock = null, parado = false, tentativas = 0, motivoParada = '', reiniciando = false;
+let sock = null, parado = false, tentativas = 0, motivoParada = '', reiniciando = false, timerEstavel = null;
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
 const idsDoBot = new Set(), enviandoPara = new Map(), telDoJid = new Map(); // telDoJid: jid -> telefone visto em mensagens de clientes (para reconhecer o humano quando o contato é LID sem mapeamento)
 const imagens = new Map(); // id da mensagem -> { mime, b64 }: só em memória (nunca vai para o disco) e só para quem pediu leitura de imagem (LER_IMAGENS=1)
@@ -114,7 +116,7 @@ async function aoReceber(lote) {
       const telefone = await telefoneDaMensagem(msg);
       if (!telefone) { log('aviso', 'Mensagem sem telefone identificável (contato LID sem mapeamento): ignorada.'); continue; }
       const seg = L.segundosDaMensagem(msg.messageTimestamp);
-      if (LER_IMAGENS && lida.tipo === 'image' && !lida.texto) await baixarImagem(msg, k.id); // print sem legenda: baixa para o SC9 ler (falhou? segue com o aviso de sempre)
+      if (LER_IMAGENS && lida.tipo === 'image' && !lida.texto && orq.ehConhecido(telefone)) await baixarImagem(msg, k.id); // print sem legenda: baixa para o SC9 ler (falhou? segue com o aviso de sempre)
       await orq.receber({ id: k.id, jid: k.remoteJid, telefone, nome: String(msg.pushName || '').slice(0, 60), tipo: lida.tipo, texto: lida.texto, hora: seg ? seg * 1000 : Date.now() });
     } catch (e) { log('erro', 'Erro ao tratar uma mensagem: ' + (e && e.message)); }
   }
@@ -147,6 +149,9 @@ function parar(motivo) {
   try { if (sock) sock.end(undefined); } catch { /* já fechado */ }
   sock = null;
 }
+function limparSessoesAntigas() { // sessões encerradas guardam chaves: não ficam mais de 7 dias no disco
+  try { for (const n of fs.readdirSync(DIR)) { const m = /^auth-encerrada-(\d+)$/.exec(n); if (m && Date.now() - Number(m[1]) > 7 * 24 * 3600e3) fs.rmSync(path.join(DIR, n), { recursive: true, force: true }); } } catch (e) { log('aviso', 'Não consegui limpar sessões antigas: ' + (e && e.message)); }
+}
 function guardarSessaoInvalida() { // sessão encerrada pelo WhatsApp: guarda a pasta para a próxima partida pedir um QR novo
   const auth = path.join(DIR, 'auth');
   try { if (fs.existsSync(auth)) fs.renameSync(auth, path.join(DIR, 'auth-encerrada-' + Date.now())); } catch (e) { log('erro', 'Não consegui separar a sessão antiga: ' + e.message); }
@@ -177,11 +182,11 @@ async function conectar() {
         sock.requestPairingCode(telefonePareamento).then((codigo) => log('info', 'CÓDIGO DE PAREAMENTO: ' + codigo + '  (no celular: WhatsApp Business > Configurações > Aparelhos conectados > Conectar um aparelho > Conectar com número de telefone)')).catch((e) => log('erro', 'Não consegui gerar o código de pareamento: ' + e.message));
       }
       if (u.qr && !telefonePareamento) { log('info', 'Escaneie este QR no celular (WhatsApp Business > Configurações > Aparelhos conectados > Conectar um aparelho):'); require('qrcode-terminal').generate(u.qr, { small: true }); }
-      if (u.connection === 'open') { tentativas = 0; caiuEm = 0; log('info', 'Conectado ao WhatsApp. Modo: ' + modo.toUpperCase() + (modo === 'sombra' ? ' (não envia nada).' : ' (responde).')); }
+      if (u.connection === 'open') { orq.reconectou(); clearTimeout(timerEstavel); timerEstavel = setTimeout(() => { tentativas = 0; }, L.ESTAVEL_MS); caiuEm = 0; log('info', 'Conectado ao WhatsApp. Modo: ' + modo.toUpperCase() + (modo === 'sombra' ? ' (não envia nada).' : ' (responde).')); }
       if (u.connection === 'close') {
         const codigo = u.lastDisconnect && u.lastDisconnect.error && u.lastDisconnect.error.output ? u.lastDisconnect.error.output.statusCode : 0;
-        sock = null; if (!caiuEm) caiuEm = Date.now();
-        const dec = L.decidirReconexao(codigo, tentativas);
+        sock = null; clearTimeout(timerEstavel); if (!caiuEm) caiuEm = Date.now();
+        const dec = L.decidirReconexao(codigo, tentativas, Math.random);
         if (dec.acao === 'parar') { if (codigo === DisconnectReason.loggedOut) guardarSessaoInvalida(); parar(dec.motivo); return; }
         tentativas += 1; log('aviso', 'Reconectando em ' + Math.round(dec.esperaMs / 1000) + ' s — ' + dec.motivo);
         setTimeout(conectar, dec.esperaMs);
@@ -189,17 +194,20 @@ async function conectar() {
     });
   } catch (e) {
     log('erro', 'Falha ao iniciar a conexão: ' + (e && e.message));
-    const dec = L.decidirReconexao(0, tentativas); tentativas += 1;
+    const dec = L.decidirReconexao(0, tentativas, Math.random); tentativas += 1;
     if (dec.acao === 'parar') parar(dec.motivo); else setTimeout(conectar, dec.esperaMs);
   } finally { reiniciando = false; }
 }
 
 /* ---------- partida ---------- */
 log('info', 'Iniciando. Modo ' + modo.toUpperCase() + ' · horário ' + String(Math.floor(cfg.horario.ini / 60)).padStart(2, '0') + ':' + String(cfg.horario.ini % 60).padStart(2, '0') + '–' + String(Math.floor(cfg.horario.fim / 60)).padStart(2, '0') + ':' + String(cfg.horario.fim % 60).padStart(2, '0') + ' (Brasília) · tetos ' + cfg.limites.porDia + '/dia, ' + cfg.limites.porContatoDia + '/contato.');
+limparSessoesAntigas();
 orq.carregar().then(() => conectar());
 setInterval(() => { orq.tick().catch((e) => log('erro', 'tick: ' + (e && e.message))); }, 60000).unref();
 setInterval(() => { if (caiuEm && Date.now() - caiuEm > 10 * 60e3) avisarDono('Sem conexão com o WhatsApp há mais de 10 minutos.'); }, 60000).unref();
-setInterval(() => { if (modo !== 'responde') return; orq.acompanhar().catch((e) => log('erro', 'acompanhar: ' + (e && e.message))); orq.respostasEquipe().catch((e) => log('erro', 'respostas da equipe: ' + (e && e.message))); }, 300000).unref();
+(function proativos() { // a cada 4 a 7 min (aleatório): ritmo regular demais parece robô
+  setTimeout(() => { if (modo === 'responde') { orq.acompanhar().catch((e) => log('erro', 'acompanhar: ' + (e && e.message))); orq.respostasEquipe().catch((e) => log('erro', 'respostas da equipe: ' + (e && e.message))); } proativos(); }, Math.round(4 * 60e3 + Math.random() * 3 * 60e3)).unref();
+})();
 setInterval(() => { if (modo !== 'responde') return; orq.reverificar().catch((e) => log('erro', 'reverificar: ' + (e && e.message))); }, 15 * 60000).unref();
 setInterval(() => { const e = orq.estado(); log('info', (parado ? 'PARADO (' + motivoParada.slice(0, 60) + ')' : 'ativo') + ' · ' + (e.aberto ? 'aberto' : 'fechado') + ' · fila ' + e.fila + ' · envios hoje ' + e.enviosHoje); }, 30 * 60000).unref();
 setInterval(() => {}, 1 << 30); // mantém o processo vivo mesmo parado (um serviço que sai é reiniciado sozinho pela hospedagem e voltaria a tentar conectar)

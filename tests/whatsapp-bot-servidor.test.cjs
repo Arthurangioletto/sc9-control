@@ -163,7 +163,7 @@ test('a caixa na Central: resposta sugerida com a situação atual, sem nomes de
   const d = await lista(); const it = d.ativos.find((l) => l.origem === 'whatsapp' && l.pedido === '400002');
   assert.ok(it, 'item com vários pedidos'); assert.equal(it.pedidos.length, 5);
   const t = it.respostaSugerida;
-  semNomes(t); assert.match(t, /\*Pedido 400002\*\n(?:[^\n]*→[^\n]*\n)?Saiu em \d\d\/\d\d/); assert.ok(!/atras|prazo|venc/i.test(t), 'a vendedora não recebe a palavra atraso');
+  semNomes(t); assert.match(t, /\*Pedido 400002\*\n(?:[^\n]*→[^\n]*\n)?(?:Saiu em|Já está liberado para o cliente retirar, liberado desde) \d\d\/\d\d/); assert.ok(!/atras|prazo|venc/i.test(t), 'a vendedora não recebe a palavra atraso');
   assert.match(t, /\*Pedido 400003\*\n(?:[^\n]*→[^\n]*\n)?[\s\S]*vou pedir prioridade\./);
   assert.equal(it.prioridade, 'alta', 'pedido que não desceu: item da Central já nasce como prioridade');
   assert.match(t, /\*Pedido 400004\*[\s\S]*ainda não desceu para a expedição/); assert.ok(!/\*Pedido 400004\*[^*]*pronto/i.test(t), '"só a saída prova": nota emitida sem saída não é "pronto"');
@@ -381,6 +381,11 @@ test('/ingest (conector): legenda e nome do arquivo valem como texto; "respondid
   assert.equal((await S.call('/api/whatsapp/ingest', { acao: 'respondida', id: 'ext-resp-1', item: '../x y' }, { headers: H })).status, 400);
   assert.equal((await S.call('/api/whatsapp/ingest', { acao: 'respondida', id: 'ext-resp-1', item: itemId }, { headers: H })).status, 200);
   const it = (await todasZap()).find((l) => l.id === itemId); assert.equal(it.status, 'concluida'); assert.match(it.resposta, /conector/);
+  const de = await S.call('/api/whatsapp/ingest', { acao: 'respondida', id: 'ext-resp-1', item: itemId }, { headers: H }); assert.equal(de.status, 200); assert.equal(de.data.ignorado, true, 'item já encerrado: não fecha de novo'); // só fecha item do bot que ninguém assumiu
+  const alheio = await S.call('/api/whatsapp/ingest', { acao: 'respondida', id: 'x', item: 'nao-existe-123' }, { headers: H }); assert.equal(alheio.data.ignorado, true);
+  // token errado em excesso bloqueia quem erra, mas nunca o conector com o token certo
+  for (let i = 0; i < 25; i++) await S.call('/api/whatsapp/ingest', { id: 'lixo' + i, telefone: TEL_VERA, texto: 'oi' }, { headers: { 'X-Ingest-Token': 'errado' + i, 'X-Forwarded-For': '203.0.113.9' } });
+  const ok = await S.call('/api/whatsapp/ingest', { id: 'ext-resp-2', telefone: TEL_VERA, texto: 'oi' }, { headers: Object.assign({ 'X-Forwarded-For': '203.0.113.9' }, H) }); assert.equal(ok.status, 200, 'token certo passa mesmo depois de muitas falhas');
 });
 
 test('simulador: mostra a resposta exata, NÃO fixa por padrão, cria item de teste encerrado ("Simulação") e a fixação real é opcional', async () => {
@@ -487,7 +492,7 @@ test('menu de opções: "oi" mostra o menu (1 vez a cada 30 min), a opção pede
   r = await ing('menu-2', 'oi'); assert.ok(!/1 – Ver o status/.test(r.respostaSugerida), 'não repete o menu em 30 minutos');
   r = await ing('menu-3', '6'); assert.match(r.respostaSugerida, /Pode me contar o que você precisa\?.*analisar e já peço prioridade/);
   r = await ing('menu-4', 'o cliente quer trocar a cor do implante e não sei com quem falar');
-  assert.match(r.respostaSugerida, /Anotei e já passei para a equipe: vai ser analisado e já estou pedindo prioridade/);
+  assert.match(r.respostaSugerida, /Anotei e já passei para a equipe; eles te respondem em breve/);
   let it = (await todasZap()).find((l) => l.zap.alerta === 'duvida' && /trocar a cor do implante/.test(l.texto || '')); assert.ok(it, 'a equipe lê o texto do "Outros"'); assert.equal(it.prioridade, 'urgente');
   r = await ing('menu-5', 'menu'); assert.match(r.respostaSugerida, /1 – Ver o status/);
   r = await ing('menu-6', '2'); assert.match(r.respostaSugerida, /Posso pedir prioridade, sim\. Qual é o número do pedido\?/);

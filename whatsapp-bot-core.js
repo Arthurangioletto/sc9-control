@@ -221,7 +221,7 @@ const TEXTOS = Object.freeze({
   naoAchadoJaPedido: 'Ainda não vejo esse pedido na base, e a prioridade já está pedida; a equipe acompanha e atualiza os dados.',
   registrou: 'Como ele ainda não desceu para a expedição, vou pedir prioridade.',
   registrouVar: ['Como ele ainda não desceu para a expedição, vou pedir prioridade.', 'Já que ele ainda não desceu para a expedição, vou pedir prioridade.', 'Como ainda não desceu para a expedição, vou pedir prioridade.'],
-  outrosAnotado: 'Anotei e já passei para a equipe: vai ser analisado e já estou pedindo prioridade. Eles te respondem em breve.',
+  outrosAnotado: 'Anotei e já passei para a equipe; eles te respondem em breve.',
   passeiEquipe: 'Anotei e já passei para a equipe; eles te respondem em breve.',
   transfFalta: 'Anotei o produto! Me diz também a quantidade que você precisa, por favor. Onde tem saldo a equipe vê.',
   sugestaoAnotada: 'Obrigado pela sugestão! Já passei para a equipe.',
@@ -242,7 +242,7 @@ const TEXTO_INTENCAO = Object.freeze({
   substituto: 'Anotei que esse pedido precisa de correção; a equipe vê como resolver.'
 });
 /* Menu em texto simples (nunca botões do WhatsApp: no cliente não oficial são instáveis e arriscam bloqueio). Só aparece em resposta a algo que ela escreveu e o bot não entendeu, ou a um "oi". */
-const textoMenu = (saud) => (saud ? saud + '! ' : '') + 'Sou um protótipo criado para deixar a comunicação com a logística mais fácil. Tudo que você pedir aqui eu passo para a equipe, para a operação seguir sem perder tempo com o que dá para resolver rápido.\n\nMe manda o número do pedido que eu já te passo como está. Ou escolhe uma opção:\n\n1 – Ver o status de um pedido\n2 – Pedir prioridade\n3 – Retirada ou correio\n4 – Cancelar ou voltar pedido\n5 – Abastecimento de estoque ou troca de peça\n6 – Outros\n7 – Sugestão\n\nÉ só mandar o número da opção.';
+const textoMenu = (saud) => (saud ? saud + '! ' : '') + 'Sou um protótipo da logística: o que você pedir aqui eu passo para a equipe.\n\nMe manda o número do pedido que eu já te passo como está. Ou escolhe uma opção:\n\n1 – Ver o status de um pedido\n2 – Pedir prioridade\n3 – Retirada ou correio\n4 – Cancelar ou voltar pedido\n5 – Abastecimento de estoque ou troca de peça\n6 – Outros\n7 – Sugestão\n\nÉ só mandar o número da opção.';
 const MENU_PERGUNTAS = Object.freeze({
   1: 'Claro! Qual é o número do pedido? Pode mandar mais de um.',
   2: 'Posso pedir prioridade, sim. Qual é o número do pedido?',
@@ -337,7 +337,8 @@ function textoAvisoEtapa(nome, grupos) {
     const l = grupos[e];
     return l.length > 1 ? 'os pedidos ' + pl(l) + ' ' + FRASE_ETAPA[e][1] : 'o pedido ' + l[0] + ' ' + FRASE_ETAPA[e][0];
   });
-  return (p ? 'Oi, ' + p + '! ' : 'Oi! ') + 'Boa notícia: ' + (partes.length === 2 && !partes.some((x) => x.includes(',')) ? partes.join(' e ') : partes.join('; ')) + '.';
+  const base = Object.keys(grupos || {}).map(Number).sort((x, y) => x - y).map((e) => (grupos[e] || [])[0]).find(Boolean), abre = ['Boa notícia:', 'Passando para avisar:', 'Andamento:'][(parseInt(String(base || '0').replace(/\D/g, '').slice(-3), 10) || 0) % 3]; // abertura varia (sempre igual parece robô)
+  return (p ? 'Oi, ' + p + '! ' : 'Oi! ') + abre + ' ' + (partes.length === 2 && !partes.some((x) => x.includes(',')) ? partes.join(' e ') : partes.join('; ')) + '.';
 }
 function textoAcompanhamento(nome, saiu, sai) {
   const p = primeiroNome(nome), pl = (a) => a.join(', ').replace(/, ([^,]*)$/, ' e $1');
@@ -413,7 +414,8 @@ function blocoPedido(r, pedido, opc) {
     const le = linhaEtapas(r); if (le) L.push(le);
     const dsp = (Array.isArray(r.etapas) ? r.etapas : []).find((e) => e.cod === 'desp'), dm = dsp && ddmm(dsp.quando);
     const tn = texto(d.transportadora, 40), correio = /^retira 0?[234]$/.test(semAc(tn));
-    L.push('Saiu' + (dm ? ' em ' + dm : m ? ' em ' + m[0] : '') + (correio ? ' pelo correio (' + tn + ')' : tn ? ' pela transportadora ' + tn : '') + '.');
+    const retira01 = /^retira 0?1$/.test(semAc(tn)), diaSaida = dm || (m && m[0]);
+    L.push(retira01 ? 'Já está liberado para o cliente retirar' + (diaSaida ? ', liberado desde ' + diaSaida : '') + '.' : 'Saiu' + (dm ? ' em ' + dm : m ? ' em ' + m[0] : '') + (correio ? ' pelo correio (' + tn + ')' : tn ? ' pela transportadora ' + tn : '') + '.');
     const lnD = linhaNota(r, true); if (lnD) L.push(lnD);
   } else {
     const le = linhaEtapas(r); if (le) L.push(le);
