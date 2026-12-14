@@ -1285,3 +1285,10 @@ Se a vendedora pede retirada ou cobra um pedido que ainda não aparece na base, 
 - **Fixados:** pedido fixado por cancelamento (nota começa com `CANCELAR ·`) aparece em vermelho com a etiqueta "🚫 CANCELAR".
 - **Acompanhamento até o despacho:** o pedido em que ela pediu prioridade continua fixado e acompanhado mesmo que passe da data prevista; a vendedora é avisada a cada etapa e no despacho (até 15 dias; o telefone sai da lista quando despacha). Avisos proativos só em dia útil, no horário de atendimento.
 - **Diário de 7 dias:** cada mensagem de vendedora cadastrada gera uma linha na tabela `bot_diario` do Supabase (texto limpo, intenções, pedidos, resposta e desfecho; sem telefone nem nome). O servidor apaga o que passa de 7 dias (no máximo 1 vez por hora). Uma análise agendada toda terça às 04:00 lê a tabela e propõe melhorias.
+
+### Proteção do número e segurança (conector)
+- Aviso que o bot começa sozinho (etapa do pedido, resposta da equipe) só vai a quem falou com o bot nas últimas 24 h (`JANELA_PROATIVO_HORAS`) e no máximo 6 por contato por dia (`LIMITE_PROATIVO_CONTATO_DIA`); o teto geral por contato caiu para 15/dia (`LIMITE_ENVIOS_CONTATO_DIA`).
+- Reconexão com espera aleatória (±20%); a contagem de falhas só zera depois de 2 min de conexão estável; 515 repetido 3x seguidas e código 500 fazem o conector parar. Depois de cada reconexão há 2 min de modo quieto.
+- Ao abrir o atendimento, a fila só começa a ser respondida de 3 a 12 min depois; avisos proativos usam intervalo aleatório de 4 a 7 min.
+- Número não reconhecido guarda no máximo 3 mensagens na fila; o conector não segue redirecionamentos, força https fora de localhost e só baixa imagem de quem já é conhecido; sessões `auth-encerrada-*` somem após 7 dias.
+- Servidor: o token certo do conector nunca é bloqueado pelo limite de falhas; `respondida` só fecha item do bot ainda não assumido; pedido que não está na base só é fixado se ela escreveu "pedido" (ou veio do menu); texto da equipe enviado à vendedora não leva link.

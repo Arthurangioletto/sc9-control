@@ -381,6 +381,11 @@ test('/ingest (conector): legenda e nome do arquivo valem como texto; "respondid
   assert.equal((await S.call('/api/whatsapp/ingest', { acao: 'respondida', id: 'ext-resp-1', item: '../x y' }, { headers: H })).status, 400);
   assert.equal((await S.call('/api/whatsapp/ingest', { acao: 'respondida', id: 'ext-resp-1', item: itemId }, { headers: H })).status, 200);
   const it = (await todasZap()).find((l) => l.id === itemId); assert.equal(it.status, 'concluida'); assert.match(it.resposta, /conector/);
+  const de = await S.call('/api/whatsapp/ingest', { acao: 'respondida', id: 'ext-resp-1', item: itemId }, { headers: H }); assert.equal(de.status, 200); assert.equal(de.data.ignorado, true, 'item já encerrado: não fecha de novo'); // só fecha item do bot que ninguém assumiu
+  const alheio = await S.call('/api/whatsapp/ingest', { acao: 'respondida', id: 'x', item: 'nao-existe-123' }, { headers: H }); assert.equal(alheio.data.ignorado, true);
+  // token errado em excesso bloqueia quem erra, mas nunca o conector com o token certo
+  for (let i = 0; i < 25; i++) await S.call('/api/whatsapp/ingest', { id: 'lixo' + i, telefone: TEL_VERA, texto: 'oi' }, { headers: { 'X-Ingest-Token': 'errado' + i, 'X-Forwarded-For': '203.0.113.9' } });
+  const ok = await S.call('/api/whatsapp/ingest', { id: 'ext-resp-2', telefone: TEL_VERA, texto: 'oi' }, { headers: Object.assign({ 'X-Forwarded-For': '203.0.113.9' }, H) }); assert.equal(ok.status, 200, 'token certo passa mesmo depois de muitas falhas');
 });
 
 test('simulador: mostra a resposta exata, NÃO fixa por padrão, cria item de teste encerrado ("Simulação") e a fixação real é opcional', async () => {
