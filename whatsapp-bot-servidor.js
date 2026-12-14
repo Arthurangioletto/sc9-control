@@ -675,6 +675,10 @@ module.exports = function criar(d) {
     if (tipo === 'text' && corpo.texto.length > B.MAX_TEXTO * 2) return d.sendJson(res, 413, { error: 'Texto muito longo.' });
     // para imagem, PDF e vídeo vale a legenda e o nome do arquivo (ex.: "PV_370142.pdf"), como no webhook oficial
     const r = await atender({ de: tel, id, tipo, texto: typeof corpo.texto === 'string' ? corpo.texto.slice(0, B.MAX_TEXTO) : '', hora: corpo.hora, nome: typeof corpo.nome === 'string' ? corpo.nome.slice(0, 60) : '', imagem: origem === 'ingest' && tipo === 'image' && corpo.imagem && typeof corpo.imagem === 'object' ? { mime: String(corpo.imagem.mime || '').slice(0, 30), b64: typeof corpo.imagem.b64 === 'string' ? corpo.imagem.b64 : '' } : null }, { origem, ctx });
+    if (origem === 'ingest' && r.vendedora && !r.duplicada && typeof d.diarioGravar === 'function') { // diário de 7 dias para a análise semanal (sem telefone nem nome)
+      const txt = typeof corpo.texto === 'string' ? B.limparTexto(corpo.texto, 300) : '';
+      d.diarioGravar({ vid: String(r.vendedora.id || '').slice(0, 40), origem, tipo: String(r.tipo || tipo || '').slice(0, 20), texto: txt, intencoes: B.detectarIntencoes(txt), pedidos: (r.pedidos || []).map(String).slice(0, 5), resposta: String(r.resposta || '').slice(0, 400), desfecho: r.ignorada ? 'ignorada' : !r.resposta ? 'sem_resposta' : r.item ? 'central' : (r.fixou || []).length ? 'fixou' : 'respondeu' }).catch(() => {});
+    }
     return d.sendJson(res, 200, { ok: true, duplicada: r.duplicada, autorizada: Boolean(r.vendedora), tipo: r.tipo, pedidos: r.pedidos, fixou: r.fixou, item: r.item ? { id: r.item.id, protocolo: r.item.protocolo, repetida: Boolean(r.item.duplicado) } : null, respostaSugerida: r.resposta, encaminhar: origem === 'ingest' ? r.encaminhar : undefined });
   }
 

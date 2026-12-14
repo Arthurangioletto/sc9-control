@@ -1953,7 +1953,21 @@ const distribuicao = () => distribuicaoMod || (distribuicaoMod = require("./dist
 }));
 // Bot de WhatsApp das vendedoras (rotas /api/whatsapp/*): módulo próprio (whatsapp-bot-servidor.js), DESLIGADO por padrão (BOT_WHATSAPP_ATIVO=1 liga o webhook). Telas e simulador: só administrador.
 let whatsappBotMod = null;
-const whatsappBot = () => whatsappBotMod || (whatsappBotMod = require("./whatsapp-bot-servidor.js")({ exigir, sendJson, erroPublico, objLoad, objSave, objLoadParaGravar, comFila, readJsonBody, loadSnapshot }));
+// Diário das conversas do bot (sem telefone nem nome): uma linha por mensagem de vendedora cadastrada, na tabela bot_diario do Supabase; o que passa de 7 dias é apagado (no máximo 1 vez por hora). Serve à análise semanal; falha nunca atrapalha o atendimento.
+let diarioPurgaEm = 0;
+const diarioGravar = async (linha) => {
+  if (!(SB_URL && SB_KEY)) return;
+  const h = { Authorization: `Bearer ${SB_KEY}`, apikey: SB_KEY, "Content-Type": "application/json", Prefer: "return=minimal" };
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 5000);
+  try {
+    await fetch(`${SB_URL}/rest/v1/bot_diario`, { method: "POST", headers: h, body: JSON.stringify(linha), signal: ctl.signal });
+    if (Date.now() - diarioPurgaEm > 3600e3) {
+      diarioPurgaEm = Date.now();
+      await fetch(`${SB_URL}/rest/v1/bot_diario?em=lt.${encodeURIComponent(new Date(Date.now() - 7 * 864e5).toISOString())}`, { method: "DELETE", headers: h, signal: ctl.signal });
+    }
+  } catch (e) { /* sem o diário o bot segue igual */ } finally { clearTimeout(t); }
+};
+const whatsappBot = () => whatsappBotMod || (whatsappBotMod = require("./whatsapp-bot-servidor.js")({ exigir, sendJson, erroPublico, objLoad, objSave, objLoadParaGravar, comFila, readJsonBody, loadSnapshot, diarioGravar }));
 // Painel único "Acessos de Distribuição e Conferência" (rota /api/acessos-qualidade, só administrador) + auditoria de concessões e retiradas: módulo próprio (acessos-qualidade.js).
 let acessosQualidadeMod = null;
 const acessosQualidade = () => acessosQualidadeMod || (acessosQualidadeMod = require("./acessos-qualidade.js")({ exigir, sendJson, erroPublico, objLoad, objSave, objLoadParaGravar, comFila, readJsonBody, limite: limiteVendedoras, carregarUsuarios, alterarUsuarios }));
