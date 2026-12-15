@@ -91,9 +91,10 @@ function extrairPedidos(bruto) {
     const rotuloPedido = RE_FIM_PEDIDO.test(antes), rotuloOutro = !rotuloPedido && RE_FIM_OUTRO.test(antes);
     const naLista = Boolean(anterior) && anterior.forte && RE_SO_LIGACAO.test(entre) && entre.length > 0;
     let forte = rotuloPedido || naLista, aceito = false;
+    const zeroEsq = /^0/.test(digitos) && digitos.length >= 5 && digitos.length <= 8; // formato do Protheus, preenchido com zeros à esquerda (ex.: Tamboré "001234"): no Excel/SC9 o zero não existe, mas escrito assim só pode ser pedido
     if (norm.length < 4 || norm.length > 10 || formatoAlheio || rotuloOutro || RE_UNIDADE_DEPOIS.test(depois)) aceito = false;
     else if (forte) aceito = true;
-    else aceito = norm.length >= 5 && norm.length <= 8; // sem a palavra "pedido": só números com cara de pedido (5 a 8 dígitos)
+    else aceito = (norm.length >= 5 && norm.length <= 8) || zeroEsq; // sem a palavra "pedido": só números com cara de pedido (5 a 8 dígitos)
     if (!aceito) { if (parece4) ignorados++; anterior = null; continue; }
     achados.push(norm);
     anterior = { forte: forte || false };

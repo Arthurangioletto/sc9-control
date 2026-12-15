@@ -586,3 +586,13 @@ test('abastecimento: opção 7 (sugestão) e a resposta da equipe na Central é 
   a = await S.call('/api/whatsapp/ingest', { acao: 'respostas_equipe' }, { headers: H }); assert.deepEqual(a.data.avisos, [], 'cada resposta sai só uma vez');
   assert.equal((await S.call('/api/whatsapp/ingest', { acao: 'respostas_equipe' }, {})).status === 200, false, 'sem o token do conector não vale');
 });
+
+test('pedido do Tamboré escrito com 00 na frente ("001234"): reconhecido sem a palavra pedido, anotado, fixado e com prioridade pedida', async () => {
+  const H = { 'X-Ingest-Token': INGEST };
+  const r = (await S.call('/api/whatsapp/ingest', { id: 'tb-1', telefone: TEL_VERA, texto: 'urgente o 001234', hora: new Date().toISOString() }, { headers: H })).data;
+  assert.deepEqual(r.pedidos, ['1234']); assert.deepEqual(r.fixou, ['1234']); assert.match(r.respostaSugerida, /pedi prioridade/);
+  const b = (await S.call('/api/whatsapp/ingest', { id: 'tb-2', telefone: TEL_VERA, texto: 'cadê o 0012350?', hora: new Date().toISOString() }, { headers: H })).data;
+  assert.deepEqual(b.pedidos, ['12350']); assert.ok(b.fixou.includes('12350'));
+  const c = (await S.call('/api/whatsapp/ingest', { id: 'tb-3', telefone: TEL_VERA, texto: 'telefone 01234567', hora: new Date().toISOString() }, { headers: H })).data;
+  assert.deepEqual(c.pedidos, [], 'CEP/telefone com zero na frente não é pedido');
+});

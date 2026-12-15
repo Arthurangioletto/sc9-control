@@ -428,7 +428,7 @@ module.exports = function criar(d) {
     const decisoes = resultados.map((x) => ({ pedido: x.pedido, situacao: x.resumo ? x.resumo.situacao : 'erro', fixacao: !x.resumo ? 'nenhuma' : x.resumo.concluido ? 'concluido' : 'nenhuma' }));
     const fixados = [], fixaria = []; let gravouLog = false, item = null, saiu = '';
     const trabalho = async () => {
-      const candidatos = resultados.filter((x) => x.resumo && !x.resumo.concluido && (x.resumo.encontrado || (x.resumo.situacao === 'nao_achado' && (veioDoMenu || /(?:\bpedidos?|\bped\b|\bpdd|\bpv)(?![a-z])/i.test(textoMsg))))); // pedido que NÃO está na base só é fixado se ela escreveu "pedido" (ou veio do menu): um número qualquer não ocupa a lista de fixados. Todo pedido em aberto citado é fixado (cancelamento também: a equipe precisa ver)
+      const candidatos = resultados.filter((x) => x.resumo && !x.resumo.concluido && (x.resumo.encontrado || (x.resumo.situacao === 'nao_achado' && (veioDoMenu || /(?<!\d)0\d{4,7}(?!\d)/.test(textoMsg) || /(?:\bpedidos?|\bped\b|\bpdd|\bpv)(?![a-z])/i.test(textoMsg))))); // pedido que NÃO está na base só é fixado se ela escreveu "pedido" (ou veio do menu): um número qualquer não ocupa a lista de fixados. Todo pedido em aberto citado é fixado (cancelamento também: a equipe precisa ver)
       const dia = fixar || gravarLog ? B.normalizarDia(await d.objLoadParaGravar(arquivoDoDia(hoje)), hoje) : await diaLer(hoje);
       if (real && chaveMsg && await idJaGravado(dia, chaveMsg, hoje, agora)) return 'duplicada';
       if (candidatos.length) {

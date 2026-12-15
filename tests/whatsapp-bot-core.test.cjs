@@ -419,3 +419,9 @@ test('conversas reais: "no" não é nº, negação, abastecimento solto, correio
   assert.ok(B.paraEquipe(['documento'], 'segunda via da nota do 400001')); assert.ok(!B.paraEquipe(['documento'], 'nf 885001 pedido 400002'));
   assert.ok(B.paraEquipe([], 'que absurdo, 3 dias e nao saiu o 400003'));
 });
+
+test('pedido com zeros à esquerda (Tamboré): vale sem a palavra pedido e sai sem os zeros, como no Excel', () => {
+  const ped = (t) => B.extrairPedidos(t).pedidos;
+  assert.deepEqual(ped('001234'), ['1234']); assert.deepEqual(ped('cadê o 001234?'), ['1234']); assert.deepEqual(ped('prioridade 0012345 e 001300'), ['12345', '1300']);
+  assert.deepEqual(ped('telefone 01234567'), []); assert.deepEqual(ped('nota 001234'), []); assert.deepEqual(ped('2 caixas 00123 un'), []);
+});
