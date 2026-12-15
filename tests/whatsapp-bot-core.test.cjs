@@ -419,3 +419,22 @@ test('conversas reais: "no" não é nº, negação, abastecimento solto, correio
   assert.ok(B.paraEquipe(['documento'], 'segunda via da nota do 400001')); assert.ok(!B.paraEquipe(['documento'], 'nf 885001 pedido 400002'));
   assert.ok(B.paraEquipe([], 'que absurdo, 3 dias e nao saiu o 400003'));
 });
+
+test('semana 14/12: conversa com humano fica quieta, "oiee"/"boa semana" são cumprimento, código - quantidade é estoque', () => {
+  for (const t of ['vou ver', 'Vou avisar', 'Já vejo pra liberar', 'LIBERADO', 'liberados', 'Almoço']) assert.equal(B.tipoSemPedido(t), 'ciente', t);
+  assert.notEqual(B.tipoSemPedido('liberado?'), 'ciente', 'pergunta continua indo para a equipe');
+  assert.notEqual(B.tipoSemPedido('vou ver se o pedido 400001 saiu'), 'ciente');
+  assert.equal(B.tipoSemPedido('Oiee'), 'saudacao'); assert.equal(B.tipoSemPedido('Oi, boa semana'), 'saudacao');
+  assert.equal(B.tipoSemPedido('Boa semana'), 'ciente', 'só "boa semana" segue sem resposta');
+  assert.equal(B.tipoSemPedido('Bom dia, o cliente reclamou da peça'), 'sem_pedido');
+  for (const t of ['3698 - 28 unidades', '4206 - 1 PEÇA', '29376 - 15 unidades']) { assert.ok(B.detectarIntencoes(t).includes('estoque'), t); assert.ok(B.temProdutoEQuantidade(t), t); }
+  assert.ok(!B.detectarIntencoes('pedido 369314 - 2 dias').includes('estoque'));
+  assert.deepEqual(B.extrairPedidos('3698 - 28 unidades').pedidos, []);
+});
+
+test('zeros à esquerda: com a palavra "pedido" é pedido (novos do Tamboré); sem ela é código de produto', () => {
+  assert.deepEqual(B.extrairPedidos('pedido 002524').pedidos, ['2524']);
+  assert.deepEqual(B.extrairPedidos('pedido 0002506 e 002507').pedidos, ['2506', '2507']);
+  assert.deepEqual(B.extrairPedidos('002524').pedidos, []);
+  assert.deepEqual(B.extrairPedidos('002427').pedidos, []);
+});
