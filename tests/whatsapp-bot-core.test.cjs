@@ -431,3 +431,10 @@ test('semana 14/12: conversa com humano fica quieta, "oiee"/"boa semana" são cu
   assert.ok(!B.detectarIntencoes('pedido 369314 - 2 dias').includes('estoque'));
   assert.deepEqual(B.extrairPedidos('3698 - 28 unidades').pedidos, []);
 });
+
+test('zeros à esquerda: com a palavra "pedido" é pedido (novos do Tamboré); sem ela é código de produto', () => {
+  assert.deepEqual(B.extrairPedidos('pedido 002524').pedidos, ['2524']);
+  assert.deepEqual(B.extrairPedidos('pedido 0002506 e 002507').pedidos, ['2506', '2507']);
+  assert.deepEqual(B.extrairPedidos('002524').pedidos, []);
+  assert.deepEqual(B.extrairPedidos('002427').pedidos, []);
+});
