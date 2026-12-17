@@ -155,13 +155,15 @@
   }
 
   /* ---------- administrador: liga/desliga, nomes e planilha de endereços ---------- */
-  const ALIAS = { produto: ['PRODUTO', 'COD', 'CODIGO', 'COD PRODUTO', 'COD. PRODUTO', 'BF_PRODUTO', 'BE_PRODUTO', 'B1_COD', 'ITEM'], endereco: ['ENDERECO', 'LOCALIZACAO', 'LOCALIZ', 'BF_LOCALIZ', 'BE_LOCALIZ', 'ENDERECO ESTOQUE', 'END'], local: ['ARMAZEM', 'LOCAL', 'ALMOXARIFADO', 'BF_LOCAL', 'BE_LOCAL', 'FILIAL'] };
+  const ALIAS = { lote: ['LOTE', 'NUM LOTE', 'NUMERO DO LOTE', 'LOTECTL', 'B8_LOTECTL', 'BF_LOTECTL'], produto: ['PRODUTO', 'COD', 'CODIGO', 'COD PRODUTO', 'COD. PRODUTO', 'BF_PRODUTO', 'BE_PRODUTO', 'B1_COD', 'ITEM'], endereco: ['ENDERECO', 'LOCALIZACAO', 'LOCALIZ', 'BF_LOCALIZ', 'BE_LOCALIZ', 'ENDERECO ESTOQUE', 'END'], local: ['ARMAZEM', 'ALMOXARIFADO', 'BF_LOCAL', 'BE_LOCAL', 'FILIAL'] };
   const norm = (s) => String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toUpperCase();
   function mapearColunas(linhas) {
     for (let i = 0; i < Math.min(linhas.length, 8); i++) {
       const cab = linhas[i].map(norm), col = {};
       for (const [k, nomes] of Object.entries(ALIAS)) { const j = cab.findIndex((c) => nomes.includes(c)); if (j >= 0) col[k] = j; }
-      if (col.produto !== undefined && col.endereco !== undefined) return { col, de: i + 1 };
+      if (col.endereco === undefined) { const j = cab.indexOf('LOCAL'); if (j >= 0) col.endereco = j; } // planilha de lote: a coluna LOCAL é o endereço
+      else if (col.local === undefined) { const j = cab.indexOf('LOCAL'); if (j >= 0) col.local = j; }
+      if ((col.produto !== undefined || col.lote !== undefined) && col.endereco !== undefined) return { col, de: i + 1 };
     }
     return null;
   }
@@ -177,29 +179,32 @@
     const out = []; ws.eachRow({ includeEmpty: false }, (row) => { const v = row.values.slice(1).map((c) => (c && typeof c === 'object' ? (c.result != null ? c.result : c.text != null ? c.text : '') : c == null ? '' : c)); out.push(v.map((x) => String(x).trim())); });
     return out;
   }
-  async function enviarEnderecos(arq, saida) {
+  async function enviarEnderecos(arq, saida, opcoes) {
     saida.replaceChildren(h('span', null, 'Lendo a planilha…'));
     try {
       const linhas = /\.xlsx$/i.test(arq.name) ? await linhasDeXlsx(arq) : linhasDeTexto(await arq.text());
       const m = mapearColunas(linhas);
-      if (!m) { saida.replaceChildren(h('div', { class: 'ped-erro' }, 'Não achei as colunas Produto e Endereço na primeira linha. Confira os títulos (ex.: Produto, Endereco, Armazem).')); return; }
-      const dados = linhas.slice(m.de).map((l) => ({ produto: l[m.col.produto], endereco: l[m.col.endereco], local: m.col.local !== undefined ? l[m.col.local] : '' })).filter((x) => x.produto && x.endereco);
-      if (!dados.length) { saida.replaceChildren(h('div', { class: 'ped-erro' }, 'Nenhuma linha com produto e endereço.')); return; }
-      let aceitas = 0, ignoradas = 0, produtos = 0;
+      if (!m) { saida.replaceChildren(h('div', { class: 'ped-erro' }, 'Não achei as colunas Lote (ou Produto) e Endereço/Local na primeira linha. Confira os títulos (ex.: Lote, Produto, Local).')); return; }
+      const arm = opcoes.arm;
+      const dados = linhas.slice(m.de).map((l) => ({ lote: m.col.lote !== undefined ? l[m.col.lote] : '', produto: m.col.produto !== undefined ? l[m.col.produto] : '', endereco: l[m.col.endereco], local: (m.col.local !== undefined && l[m.col.local]) || arm })).filter((x) => (x.lote || x.produto) && x.endereco);
+      if (!dados.length) { saida.replaceChildren(h('div', { class: 'ped-erro' }, 'Nenhuma linha com lote/produto e endereço.')); return; }
+      let aceitas = 0, ignoradas = 0, produtos = 0, lotes = 0;
       for (let i = 0; i < dados.length; i += 5000) {
         saida.replaceChildren(h('span', null, 'Enviando ' + Math.min(i + 5000, dados.length) + ' de ' + dados.length + '…'));
-        const r = await api('/api/separacao/enderecos', { corpo: { linhas: dados.slice(i, i + 5000), modo: i === 0 ? 'substituir' : 'somar' } });
+        const r = await api('/api/separacao/enderecos', { corpo: { linhas: dados.slice(i, i + 5000), modo: i === 0 ? opcoes.modo : 'somar', local: arm } });
         if (!r.ok) { saida.replaceChildren(h('div', { class: 'ped-erro' }, r.erro)); return; }
-        aceitas += r.dados.aceitas; ignoradas += r.dados.ignoradas; produtos = r.dados.produtos;
+        aceitas += r.dados.aceitas; ignoradas += r.dados.ignoradas; produtos = r.dados.produtos; lotes = r.dados.lotes;
       }
-      saida.replaceChildren(h('div', { class: 'ped-ok' }, '✓ ' + produtos + ' produtos com endereço (' + aceitas + ' linhas' + (ignoradas ? ', ' + ignoradas + ' ignoradas' : '') + ').'));
+      saida.replaceChildren(h('div', { class: 'ped-ok' }, '✓ ' + lotes + ' lotes e ' + produtos + ' produtos com endereço (' + aceitas + ' linhas' + (ignoradas ? ', ' + ignoradas + ' ignoradas' : '') + ').'));
       carregarAdmin();
     } catch (e) { saida.replaceChildren(h('div', { class: 'ped-erro' }, 'Não consegui ler o arquivo: ' + (e && e.message ? e.message : e))); }
   }
   async function carregarAdmin() { const r = await api('/api/separacao/admin'); if (r.ok) { est.admin = r.dados; if (est.sessao && est.sessao.admin) desenhar(); } }
   function painelAdmin() {
     const a = est.admin, saida = h('div');
-    const arq = h('input', { type: 'file', accept: '.xlsx,.csv,.txt,.tsv', onchange: (e) => { if (e.target.files[0]) enviarEnderecos(e.target.files[0], saida); } });
+    const selArm = h('select', { class: 'ped-campo ped-sel', 'aria-label': 'Armazém desta planilha' }, h('option', { value: '03' }, 'Tamboré (03)'), h('option', { value: '01' }, 'Cambuci (01)'), h('option', { value: '' }, 'Vale para os dois'));
+    const selModo = h('select', { class: 'ped-campo ped-sel', 'aria-label': 'O que fazer com os endereços atuais' }, h('option', { value: 'trocar_armazem' }, 'Trocar só os endereços deste armazém'), h('option', { value: 'somar' }, 'Somar aos que já existem'), h('option', { value: 'substituir' }, 'Apagar tudo e usar só esta planilha'));
+    const arq = h('input', { type: 'file', accept: '.xlsx,.csv,.txt,.tsv', onchange: (e) => { const f = e.target.files[0]; if (f) { if (/cambuci/i.test(f.name)) selArm.value = '01'; else if (/tambor/i.test(f.name)) selArm.value = '03'; enviarEnderecos(f, saida, { arm: selArm.value, modo: selModo.value }); e.target.value = ''; } } });
     return h('details', { class: 'ped-cartao ped-admin', open: est.adminAberto, ontoggle: (e) => { est.adminAberto = e.target.open; if (e.target.open && !est.admin) carregarAdmin(); } },
       h('summary', null, 'Administração (acesso, nomes e endereços)'),
       !a ? h('p', null, 'Carregando…') : [
@@ -211,8 +216,9 @@
             h('tbody', null, a.logins.slice().sort((x, y) => String(y.ultimoAcesso).localeCompare(String(x.ultimoAcesso))).map((l) => h('tr', null, h('td', null, l.nome + (l.ativo ? '' : ' (bloqueado)')), h('td', null, l.ultimoAcesso ? fmtHora(l.ultimoAcesso) : '—'),
               h('td', null, h('button', { class: 'ped-btn sec peq', onclick: async () => { await api('/api/separacao/admin', { corpo: { acao: l.ativo ? 'revogar' : 'liberar', id: l.id } }); carregarAdmin(); } }, l.ativo ? 'Bloquear' : 'Liberar')))))) : h('div', { class: 'ped-dica' }, 'Ninguém entrou ainda.')),
         h('div', { class: 'grupo' }, h('h3', null, 'Endereços dos produtos'),
-          h('div', { class: 'ped-dica' }, a.enderecos.produtos ? a.enderecos.produtos + ' produtos com endereço (atualizado em ' + fmtHora(a.enderecos.atualizadoEm) + ').' : 'Nenhuma planilha enviada ainda.'),
-          h('div', { class: 'ped-dica' }, 'Envie a planilha (Excel ou CSV) com as colunas Produto e Endereco. Coluna Armazem é opcional (01 = Cambuci, 03 = Tamboré). Enviar de novo substitui a lista.'), arq, saida)]);
+          h('div', { class: 'ped-dica' }, (a.enderecos.produtos || a.enderecos.lotes) ? (a.enderecos.lotes || 0) + ' lotes e ' + (a.enderecos.produtos || 0) + ' produtos com endereço (atualizado em ' + fmtHora(a.enderecos.atualizadoEm) + ').' : 'Nenhuma planilha enviada ainda.'),
+          h('div', { class: 'ped-dica' }, 'Envie a planilha (Excel ou CSV). Se tiver a coluna Lote, o endereço é procurado pelo LOTE (a coluna Local é o endereço) e só se o lote não estiver na planilha usa o endereço do produto. Sem coluna de lote, usa Produto e Endereco. Escolha o armazém abaixo antes de enviar.'),
+          h('div', { class: 'linha' }, h('label', null, 'Armazém: '), selArm), h('div', { class: 'linha' }, h('label', null, 'Ao enviar: '), selModo), arq, saida)]);
   }
 
   /* ---------- início ---------- */
