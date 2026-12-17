@@ -162,6 +162,15 @@ test('cobertura: cruza os itens do SC9 carregado com a base de endereços (lote,
   const p = await S.call('/api/separacao/cobertura?dias=30&pendentes=1', undefined, { cookie: S.admin }); assert.equal(p.data.total.pedidos, 2, 'sem o pedido que já tem separador no SC9');
   await S.call('/api/separacao/enderecos', { modo: 'substituir', linhas: [{ lote: 'L1', endereco: 'A-1', local: '01' }] }, { cookie: S.admin }); // deixa a base como estava para os próximos testes
 });
+test('relatório: pedidos e peças liberados por dia, por armazém', async () => {
+  const sep = (await entrar('Maria Silva', '10.7.7.7')).cookie;
+  assert.equal((await S.call('/api/separacao/relatorio-dias', undefined, { cookie: sep })).status, 403);
+  const r = await S.call('/api/separacao/relatorio-dias?armazem=Tambore&de=' + diaSP(agora - 2 * 864e5) + '&ate=' + diaSP(agora), undefined, { cookie: S.admin }); assert.equal(r.status, 200, r.texto);
+  assert.equal(r.data.dias.length, 3); assert.equal(r.data.total.pedidos, 1, 'só o pedido 001234 do Tambore'); assert.equal(r.data.total.pecas, 7);
+  assert.equal(r.data.dias.find((x) => x.dia === diaSP(agora - 3600e3)).pedidos, 1);
+  const t = await S.call('/api/separacao/relatorio-dias?armazem=&de=' + diaSP(agora) + '&ate=' + diaSP(agora), undefined, { cookie: S.admin }); assert.equal(t.data.total.pedidos, 3);
+  assert.equal((await S.call('/api/separacao/relatorio-dias?de=2026-12-10&ate=2026-12-01', undefined, { cookie: S.admin })).status, 400);
+});
 test('a página do romaneio sai com CSP restrito e pode ser embutida no Control (mesma origem)', async () => {
   const r = await fetch(S.url + '/pedido.html'); assert.equal(r.status, 200); const csp = r.headers.get('content-security-policy');
   assert.match(csp, /script-src 'self'/); assert.match(csp, /frame-ancestors 'self'/); assert.doesNotMatch(csp, /unsafe-eval/);
