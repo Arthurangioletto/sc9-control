@@ -79,22 +79,31 @@
       ? h('div', { class: 'rom-assina' }, h('span', { class: 'rot' }, concluido ? 'Separado por' : 'Separando'), h('span', { class: 'nome' }, concluido ? ex.concluidoPor || ex.separador : ex.separador),
         h('span', { class: 'hora' }, 'início ' + fmtHora(ex.iniciadoEm) + (concluido ? ' · fim ' + soHora(ex.concluidoEm) : '')),
         h('span', { class: 'rom-prog' }, feitos + ' de ' + total + ' itens'))
-      : h('div', { class: 'rom-assina' }, h('span', { class: 'rot' }, 'Separador'), nomeCampo,
+      : h('div', { class: 'rom-assina nao-iniciada' }, h('span', { class: 'rot' }, 'Separador'), nomeCampo,
         h('button', { class: 'ped-btn verde', onclick: () => iniciarSeparacao(r.pedido, nomeCampo.value, false) }, 'Iniciar separação'), h('span', { class: 'hora' }, 'Escreva seu nome e inicie para poder dar o tique nos itens.'));
-    const lista = h('ul', { class: 'rom-itens' }, h('li', { class: 'rom-th' }, h('span'), h('span', null, 'Produto'), h('span', null, 'Descrição'), h('span', { class: 'q' }, 'Qtd'), h('span', null, 'Lote'), h('span', { style: 'text-align:right' }, 'Endereço')),
-      r.itens.map((i) => {
+    const cab = (cls, txt, extra) => h('th', Object.assign({ class: cls, scope: 'col', role: 'columnheader' }, extra || {}), txt);
+    const lista = h('table', { class: 'rom-itens', role: 'table', 'aria-label': 'Itens do pedido ' + (r.codigoBarras || r.pedido) },
+      h('colgroup', null, h('col', { class: 'c-tq' }), h('col', { class: 'c-prod' }), h('col', { class: 'c-desc' }), h('col', { class: 'c-qtd' }), h('col', { class: 'c-lote' }), h('col', { class: 'c-end' })),
+      h('thead', { role: 'rowgroup' },
+        // só na impressão: repete em cada folha o número do pedido e o cliente
+        h('tr', { class: 'rom-th-ped', role: 'row', 'aria-hidden': 'true' }, h('th', { colspan: 6, role: 'columnheader' }, 'Pedido ' + (r.codigoBarras || r.pedido) + (r.cliente ? ' · ' + r.cliente : ''))),
+        h('tr', { class: 'rom-th', role: 'row' }, cab('tq', h('span', { class: 'so-leitor' }, 'Separado')), cab('', 'Produto'), cab('', 'Descrição'), cab('q', 'Qtd'), cab('', 'Lote'), cab('e', 'Endereço'))),
+      h('tbody', { role: 'rowgroup' }, r.itens.map((i) => {
         const feito = Boolean(marcados[i.chave]);
         const tique = h('input', { class: 'tique', type: 'checkbox', checked: feito, disabled: !comecou || concluido, 'aria-label': 'Separado: ' + i.produto, onchange: (e) => marcar(r, i, e.target) });
-        return h('li', { class: 'item' + (feito ? ' feito' : ''), 'data-chave': i.chave },
-          h('span', { class: 'tq' }, tique), h('span', { class: 'prod' }, i.produto), h('span', { class: 'desc' + (i.descricao ? '' : ' vazia') }, i.descricao || 'sem descrição cadastrada'),
-          h('span', { class: 'qtd' }, h('b', null, String(i.qt))), h('span', { class: 'lote' }, i.lote ? 'Lote ' + i.lote : ''), h('span', { class: 'end' + (i.endereco ? '' : ' vazio'), title: i.enderecoPor === 'produto' ? 'Este lote não está na planilha: endereço(s) do produto' : '' }, i.endereco || (r.enderecosEm ? 'sem endereço' : ''), i.enderecoPor === 'produto' ? h('small', { class: 'end-prod' }, ' (produto)') : null));
-      }));
+        return h('tr', { class: 'item' + (feito ? ' feito' : ''), 'data-chave': i.chave, role: 'row' },
+          h('td', { class: 'tq', role: 'cell' }, tique), h('td', { class: 'prod', role: 'cell' }, i.produto), h('td', { class: 'desc' + (i.descricao ? '' : ' vazia'), role: 'cell' }, i.descricao || 'sem descrição cadastrada'),
+          h('td', { class: 'qtd', role: 'cell' }, h('b', null, String(i.qt))), h('td', { class: 'lote', role: 'cell' }, i.lote ? 'Lote ' + i.lote : ''),
+          h('td', { class: 'end' + (i.endereco ? '' : ' vazio'), role: 'cell', title: i.enderecoPor === 'produto' ? 'Este lote não está na planilha: endereço(s) do produto' : '' }, i.endereco || (r.enderecosEm ? 'sem endereço' : ''), i.enderecoPor === 'produto' ? h('small', { class: 'end-prod' }, ' (produto)') : null));
+      }),
+        // só na impressão: linhas para assinar, dentro da tabela para o último item não ficar numa folha e a assinatura em outra
+        h('tr', { class: 'rom-ass-linha', role: 'row', 'aria-hidden': 'true' }, h('td', { colspan: 6, role: 'cell' }, h('div', { class: 'rom-ass-imp' }, h('div', null, 'Separador'), h('div', null, 'Conferente'), h('div', null, 'Data / hora'))))));
     const faltam = total - feitos;
     return h('article', { class: 'rom' },
-      h('div', { class: 'rom-cab' }, h('div', null, h('div', { class: 'rom-titulo' }, 'Romaneio de separação'), h('div', { class: 'rom-num' }, h('small', null, 'PEDIDO'), r.codigoBarras || r.pedido)), barras),
+      h('div', { class: 'rom-cab' }, h('div', { class: 'rom-id' }, h('div', { class: 'rom-titulo' }, 'Romaneio de separação'), h('div', { class: 'rom-num' }, h('small', null, 'PEDIDO'), r.codigoBarras || r.pedido),
+        h('div', { class: 'cli' }, h('div', { class: 'rot' }, 'Cliente'), h('div', { class: 'val' }, r.cliente || '—'))), barras),
       r.fixado ? h('p', { class: 'rom-prio' }, '⚠ ' + (r.fixado.nota || 'Pedido priorizado')) : null,
       h('div', { class: 'rom-info' },
-        h('div', { class: 'cli' }, h('div', { class: 'rot' }, 'Cliente'), h('div', { class: 'val' }, r.cliente || '—')),
         h('div', null, h('div', { class: 'rot' }, 'Transportadora'), h('div', { class: 'val' }, h('span', { class: 'selo' + (r.retira ? ' retira' : '') }, r.transportadora || '—'))),
         h('div', null, h('div', { class: 'rot' }, 'Armazém'), h('div', { class: 'val' }, h('span', { class: 'selo arm' }, r.armazem || '—'))),
         h('div', null, h('div', { class: 'rot' }, 'Liberado em'), h('div', { class: 'val' }, r.liberadoEm ? fmtHora(r.liberadoEm) : '—')),
@@ -102,7 +111,6 @@
         h('div', null, h('div', { class: 'rot' }, 'Nota fiscal'), h('div', { class: 'val' }, r.nf || '—'))),
       r.separadorSC9 ? h('p', { class: 'rom-aviso-sc9' }, 'O SC9 já mostra separador neste pedido: ' + r.separadorSC9 + (r.conferidoSC9 ? ' (já conferido)' : '') + '.') : null,
       assinatura, lista,
-      h('div', { class: 'rom-ass-imp' }, h('div', null, 'Separador'), h('div', null, 'Conferente'), h('div', null, 'Data / hora')),
       h('div', { class: 'rom-rodape ped-nao-imp-btn' },
         h('span', { class: 'rom-prog' }, concluido ? '✓ Separação concluída' : comecou ? (faltam ? 'Faltam ' + faltam + ' de ' + total : 'Todos os itens marcados') : ''), h('span', { class: 'esp' }),
         concluido ? h('button', { class: 'ped-btn sec', onclick: () => reabrir(r.pedido) }, 'Reabrir') : h('button', { class: 'ped-btn verde', disabled: !comecou || faltam > 0, onclick: () => concluir(r.pedido) }, 'Concluir separação'),

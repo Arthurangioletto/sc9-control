@@ -13,7 +13,7 @@ body.ped { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, san
 .ped-btn.verde { background: var(--ok); }
 .ped-btn.peq { padding: 6px 12px; min-height: 34px; font-size: 13px; }
 .ped-topo .ped-btn { background: rgba(255,255,255,.16); padding: 6px 12px; min-height: 34px; font-size: 13px; }
-.ped-pag { max-width: 1060px; margin: 0 auto; padding: 14px 12px 60px; }
+.ped-pag { max-width: 1600px; margin: 0 auto; padding: 14px 12px 60px; }
 .ped-cartao { background: #fff; border: 1px solid var(--lin); border-radius: 14px; padding: 16px; margin-bottom: 14px; }
 .ped-login { max-width: 440px; margin: 40px auto; }
 .ped-login h2 { margin: 0 0 6px; font-size: 22px; }
@@ -26,31 +26,37 @@ body.ped { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, san
 .ped-erro { background: var(--rdbg); color: var(--rd); border: 1px solid #f3c1c1; padding: 10px 14px; border-radius: 10px; margin-top: 10px; font-weight: 600; }
 .ped-aviso { background: var(--avbg); color: var(--av); border: 1px solid #f1d4a2; padding: 10px 14px; border-radius: 10px; margin-top: 10px; font-weight: 600; }
 
-/* ---------- o romaneio ---------- */
+/* ---------- o romaneio (base = celular/retrato; o computador em paisagem fica no bloco "min-width: 901px") ---------- */
 .rom { background: #fff; border: 1.5px solid #9aa7bd; border-radius: 12px; overflow: clip; }
-.rom-cab { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding: 14px 18px 10px; border-bottom: 3px solid var(--az); }
+.rom-cab { display: flex; justify-content: space-between; align-items: center; gap: 16px 28px; padding: 14px 18px 12px; border-bottom: 3px solid var(--az); }
 .rom-titulo { font-size: 12px; letter-spacing: 1.6px; text-transform: uppercase; color: var(--mut); font-weight: 700; }
 .rom-num { font-size: 42px; line-height: 1.05; font-weight: 800; color: var(--az); letter-spacing: .5px; margin-top: 2px; }
 .rom-num small { font-size: 16px; color: var(--mut); font-weight: 700; letter-spacing: 0; margin-right: 6px; }
+.rom-cab .cli { margin-top: 8px; }
+.rom-cab .cli .rot, .rom-info .rot, .rom-assina .rot { font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: var(--mut); font-weight: 700; }
+.rom-cab .cli .val { font-size: 22px; font-weight: 800; margin-top: 2px; word-break: break-word; }
 .rom-barras { flex: none; text-align: right; }
 .rom-barras svg { display: block; width: 230px; height: auto; max-width: 100%; }
-.rom-info { display: grid; grid-template-columns: 1.6fr 1fr 1fr; gap: 10px 18px; padding: 12px 18px; border-bottom: 1px solid var(--lin); }
-.rom-info .rot { font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: var(--mut); font-weight: 700; }
+.rom-info { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px 18px; padding: 12px 18px; border-bottom: 1px solid var(--lin); }
 .rom-info .val { font-size: 18px; font-weight: 700; margin-top: 2px; word-break: break-word; }
-.rom-info .cli .val { font-size: 22px; }
 .selo { display: inline-block; padding: 4px 12px; border-radius: 8px; font-weight: 800; font-size: 17px; background: #e9eef8; color: var(--az); border: 1.5px solid #b8c7e6; }
 .selo.retira { background: #fff1d6; color: #92400e; border-color: #e9b455; font-size: 20px; }
 .selo.arm { background: #eef2f7; color: #334155; border-color: #cbd5e1; }
 .rom-prio { margin: 0; padding: 10px 18px; background: var(--rdbg); color: var(--rd); font-weight: 800; font-size: 18px; border-bottom: 1px solid #f3c1c1; text-transform: uppercase; }
 .rom-aviso-sc9 { margin: 0; padding: 8px 18px; background: var(--avbg); color: var(--av); font-weight: 700; font-size: 14px; border-bottom: 1px solid #f1d4a2; }
 .rom-assina { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 18px; background: #f7f9fd; border-bottom: 1px solid var(--lin); }
-.rom-assina .rot { font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: var(--mut); font-weight: 700; }
 .rom-assina .ped-campo { width: 260px; font-size: 18px; padding: 8px 12px; }
 .rom-assina .nome { font-size: 20px; font-weight: 800; }
 .rom-assina .hora { color: var(--mut); font-size: 14px; }
 .rom-prog { margin-left: auto; font-weight: 800; font-size: 16px; color: var(--az); }
 
-.rom-itens { margin: 0; padding: 0; list-style: none; }
+/* tabela de itens: na tela é uma grade (cada linha vira um cartão no celular); na impressão volta a ser tabela de verdade */
+.rom-itens { display: block; width: 100%; margin: 0; padding: 0; border: 0; border-spacing: 0; }
+.rom-itens colgroup { display: none; }
+.rom-itens thead, .rom-itens tbody { display: block; }
+.rom-itens th, .rom-itens td { display: block; padding: 0; margin: 0; border: 0; text-align: left; font-weight: inherit; }
+.rom-th-ped, .rom-ass-linha { display: none; }
+.so-leitor { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .rom-th, .item { display: grid; grid-template-columns: 54px 190px 1fr 120px 130px 150px; gap: 0 12px; align-items: center; padding: 10px 18px; }
 .rom-th { background: #eef2f9; font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: var(--mut); font-weight: 800; padding-top: 7px; padding-bottom: 7px; }
 .rom-th .q, .item .qtd { text-align: center; }
@@ -61,6 +67,7 @@ body.ped { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, san
 .item .tique:checked { background: var(--ok); border-color: var(--ok); }
 .item .tique:checked::after { content: "✓"; color: #fff; font-size: 26px; font-weight: 900; line-height: 1; }
 .item .tique:disabled { opacity: .55; cursor: not-allowed; }
+.item .tique:focus-visible { outline: 3px solid #bcd0ff; outline-offset: 2px; }
 .item .prod { font-size: 22px; font-weight: 800; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; letter-spacing: .3px; word-break: break-all; }
 .item .desc { font-size: 17px; line-height: 1.25; font-weight: 600; }
 .item .desc.vazia { color: var(--mut); font-weight: 500; font-style: italic; }
@@ -69,10 +76,9 @@ body.ped { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, san
 .item .lote { font-size: 13px; color: var(--mut); word-break: break-all; }
 .item .end { font-size: 16px; font-weight: 700; color: #1e293b; text-align: right; word-break: break-word; }
 .item .end.vazio { color: #9aa5b6; font-size: 13px; font-weight: 500; }
-.item .rot-m { display: none; }
 .rom-rodape { padding: 14px 18px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; border-top: 2px solid var(--lin); background: #f7f9fd; }
 .rom-rodape .esp { flex: 1; }
-.rom-ass-imp { display: none; }
+.rom-ass-imp, .rom-ass-linha { display: none; }
 .ped-admin summary { cursor: pointer; font-weight: 700; padding: 4px 0; }
 .ped-admin table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 14px; }
 .ped-admin th, .ped-admin td { border-bottom: 1px solid var(--lin); padding: 6px 8px; text-align: left; }
@@ -80,6 +86,75 @@ body.ped { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, san
 .ped-admin .grupo h3 { margin: 0 0 6px; font-size: 15px; }
 .ped-admin .linha { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 .ped-ok { color: var(--ok); font-weight: 700; }
+
+.ped-sel { width: auto; font-size: 15px; padding: 6px 10px; }
+.item .end .end-prod { font-size: 11px; font-weight: 500; color: var(--mut); }
+
+/* ---------- computador (tela larga, paisagem): usa a largura toda, tudo maior ---------- */
+@media screen and (min-width: 901px) {
+  .ped-topo { padding: 12px 24px; }
+  .ped-topo h1 { font-size: 21px; }
+  .ped-topo .ped-quem { font-size: 16px; }
+  .ped-pag { padding: 18px 24px 60px; }
+  .ped-cartao { padding: 18px 22px; }
+  .ped-busca .ped-campo { font-size: 28px; padding: 14px 18px; }
+  .ped-busca .ped-btn { font-size: 18px; padding: 12px 30px; min-height: 58px; }
+  .ped-dica { font-size: 15px; }
+  .rom-cab { padding: 20px 28px 18px; }
+  .rom-titulo { font-size: 14px; }
+  .rom-num { font-size: 60px; }
+  .rom-num small { font-size: 20px; margin-right: 10px; }
+  .rom-cab .cli { margin-top: 12px; }
+  .rom-cab .cli .rot { font-size: 13px; }
+  .rom-cab .cli .val { font-size: 30px; line-height: 1.15; }
+  .rom-barras svg { width: 352px; }
+  .rom-info { grid-template-columns: repeat(5, minmax(0, auto)); justify-content: space-between; gap: 10px 28px; padding: 14px 28px; }
+  .rom-info .rot { font-size: 13px; }
+  .rom-info .val { font-size: 22px; margin-top: 4px; }
+  .selo { font-size: 21px; padding: 5px 14px; }
+  .selo.retira { font-size: 24px; }
+  .rom-prio { padding: 12px 28px; font-size: 22px; }
+  .rom-aviso-sc9 { padding: 10px 28px; font-size: 17px; }
+  .rom-assina { padding: 14px 28px; gap: 12px 20px; }
+  .rom-assina .rot { font-size: 13px; }
+  .rom-assina .ped-campo { width: 340px; font-size: 22px; padding: 10px 14px; }
+  .rom-assina .ped-btn { font-size: 18px; min-height: 52px; padding: 10px 24px; }
+  .rom-assina .nome { font-size: 26px; }
+  .rom-assina .hora { font-size: 17px; }
+  .rom-prog { font-size: 22px; }
+  .rom-th, .item { grid-template-columns: 60px 200px minmax(0, 1fr) 140px 120px 210px; gap: 0 12px; padding-left: 28px; padding-right: 28px; }
+  .rom-th { font-size: 13px; padding-top: 10px; padding-bottom: 10px; }
+  .rom-th .e { text-align: left; }
+  .item { padding-top: 14px; padding-bottom: 14px; min-height: 84px; }
+  .item .tique { width: 44px; height: 44px; border-radius: 9px; }
+  .item .tique:checked::after { font-size: 32px; }
+  .item .prod { font-size: 25px; }
+  .item .desc { font-size: 21px; line-height: 1.25; }
+  .item .qtd b { min-width: 96px; padding: 6px 12px; font-size: 42px; border-width: 4px; border-radius: 12px; }
+  .item .lote { font-size: 17px; }
+  .item .end { font-size: 23px; text-align: left; line-height: 1.2; }
+  .item .end.vazio { font-size: 16px; }
+  .item .end .end-prod { font-size: 14px; }
+  .rom-rodape { padding: 18px 28px; gap: 14px; }
+  .rom-rodape .ped-btn { font-size: 18px; min-height: 54px; padding: 12px 26px; }
+  .rom-rodape .rom-prog { font-size: 22px; }
+}
+/* tela de computador mais estreita (900 a 1199): um pouco menor para a linha caber sem rolagem */
+@media screen and (min-width: 901px) and (max-width: 1199px) {
+  .ped-pag { padding-left: 12px; padding-right: 12px; }
+  .rom-num { font-size: 52px; }
+  .rom-barras svg { width: 300px; }
+  .rom-info { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .rom-th, .item { grid-template-columns: 52px 170px minmax(0, 1fr) 120px 100px 170px; gap: 0 12px; padding-left: 18px; padding-right: 18px; }
+  .item .prod { font-size: 22px; }
+  .item .desc { font-size: 19px; }
+  .item .qtd b { font-size: 38px; min-width: 84px; }
+  .item .end { font-size: 21px; }
+  .item .lote { font-size: 15px; }
+}
+@media screen and (min-width: 1500px) {
+  .rom-th, .item { grid-template-columns: 72px 250px minmax(0, 1fr) 170px 170px 280px; }
+}
 
 /* ---------- celular ---------- */
 @media screen and (max-width: 900px) {
@@ -89,10 +164,9 @@ body.ped { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, san
   .ped-busca { flex-direction: column; }
   .rom-cab { flex-direction: column-reverse; align-items: stretch; padding: 12px; }
   .rom-barras { text-align: center; }
-  .rom-barras svg { margin: 0 auto; width: 210px; }
+  .rom-barras svg { margin: 0 auto; width: 280px; }
   .rom-num { font-size: 36px; }
   .rom-info { grid-template-columns: 1fr 1fr; padding: 10px 12px; }
-  .rom-info .cli { grid-column: 1 / -1; }
   .rom-assina { padding: 10px 12px; }
   .rom-assina .ped-campo { width: 100%; }
   .rom-prog { margin-left: 0; width: 100%; }
@@ -112,43 +186,74 @@ body.ped { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, san
   .rom-rodape .ped-btn { flex: 1 1 45%; }
 }
 
-/* ---------- impressão (A4, preto no branco, caixinhas para tique à mão) ---------- */
-@page { size: A4; margin: 10mm; }
+/* ---------- impressão: A4 paisagem, preto no branco, letras grandes, caixinhas de tique vazias para marcar à mão ----------
+ * A tabela volta a ser tabela de verdade: o cabeçalho (thead) se repete em cada folha e nenhuma linha é cortada entre folhas.
+ * As linhas de Separador / Conferente / Data-hora ficam no fim do último trecho. Margem de 10 mm. */
+@page { size: A4 landscape; margin: 10mm; @bottom-right { content: "Folha " counter(page) " de " counter(pages); font: 9pt Arial, sans-serif; color: #000; } }
 @media print {
-  body.ped { background: #fff; }
-  .ped-topo, .ped-busca-cartao, .ped-admin, .ped-nao-imp, .rom-rodape .ped-btn, .rom-assina .ped-btn, .ped-erro, .ped-aviso { display: none !important; }
-  .ped-pag { max-width: none; padding: 0; }
-  .rom { border: 1.5px solid #000; border-radius: 0; }
-  .rom-cab { border-bottom: 3px solid #000; }
-  .rom-num { color: #000; }
-  .selo, .selo.retira, .selo.arm { background: #fff !important; color: #000 !important; border: 2px solid #000 !important; }
-  .rom-prio { background: #fff !important; color: #000 !important; border: 2px solid #000; }
-  .rom-aviso-sc9, .rom-assina { background: #fff !important; }
+  html, body.ped { background: #fff !important; color: #000; }
+  body.ped { font-size: 12pt; }
+  .ped-topo, .ped-busca-cartao, .ped-admin, .ped-nao-imp, .rom-rodape, .ped-erro, .ped-aviso, .rom-assina.nao-iniciada, .rom-assina .ped-btn, .rom-assina .ped-campo, .rom-assina .hora { display: none !important; }
+  .ped-pag { max-width: none; width: 100%; padding: 0; margin: 0; }
+  .rom { border: 1.2mm solid #000; border-radius: 0; overflow: visible; }
+  .rom-cab { display: flex; flex-direction: row; justify-content: space-between; align-items: center; gap: 8mm; padding: 3mm 6mm; border-bottom: 1mm solid #000; break-inside: avoid; }
+  .rom-titulo { font-size: 11pt; color: #000; letter-spacing: 1.5px; }
+  .rom-num { font-size: 38pt; color: #000; margin-top: 0; line-height: 1; }
+  .rom-num small { font-size: 14pt; color: #000; }
+  .rom-cab .cli { margin-top: 1.5mm; }
+  .rom-cab .cli .rot { font-size: 9pt; color: #000; }
+  .rom-cab .cli .val { font-size: 17pt; font-weight: 800; line-height: 1.1; }
+  .rom-barras { text-align: right; }
+  .rom-barras svg { width: 90mm; max-width: none; }
+  .rom-info { display: grid; grid-template-columns: repeat(5, auto); justify-content: space-between; gap: 2mm 8mm; padding: 2.5mm 6mm; border-bottom: .5mm solid #000; break-inside: avoid; }
+  .rom-info .rot { font-size: 9pt; color: #000; }
+  .rom-info .val { font-size: 14pt; margin-top: .5mm; }
+  .selo, .selo.retira, .selo.arm { background: #fff !important; color: #000 !important; border: .6mm solid #000 !important; font-size: 14pt; padding: .8mm 3mm; }
+  .rom-prio { background: #fff !important; color: #000 !important; border: .6mm solid #000; border-width: 0 0 .6mm; font-size: 14pt; padding: 2mm 6mm; }
+  .rom-aviso-sc9 { background: #fff !important; color: #000 !important; font-size: 11pt; padding: 1.5mm 6mm; border-bottom: .3mm solid #000; }
+  .rom-assina { background: #fff !important; padding: 2mm 6mm; border-bottom: .3mm solid #000; }
+  .rom-assina .rot { color: #000; font-size: 9pt; }
+  .rom-assina .nome { font-size: 14pt; }
+  .rom-prog { color: #000 !important; font-size: 12pt; }
+
+  .rom-itens { display: table; width: 100%; table-layout: fixed; border-collapse: collapse; }
+  .rom-itens colgroup { display: table-column-group; }
+  .rom-itens col.c-tq { width: 16mm; }
+  .rom-itens col.c-prod { width: 42mm; }
+  .rom-itens col.c-qtd { width: 30mm; }
+  .rom-itens col.c-lote { width: 28mm; }
+  .rom-itens col.c-end { width: 60mm; }
+  .rom-itens thead { display: table-header-group; }
+  .rom-itens tbody { display: table-row-group; }
+  .rom-itens tr, .rom-th, .item { display: table-row; }
+  .rom-itens th, .rom-itens td { display: table-cell; vertical-align: middle; }
+  .rom-th-ped { display: table-row; }
+  .rom-th-ped th { padding: 1.5mm 3mm; font-size: 11pt; font-weight: 800; text-align: left; border-bottom: .3mm solid #000; background: #fff; color: #000; }
   .rom-th { background: #e5e5e5 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; color: #000; }
-  .rom-th, .item { grid-template-columns: 30px 92px 1fr 62px 62px 92px; gap: 0 8px; padding: 5px 10px; }
-  .rom-th { display: grid; }
-  .item { break-inside: avoid; min-height: 0; border-top: 1px solid #888; }
+  .rom-th th { padding: 1.8mm 3mm; font-size: 10pt; letter-spacing: .5px; color: #000; border-bottom: .5mm solid #000; border-top: .3mm solid #000; background: #e5e5e5; }
+  .rom-th .q { text-align: center; }
+  .item { break-inside: avoid; page-break-inside: avoid; min-height: 0; border: 0; }
+  .item:nth-last-child(2) { break-after: avoid; }
+  .item td { padding: 1.6mm 3mm; border-top: .3mm solid #555; }
+  .item:first-child td { border-top: 0; }
   .item.feito { background: #fff; }
   .item.feito .prod, .item.feito .desc { text-decoration: none; color: #000; }
-  .item .tique, .item .tique:disabled { width: 24px; height: 24px; border: 2.5px solid #000; border-radius: 3px; opacity: 1; }
-  .item .tique:checked { background: #fff; border-color: #000; }
-  .item .tique:checked::after { color: #000; font-size: 20px; }
-  .item .prod { font-size: 15px; }
-  .item .desc { font-size: 12.5px; line-height: 1.2; }
-  .item .qtd b { border: 2.5px solid #000 !important; color: #000 !important; font-size: 24px; min-width: 52px; padding: 2px 6px; }
-  .item .lote { font-size: 11px; color: #000; }
-  .item .end { color: #000; font-size: 14px; font-weight: 800; }
+  .item .tq { text-align: center; }
+  /* caixinha de tique vazia (9 mm) para marcar à mão; mesmo que já tenha sido marcada na tela, sai em branco */
+  .item .tique, .item .tique:disabled, .item .tique:checked { width: 9mm; height: 9mm; border: .7mm solid #000; border-radius: 1mm; background: #fff !important; opacity: 1; display: inline-block; vertical-align: middle; }
+  .item .tique:checked::after { content: none; }
+  .item .prod { font-size: 16pt; font-weight: 800; }
+  .item .desc { font-size: 14pt; line-height: 1.2; }
+  .item .desc.vazia { color: #000; }
+  .item .qtd { text-align: center; }
+  .item .qtd b { border: 1.1mm solid #000 !important; border-radius: 2mm; color: #000 !important; background: #fff !important; font-size: 24pt; line-height: 1.1; min-width: 19mm; padding: .5mm 2mm; }
+  .item .lote { font-size: 11pt; color: #000; }
+  .item .end { color: #000; font-size: 16pt; font-weight: 800; text-align: left; line-height: 1.15; }
   .item .end.vazio { font-size: 0; }
-  .item .end.vazio::after { content: "—"; font-size: 14px; color: #000; }
-  .rom-assina .ped-campo, .rom-assina .hora { display: none !important; }
-  .rom-prog { color: #000 !important; }
-  .rom-th { display: grid; }
-  .rom-itens { display: block; }
-  .rom-rodape { display: none !important; }
-  .rom-ass-imp { padding-bottom: 10px; }
-  .rom-ass-imp { display: flex; gap: 40px; padding: 18px 18px 6px; width: 100%; }
-  .rom-ass-imp div { flex: 1; border-top: 1.5px solid #000; padding-top: 4px; font-size: 12px; }
+  .item .end.vazio::after { content: "—"; font-size: 16pt; color: #000; }
+  .item .end .end-prod { font-size: 10pt; font-weight: 600; color: #000; }
+  .rom-itens tr.rom-ass-linha { display: table-row; break-inside: avoid; page-break-inside: avoid; }
+  .rom-ass-linha td { padding: 12mm 6mm 3mm; border-top: .3mm solid #555; }
+  .rom-ass-imp { display: flex; gap: 14mm; width: 100%; }
+  .rom-ass-imp div { flex: 1; border-top: .5mm solid #000; padding-top: 1.5mm; font-size: 12pt; font-weight: 700; }
 }
-.ped-sel { width: auto; font-size: 15px; padding: 6px 10px; }
-.item .end .end-prod { font-size: 11px; font-weight: 500; color: var(--mut); }
-@media print { .item .end .end-prod { color: #000; } }
