@@ -261,6 +261,28 @@ function criar(d) {
           const lista = [...falta.values()].sort((a, b) => b.pedidos - a.pedidos || a.produto.localeCompare(b.produto, 'pt-BR', { numeric: true }));
           return d.sendJson(res, 200, { ok: true, dias, soPendentes: soPend, enderecosEm: (end && end.atualizadoEm) || null, baseSubida: Object.keys(mapa).length > 0, lotesNaBase: Object.keys(mapa).filter((k) => k.startsWith('L:')).length, produtosNaBase: Object.keys(mapa).filter((k) => !k.startsWith('L:')).length, total: tot, porArmazem: porArm, faltam: lista.filter((x) => !x.soProduto).slice(0, 3000), soProduto: lista.filter((x) => x.soProduto).slice(0, 3000) });
         }
+        /* Relatório simples do SC9 carregado: pedidos e peças liberados por dia (data de liberação), por armazém. */
+        if (pathname === '/api/separacao/relatorio-dias' && method === 'GET') {
+          if (!q.gestor) return erro(403, 'Só para quem tem acesso à Saída ou à Distribuição no Control.');
+          if (d.limite('sep-rel|' + q.id + '|' + ip, 20, 600e3)) return erro(429, 'Muitas consultas seguidas. Espere um pouco.');
+          const hoje = d.diaSP(), DIA = /^\d{4}-\d{2}-\d{2}$/;
+          const ate = DIA.test(u.searchParams.get('ate') || '') ? u.searchParams.get('ate') : hoje;
+          let de = u.searchParams.get('de'); if (!DIA.test(de || '')) { const t = new Date(hoje + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() - ((t.getUTCDay() + 6) % 7)); de = t.toISOString().slice(0, 10); } /* padrão: segunda-feira desta semana */
+          if (de > ate) return erro(400, 'A data inicial é depois da final.');
+          const dias = []; for (let t = new Date(de + 'T12:00:00Z'); t.toISOString().slice(0, 10) <= ate && dias.length < 63; t.setUTCDate(t.getUTCDate() + 1)) dias.push(t.toISOString().slice(0, 10));
+          const arm = String(u.searchParams.get('armazem') || '').slice(0, 30), armN = semAcento(arm);
+          const indice = await d.indiceCarregar().catch(() => null), por = {}, armazens = new Set();
+          for (const dia of dias) por[dia] = { dia, pedidos: 0, pecas: 0, itens: 0 };
+          for (const num of Object.keys((indice && indice.pedidos) || {})) {
+            const i = d.infoDoPedido(indice, num); if (!i) continue; armazens.add(i.armazem || '');
+            if (arm && !semAcento(i.armazem || '').includes(armN)) continue;
+            const dt = Date.parse(i.liberadoEm || 0); if (!dt) continue;
+            const x = por[d.diaSP(new Date(dt))]; if (!x) continue;
+            x.pedidos++; x.pecas += Number(i.pecas) || 0; x.itens += Number(i.linhas) || (i.itens || []).length;
+          }
+          const lista = dias.map((dia) => por[dia]), total = lista.reduce((a, x) => ({ pedidos: a.pedidos + x.pedidos, pecas: a.pecas + x.pecas, itens: a.itens + x.itens }), { pedidos: 0, pecas: 0, itens: 0 });
+          return d.sendJson(res, 200, { ok: true, armazem: arm, de, ate, armazens: [...armazens].filter(Boolean).sort(), dias: lista, total, atualizadoEm: (indice && indice.savedAt) || null });
+        }
         if (pathname === '/api/separacao/lote' && method === 'POST') {
           if (!q.gestor) return erro(403, 'Só para quem tem acesso à Saída ou à Distribuição no Control.');
           if (d.limite('sep-lote|' + q.id + '|' + ip, 12, 600e3)) return erro(429, 'Muitas impressões seguidas. Espere um pouco.');

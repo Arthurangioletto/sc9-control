@@ -64,7 +64,7 @@
       h('div', { class: 'ped-dica' }, 'Digite ou bipe o número do pedido. Pedidos do Tamboré podem ter zeros na frente (ex.: 001234).'),
       est.sessao && est.sessao.gestor ? h('div', { class: 'ped-lote-atalho' }, h('button', { class: 'ped-btn sec', onclick: () => abrirLote() }, '🖨 Imprimir vários romaneios de uma vez')) : null,
       est.erro ? h('div', { class: 'ped-erro', role: 'alert' }, est.erro) : null, est.aviso ? h('div', { class: 'ped-aviso' }, est.aviso) : null);
-    const pag = h('div', { class: 'ped-pag' }, cartaoBusca, est.rom ? romaneio(est.rom) : null, est.sessao && est.sessao.gestor ? blocoCobertura() : null, est.sessao && est.sessao.admin ? painelAdmin() : null);
+    const pag = h('div', { class: 'ped-pag' }, cartaoBusca, est.rom ? romaneio(est.rom) : null, est.sessao && est.sessao.gestor ? blocoRelatorio() : null, est.sessao && est.sessao.gestor ? blocoCobertura() : null, est.sessao && est.sessao.admin ? painelAdmin() : null);
     raiz.replaceChildren(dentroDoControle ? h('span') : topo(), pag);
     if (!est.rom) campo.focus();
     if (est.erro && est.rom) window.scrollTo(0, 0); // erro fica no topo: leva a tela até ele
@@ -233,6 +233,31 @@
       h('summary', null, 'Conferir cobertura dos endereços (SC9 x base subida)'),
       h('div', { class: 'lote-filtros' }, h('label', null, 'Pedidos liberados nos últimos ', selDias), h('label', { class: 'lote-chk' }, h('input', { type: 'checkbox', checked: cob.pend, onchange: (e) => { cob.pend = e.target.checked; carregarCobertura(); } }), ' só os ainda não separados'), h('button', { class: 'ped-btn sec', onclick: () => carregarCobertura() }, 'Atualizar')),
       conteudo);
+  }
+
+  /* ---------- relatório: pedidos e peças liberados por dia ---------- */
+  const rel = { arm: 'Tambore', de: '', ate: '', dados: null, carregando: false, erro: '', aberto: false };
+  async function carregarRelatorio() {
+    rel.carregando = true; rel.erro = ''; desenhar();
+    const r = await api('/api/separacao/relatorio-dias?armazem=' + encodeURIComponent(rel.arm) + (rel.de ? '&de=' + rel.de : '') + (rel.ate ? '&ate=' + rel.ate : ''));
+    rel.carregando = false; if (r.ok) { rel.dados = r.dados; rel.de = r.dados.de; rel.ate = r.dados.ate; } else { rel.erro = r.erro; rel.dados = null; }
+    desenhar();
+  }
+  function blocoRelatorio() {
+    const D = rel.dados, nome = (dia) => new Date(dia + 'T12:00:00Z').toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit', timeZone: 'UTC' });
+    const n = (v) => Number(v || 0).toLocaleString('pt-BR');
+    const armSel = h('select', { class: 'ped-campo ped-sel', 'aria-label': 'Armazém' }, [['Tambore', 'Tamboré'], ['Cambuci', 'Cambuci'], ['', 'Todos']].concat(((D && D.armazens) || []).filter((a) => !/tambor|cambuci/i.test(a)).map((a) => [a, a])).map((o) => h('option', { value: o[0] }, o[1]))); armSel.value = rel.arm; armSel.addEventListener('change', () => { rel.arm = armSel.value; carregarRelatorio(); });
+    const de = h('input', { type: 'date', class: 'ped-campo ped-sel', value: rel.de, 'aria-label': 'De' }), ate = h('input', { type: 'date', class: 'ped-campo ped-sel', value: rel.ate, 'aria-label': 'Até' });
+    const corpo = rel.carregando ? h('p', { class: 'ped-carregando' }, 'Calculando…') : rel.erro ? h('div', { class: 'ped-erro' }, rel.erro) : !D ? null : [
+      h('div', { class: 'cob-cxs' }, h('div', { class: 'cob-cx ok' }, h('div', { class: 'cob-n' }, n(D.total.pedidos)), h('div', { class: 'cob-r' }, 'pedidos liberados'), h('div', { class: 'cob-p' }, 'de ' + D.de.split('-').reverse().slice(0, 2).join('/') + ' a ' + D.ate.split('-').reverse().slice(0, 2).join('/'))), h('div', { class: 'cob-cx ok' }, h('div', { class: 'cob-n' }, n(D.total.pecas)), h('div', { class: 'cob-r' }, 'peças'), h('div', { class: 'cob-p' }, n(D.total.itens) + ' linhas de item'))),
+      h('div', { class: 'lote-tab-rolagem' }, h('table', { class: 'lote-tab' }, h('thead', null, h('tr', null, ['Dia', 'Pedidos', 'Peças'].map((t) => h('th', null, t)))),
+        h('tbody', null, D.dias.map((x) => h('tr', null, h('td', null, nome(x.dia)), h('td', { class: 'n' }, n(x.pedidos)), h('td', { class: 'n' }, n(x.pecas)))), h('tr', { class: 'sel' }, h('td', { class: 'n' }, 'Total'), h('td', { class: 'n' }, n(D.total.pedidos)), h('td', { class: 'n' }, n(D.total.pecas)))))),
+      h('p', { class: 'ped-dica' }, 'Conta os pedidos pela data de liberação no SC9 que está carregado no Control' + (D.atualizadoEm ? ' (última carga: ' + fmtHora(D.atualizadoEm) + ')' : '') + '. Pedido que já saiu do SC9 carregado não entra.'),
+      h('button', { class: 'ped-btn sec', onclick: () => baixarCsv('liberados-por-dia.csv', ['Dia', 'Pedidos', 'Pecas'], D.dias.map((x) => [x.dia, x.pedidos, x.pecas]).concat([['Total', D.total.pedidos, D.total.pecas]])) }, 'Baixar (CSV)')];
+    return h('details', { class: 'ped-cartao ped-admin cob', open: rel.aberto, ontoggle: (e) => { rel.aberto = e.target.open; if (rel.aberto && !rel.dados && !rel.carregando && !rel.erro) carregarRelatorio(); } },
+      h('summary', null, 'Pedidos e peças liberados por dia'),
+      h('div', { class: 'lote-filtros' }, h('label', null, 'Armazém ', armSel), h('label', null, 'De ', de), h('label', null, 'Até ', ate), h('button', { class: 'ped-btn sec', onclick: () => { rel.de = de.value; rel.ate = ate.value; carregarRelatorio(); } }, 'Atualizar')),
+      corpo);
   }
   /* ---------- ações ---------- */
   async function buscar(valor) {
