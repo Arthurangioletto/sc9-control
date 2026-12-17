@@ -21,6 +21,8 @@ const limparNome = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim()
 const NOME_OK = /^[\p{L}][\p{L} .'-]{1,39}$/u;
 const idDoNome = (nome) => semAcento(nome).replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
 const codigoProduto = (v) => { const s = String(v == null ? '' : v).trim().toUpperCase(); return /^\d+$/.test(s) ? String(Number(s)) : s; };
+/* Lote do SC9 / da planilha: só dígitos perde os zeros e o ".0" que o Excel põe ("0168702", "168702.0" = 168702). */
+const codigoLote = (v) => { let s = String(v == null ? '' : v).trim().toUpperCase().replace(/\.0+$/, ''); if (/^\d+$/.test(s)) s = String(Number(s)); return s.length > 30 ? '' : s; };
 const chaveItem = (i) => String(i.produto) + '|' + String(i.lote || '');
 const iso = () => new Date().toISOString();
 
@@ -31,18 +33,28 @@ function enderecoDoProduto(lista, armazem) {
   const certos = (Array.isArray(lista) ? lista : []).filter((x) => casa(x.l)).map((x) => x.e);
   return [...new Set(certos)].slice(0, MAX_END_POR_PRODUTO).join(' · ');
 }
-/* Linhas de endereço vindas da planilha: { produto, endereco, local? }. Devolve o mapa produto -> [{ l, e }]. */
+/* Linhas de endereço vindas da planilha: { lote?, produto?, endereco, local? }. Devolve o mapa chave -> [{ l, e }].
+   A chave é "L:<lote>" quando a linha tem lote (o endereço do lote manda: o código de produto dessas planilhas não é o do SC9, então é ignorado)
+   ou o código do produto quando não tem lote. */
 function montarMapaEnderecos(linhas, base) {
   const mapa = base && typeof base === 'object' ? JSON.parse(JSON.stringify(base)) : {};
   let aceitas = 0, ignoradas = 0;
   for (const r of Array.isArray(linhas) ? linhas : []) {
-    const produto = codigoProduto(r && r.produto), e = limparNome(r && r.endereco).slice(0, 40), l = semAcento(limparNome(r && r.local)).slice(0, 20);
-    if (!produto || produto.length > 40 || !e) { ignoradas++; continue; }
-    const lista = mapa[produto] || (mapa[produto] = []);
+    const lote = codigoLote(r && r.lote), produto = codigoProduto(r && r.produto), e = limparNome(r && r.endereco).slice(0, 40), l = semAcento(limparNome(r && r.local)).slice(0, 20);
+    const chave = lote ? 'L:' + lote : produto;
+    if (!chave || chave.length > 40 || !e) { ignoradas++; continue; }
+    const lista = mapa[chave] || (mapa[chave] = []);
     if (!lista.some((x) => x.e === e && x.l === l) && lista.length < MAX_END_POR_PRODUTO * 3) lista.push({ l, e });
     aceitas++;
   }
   return { mapa, aceitas, ignoradas };
+}
+
+/* Tira da lista tudo o que foi marcado para o armazém `local` (para trocar só a planilha de um armazém sem apagar a do outro). */
+function semArmazem(mapa, local) {
+  const l = semAcento(limparNome(local)).slice(0, 20), out = {};
+  for (const [k, lista] of Object.entries(mapa || {})) { const resto = (lista || []).filter((x) => x.l !== l); if (resto.length) out[k] = resto; }
+  return out;
 }
 
 function criar(d) {
@@ -76,7 +88,11 @@ function criar(d) {
     const info = d.infoDoPedido(indice, num);
     if (!info) return null;
     const end = await d.objLoad(OBJ_END).catch(() => null), mapa = (end && end.mapa) || {};
-    const itens = (info.itens || []).map((i) => ({ chave: chaveItem(i), produto: String(i.produto), descricao: i.nome || '', qt: Number(i.qt) || 0, lote: i.lote || '', endereco: enderecoDoProduto(mapa[codigoProduto(i.produto)], info.armazem) }));
+    /* endereço do LOTE primeiro; só se o lote não estiver na planilha cai para o endereço do produto */
+    const itens = (info.itens || []).map((i) => {
+      const lote = codigoLote(i.lote), doLote = lote ? enderecoDoProduto(mapa['L:' + lote], info.armazem) : '';
+      return { chave: chaveItem(i), produto: String(i.produto), descricao: i.nome || '', qt: Number(i.qt) || 0, lote: i.lote || '', endereco: doLote || enderecoDoProduto(mapa[codigoProduto(i.produto)], info.armazem), enderecoPor: doLote ? 'lote' : '' };
+    });
     itens.sort((a, b) => (a.endereco ? 0 : 1) - (b.endereco ? 0 : 1) || a.endereco.localeCompare(b.endereco, 'pt-BR', { numeric: true }) || a.produto.localeCompare(b.produto, 'pt-BR', { numeric: true }));
     const ex = (await d.objLoad(OBJ_EXEC).catch(() => null)) || {};
     const e = (ex.pedidos && ex.pedidos[num]) || null;
@@ -157,7 +173,7 @@ function criar(d) {
           if (method === 'GET') {
             const est = await estadoAcesso(); const end = await d.objLoad(OBJ_END).catch(() => null); const ex = (await d.objLoad(OBJ_EXEC).catch(() => null)) || {};
             const hoje = d.diaSP(); const execHoje = Object.values(ex.pedidos || {}).filter((x) => String(x.iniciadoEm || '').slice(0, 10) >= hoje || String(x.concluidoEm || '').slice(0, 10) === hoje).length;
-            return d.sendJson(res, 200, { ligado: est.cfg.ligado, logins: est.logins.map((x) => ({ id: x.id, nome: x.nome, criadoEm: x.criadoEm, ultimoAcesso: x.ultimoAcesso || '', ativo: x.ativo !== false })), enderecos: { produtos: Object.keys((end && end.mapa) || {}).length, atualizadoEm: (end && end.atualizadoEm) || null }, pedidosHoje: execHoje });
+            return d.sendJson(res, 200, { ligado: est.cfg.ligado, logins: est.logins.map((x) => ({ id: x.id, nome: x.nome, criadoEm: x.criadoEm, ultimoAcesso: x.ultimoAcesso || '', ativo: x.ativo !== false })), enderecos: { produtos: Object.keys((end && end.mapa) || {}).filter((k) => !k.startsWith('L:')).length, lotes: Object.keys((end && end.mapa) || {}).filter((k) => k.startsWith('L:')).length, atualizadoEm: (end && end.atualizadoEm) || null }, pedidosHoje: execHoje });
           }
           if (method === 'POST') {
             const c = await d.readJsonBody(req);
@@ -175,12 +191,12 @@ function criar(d) {
           if (!linhas.length || linhas.length > 20000) return erro(400, 'Envie entre 1 e 20.000 linhas por vez.');
           const r = await d.comFila(OBJ_END, async () => {
             const atual = (await d.objLoadParaGravar(OBJ_END)) || {};
-            const base = c.modo === 'somar' ? atual.mapa : {};
+            const base = c.modo === 'somar' ? atual.mapa : c.modo === 'trocar_armazem' ? semArmazem(atual.mapa, c.local) : {};
             const m = montarMapaEnderecos(linhas, base);
             const total = Object.values(m.mapa).reduce((s, l) => s + l.length, 0);
             if (total > MAX_END_LINHAS) return { limite: true };
             await d.objSave(OBJ_END, { mapa: m.mapa, atualizadoEm: iso(), por: 'admin' });
-            return { aceitas: m.aceitas, ignoradas: m.ignoradas, produtos: Object.keys(m.mapa).length };
+            return { aceitas: m.aceitas, ignoradas: m.ignoradas, produtos: Object.keys(m.mapa).filter((k) => !k.startsWith('L:')).length, lotes: Object.keys(m.mapa).filter((k) => k.startsWith('L:')).length };
           });
           if (r.limite) return erro(413, 'Muitos endereços (limite de ' + MAX_END_LINHAS + ').');
           return d.sendJson(res, 200, Object.assign({ ok: true }, r));
@@ -256,5 +272,5 @@ function criar(d) {
   }
   return api;
 }
-criar.enderecoDoProduto = enderecoDoProduto; criar.montarMapaEnderecos = montarMapaEnderecos; criar.COOKIE = COOKIE;
+criar.codigoLote = codigoLote; criar.enderecoDoProduto = enderecoDoProduto; criar.montarMapaEnderecos = montarMapaEnderecos; criar.COOKIE = COOKIE;
 module.exports = criar;
