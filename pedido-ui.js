@@ -64,7 +64,7 @@
       h('div', { class: 'ped-dica' }, 'Digite ou bipe o número do pedido. Pedidos do Tamboré podem ter zeros na frente (ex.: 001234).'),
       est.sessao && est.sessao.gestor ? h('div', { class: 'ped-lote-atalho' }, h('button', { class: 'ped-btn sec', onclick: () => abrirLote() }, '🖨 Imprimir vários romaneios de uma vez')) : null,
       est.erro ? h('div', { class: 'ped-erro', role: 'alert' }, est.erro) : null, est.aviso ? h('div', { class: 'ped-aviso' }, est.aviso) : null);
-    const pag = h('div', { class: 'ped-pag' }, cartaoBusca, est.rom ? romaneio(est.rom) : null, est.sessao && est.sessao.admin ? painelAdmin() : null);
+    const pag = h('div', { class: 'ped-pag' }, cartaoBusca, est.rom ? romaneio(est.rom) : null, est.sessao && est.sessao.gestor ? blocoCobertura() : null, est.sessao && est.sessao.admin ? painelAdmin() : null);
     raiz.replaceChildren(dentroDoControle ? h('span') : topo(), pag);
     if (!est.rom) campo.focus();
     if (est.erro && est.rom) window.scrollTo(0, 0); // erro fica no topo: leva a tela até ele
@@ -198,6 +198,42 @@
     raiz.replaceChildren(dentroDoControle ? h('span') : topo(), h('div', { class: 'ped-pag' }, corpo));
   }
 
+
+  /* ---------- cobertura dos endereços (SC9 carregado x base de endereços subida pelo ADM) ---------- */
+  const cob = { dias: 30, pend: false, dados: null, carregando: false, erro: '', aberto: false };
+  async function carregarCobertura() {
+    cob.carregando = true; cob.erro = ''; desenhar();
+    const r = await api('/api/separacao/cobertura?dias=' + cob.dias + (cob.pend ? '&pendentes=1' : ''));
+    cob.carregando = false; if (r.ok) cob.dados = r.dados; else { cob.erro = r.erro; cob.dados = null; }
+    desenhar();
+  }
+  function baixarCsv(nome, cab, linhas) {
+    const esc = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+    const txt = '\ufeff' + [cab.map(esc).join(';')].concat(linhas.map((l) => l.map(esc).join(';'))).join('\r\n');
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: 'text/csv;charset=utf-8' })); a.download = nome; document.body.appendChild(a); a.click(); a.remove();
+  }
+  function blocoCobertura() {
+    const D = cob.dados, pct = (n, t) => (t ? Math.round((n / t) * 1000) / 10 : 0).toLocaleString('pt-BR') + '%';
+    const caixa = (rot, n, t, cls) => h('div', { class: 'cob-cx ' + (cls || '') }, h('div', { class: 'cob-n' }, String(n)), h('div', { class: 'cob-r' }, rot), h('div', { class: 'cob-p' }, pct(n, t)));
+    const conteudo = cob.carregando ? h('p', { class: 'ped-carregando' }, 'Conferindo…') : cob.erro ? h('div', { class: 'ped-erro' }, cob.erro) : !D ? null : [
+      !D.baseSubida ? h('div', { class: 'ped-erro' }, 'Nenhuma planilha de endereços foi enviada ainda: nada tem endereço.') : h('p', { class: 'ped-dica' }, 'Base de endereços: ' + D.lotesNaBase + ' lotes e ' + D.produtosNaBase + ' produtos' + (D.enderecosEm ? ' (enviada em ' + fmtHora(D.enderecosEm) + ')' : '') + '.'),
+      h('p', { class: 'ped-dica' }, D.total.pedidos + ' pedidos do SC9 (' + D.total.itens + ' itens) · ' + D.total.pedidosCompletos + ' pedidos com todos os itens endereçados (' + pct(D.total.pedidosCompletos, D.total.pedidos) + ')'),
+      h('div', { class: 'cob-cxs' }, caixa('itens com endereço do LOTE', D.total.porLote, D.total.itens, 'ok'), caixa('só pelo produto (lote fora da base)', D.total.porProduto, D.total.itens, 'meio'), caixa('SEM endereço', D.total.semEndereco, D.total.itens, 'falta')),
+      h('div', { class: 'lote-tab-rolagem' }, h('table', { class: 'lote-tab' }, h('thead', null, h('tr', null, ['Armazém', 'Itens', 'Pelo lote', 'Só pelo produto', 'Sem endereço'].map((t) => h('th', null, t)))),
+        h('tbody', null, Object.entries(D.porArmazem).map(([a, v]) => h('tr', null, h('td', null, a), h('td', { class: 'n' }, v.itens), h('td', null, v.porLote + ' (' + pct(v.porLote, v.itens) + ')'), h('td', null, v.porProduto + ' (' + pct(v.porProduto, v.itens) + ')'), h('td', { class: 'n' }, v.semEndereco + ' (' + pct(v.semEndereco, v.itens) + ')')))))),
+      D.faltam.length ? h('div', null, h('h3', { class: 'cob-h' }, 'Sem endereço nenhum (' + D.faltam.length + ' lote/produto)'),
+        h('div', { class: 'lote-tab-rolagem' }, h('table', { class: 'lote-tab' }, h('thead', null, h('tr', null, ['Armazém', 'Lote', 'Produto', 'Descrição', 'Pedidos', 'Peças'].map((t) => h('th', null, t)))),
+          h('tbody', null, D.faltam.slice(0, 40).map((f) => h('tr', null, h('td', null, f.armazem), h('td', { class: 'n' }, f.lote || '—'), h('td', { class: 'n' }, f.produto), h('td', null, f.descricao || '—'), h('td', null, f.pedidos), h('td', null, f.pecas)))))),
+        D.faltam.length > 40 ? h('p', { class: 'ped-dica' }, 'Mostrando 40 de ' + D.faltam.length + '. Baixe a lista completa:') : null,
+        h('button', { class: 'ped-btn sec', onclick: () => baixarCsv('sem-endereco.csv', ['Armazem', 'Lote', 'Produto', 'Descricao', 'Pedidos', 'Pecas'], D.faltam.map((f) => [f.armazem, f.lote, f.produto, f.descricao, f.pedidos, f.pecas])) }, 'Baixar lista que falta (CSV)')) : (D.baseSubida ? h('p', { class: 'ped-aviso' }, 'Todos os itens têm endereço.') : null),
+      D.soProduto.length ? h('div', null, h('h3', { class: 'cob-h' }, 'Lote fora da base (usa o endereço do produto): ' + D.soProduto.length),
+        h('button', { class: 'ped-btn sec', onclick: () => baixarCsv('lote-fora-da-base.csv', ['Armazem', 'Lote', 'Produto', 'Descricao', 'Pedidos', 'Pecas'], D.soProduto.map((f) => [f.armazem, f.lote, f.produto, f.descricao, f.pedidos, f.pecas])) }, 'Baixar lotes fora da base (CSV)')) : null];
+    const selDias = h('select', { class: 'ped-campo ped-sel', 'aria-label': 'Período' }, [['7', '7 dias'], ['15', '15 dias'], ['30', '30 dias'], ['60', '60 dias'], ['120', '120 dias']].map((o) => h('option', { value: o[0] }, o[1]))); selDias.value = String(cob.dias); selDias.addEventListener('change', () => { cob.dias = Number(selDias.value); carregarCobertura(); });
+    return h('details', { class: 'ped-cartao ped-admin cob', open: cob.aberto, ontoggle: (e) => { cob.aberto = e.target.open; if (cob.aberto && !cob.dados && !cob.carregando && !cob.erro) carregarCobertura(); } },
+      h('summary', null, 'Conferir cobertura dos endereços (SC9 x base subida)'),
+      h('div', { class: 'lote-filtros' }, h('label', null, 'Pedidos liberados nos últimos ', selDias), h('label', { class: 'lote-chk' }, h('input', { type: 'checkbox', checked: cob.pend, onchange: (e) => { cob.pend = e.target.checked; carregarCobertura(); } }), ' só os ainda não separados'), h('button', { class: 'ped-btn sec', onclick: () => carregarCobertura() }, 'Atualizar')),
+      conteudo);
+  }
   /* ---------- ações ---------- */
   async function buscar(valor) {
     const n = so(valor).replace(/^0+/, '');
