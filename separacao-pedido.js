@@ -13,7 +13,7 @@ const OBJ_EXEC = 'separacao-execucao.json';
 const OBJ_END = 'separacao-enderecos.json';
 const COOKIE = 'sc9_sep';
 const TTL_S = 12 * 3600;
-const MAX_LOGINS = 300, MAX_EXEC = 3000, DIAS_EXEC = 20, MAX_END_LINHAS = 150000, MAX_END_POR_PRODUTO = 4;
+const MAX_LOGINS = 300, MAX_EXEC = 3000, DIAS_EXEC = 20, MAX_END_LINHAS = 150000, MAX_END_POR_PRODUTO = 4, MAX_END_POR_CHAVE = 40;
 const MAX_ITENS_MARCAR = 400;
 
 const semAcento = (s) => String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
@@ -30,26 +30,29 @@ const iso = () => new Date().toISOString();
 function enderecoDoProduto(lista, armazem) {
   const arm = semAcento(armazem), tambore = /tambor/.test(arm), cambuci = /cambuci/.test(arm) || (!tambore && /^(?:01|1)?$/.test(arm));
   const casa = (l) => !l || arm.includes(l) || (/^0?1$/.test(l) && cambuci) || (/^0?3$/.test(l) && tambore) || (/tambor/.test(l) && tambore) || (/cambuci/.test(l) && cambuci);
-  const certos = (Array.isArray(lista) ? lista : []).filter((x) => casa(x.l)).map((x) => x.e);
+  /* o endereço com mais saldo (q) vem primeiro; sem q mantém a ordem da planilha */
+  const certos = (Array.isArray(lista) ? lista : []).filter((x) => casa(x.l)).sort((a, b) => (Number(b.q) || 0) - (Number(a.q) || 0)).map((x) => x.e);
   return [...new Set(certos)].slice(0, MAX_END_POR_PRODUTO).join(' · ');
 }
-/* Linhas de endereço vindas da planilha: { lote?, produto?, endereco, local? }. Devolve o mapa chave -> [{ l, e }].
-   A chave é "L:<lote>" quando a linha tem lote (o endereço do lote manda: o código de produto dessas planilhas não é o do SC9, então é ignorado)
-   ou o código do produto quando não tem lote. */
+/* Linhas de endereço vindas da planilha: { lote?, produto?, endereco, local?, qt? }. Devolve o mapa chave -> [{ l, e, q }].
+   Linha com lote grava o endereço do LOTE (chave "L:<lote>") e também do produto (chave = código do produto, usada quando o lote não está na planilha). */
 function montarMapaEnderecos(linhas, base) {
   const mapa = base && typeof base === 'object' ? JSON.parse(JSON.stringify(base)) : {};
   let aceitas = 0, ignoradas = 0;
+  const por = (chave, l, e, q) => {
+    const lista = mapa[chave] || (mapa[chave] = []), ja = lista.find((x) => x.e === e && x.l === l);
+    if (ja) { if (q) ja.q = (Number(ja.q) || 0) + q; } else if (lista.length < MAX_END_POR_CHAVE) lista.push(q ? { l, e, q } : { l, e });
+  };
   for (const r of Array.isArray(linhas) ? linhas : []) {
     const lote = codigoLote(r && r.lote), produto = codigoProduto(r && r.produto), e = limparNome(r && r.endereco).slice(0, 40), l = semAcento(limparNome(r && r.local)).slice(0, 20);
-    const chave = lote ? 'L:' + lote : produto;
-    if (!chave || chave.length > 40 || !e) { ignoradas++; continue; }
-    const lista = mapa[chave] || (mapa[chave] = []);
-    if (!lista.some((x) => x.e === e && x.l === l) && lista.length < MAX_END_POR_PRODUTO * 3) lista.push({ l, e });
+    const q = Math.max(0, Math.min(1e9, Number(String(r && r.qt != null ? r.qt : '').replace(',', '.')) || 0));
+    if ((!lote && !produto) || (produto && produto.length > 40) || !e) { ignoradas++; continue; }
+    if (lote) por('L:' + lote, l, e, q);
+    if (produto) por(produto, l, e, q);
     aceitas++;
   }
   return { mapa, aceitas, ignoradas };
 }
-
 /* Tira da lista tudo o que foi marcado para o armazém `local` (para trocar só a planilha de um armazém sem apagar a do outro). */
 function semArmazem(mapa, local) {
   const l = semAcento(limparNome(local)).slice(0, 20), out = {};
@@ -91,7 +94,10 @@ function criar(d) {
     /* endereço do LOTE primeiro; só se o lote não estiver na planilha cai para o endereço do produto */
     const itens = (info.itens || []).map((i) => {
       const lote = codigoLote(i.lote), doLote = lote ? enderecoDoProduto(mapa['L:' + lote], info.armazem) : '';
-      return { chave: chaveItem(i), produto: String(i.produto), descricao: i.nome || '', qt: Number(i.qt) || 0, lote: i.lote || '', endereco: doLote || enderecoDoProduto(mapa[codigoProduto(i.produto)], info.armazem), enderecoPor: doLote ? 'lote' : '' };
+      const o = { chave: chaveItem(i), produto: String(i.produto), descricao: i.nome || '', qt: Number(i.qt) || 0, lote: i.lote || '', endereco: '', enderecoPor: '' };
+      const doProduto = doLote ? '' : enderecoDoProduto(mapa[codigoProduto(i.produto)], info.armazem);
+      o.endereco = doLote || doProduto; o.enderecoPor = doLote ? 'lote' : doProduto ? 'produto' : '';
+      return o;
     });
     itens.sort((a, b) => (a.endereco ? 0 : 1) - (b.endereco ? 0 : 1) || a.endereco.localeCompare(b.endereco, 'pt-BR', { numeric: true }) || a.produto.localeCompare(b.produto, 'pt-BR', { numeric: true }));
     const ex = (await d.objLoad(OBJ_EXEC).catch(() => null)) || {};
