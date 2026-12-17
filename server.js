@@ -681,6 +681,10 @@ SERVABLE.add("desempenho-ui.js");
 SERVABLE.add("abas-extras.js");
 SERVABLE.add("abas-extras.css");
 SERVABLE.add("despacho-avisos.js");
+SERVABLE.add("pedido.html");
+SERVABLE.add("pedido-ui.js");
+SERVABLE.add("pedido-barcode.js");
+SERVABLE.add("pedido.css");
 
 function serveStatic(req, res, urlPath) {
   // qualquer coisa fora da lista (inclusive rotas de navegação tipo /alguma-coisa)
@@ -690,14 +694,14 @@ function serveStatic(req, res, urlPath) {
   carregarEstatico(name, (err, e) => {
     if (err) { res.writeHead(404); return res.end("não encontrado"); }
     const cabecalhos = { "Content-Type": MIME[path.extname(name)] || "application/octet-stream", "Cache-Control": "no-cache", "ETag": e.etag, "Vary": "Accept-Encoding" };
-    if (name === "vendedoras.html" || name === "prioridades.html" || name === "fechamento-dia.html" || name === "expedicao.html" || name === "conferencia-erros.html" || name === "distribuicao.html" || name === "whatsapp-bot.html") {
+    if (name === "vendedoras.html" || name === "prioridades.html" || name === "fechamento-dia.html" || name === "expedicao.html" || name === "conferencia-erros.html" || name === "distribuicao.html" || name === "pedido.html" || name === "whatsapp-bot.html") {
       // páginas sem React e sem scripts de terceiros: só o próprio servidor
       cabecalhos["Content-Security-Policy"] = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
       cabecalhos["Referrer-Policy"] = "no-referrer"; cabecalhos["X-Content-Type-Options"] = "nosniff"; cabecalhos["X-Robots-Tag"] = "noindex, nofollow";
     }
     // o vídeo "como usar" (pasta videos/, ver videos-servidor.js) só toca na página das vendedoras
     if (name === "vendedoras.html") cabecalhos["Content-Security-Policy"] += "; media-src 'self'";
-    if (name === "expedicao.html" || name === "conferencia-erros.html") {
+    if (name === "expedicao.html" || name === "conferencia-erros.html" || name === "pedido.html") {
       // o Painel da Expedição (aba Recebimento Expedição) e a aba Conferência de erros (Operação) abrem DENTRO do SC9, numa moldura da mesma origem: só 'self', nada externo. A Distribuição continua na página própria (não é embutida)
       if (!FRAMING_OK) cabecalhos["X-Frame-Options"] = "SAMEORIGIN";
       cabecalhos["Content-Security-Policy"] = cabecalhos["Content-Security-Policy"].replace("frame-ancestors 'none'", "frame-ancestors 'self'");
@@ -1947,6 +1951,13 @@ async function saidasDoPeriodo(de, ate) { // Saída p/ Expedição no período: 
   return achadas;
 }
 const erros = () => errosMod || (errosMod = require("./erros-servidor.js")({ alterarPerfilQualidade: (a) => acessosQualidade().alterarPerfil(a), getSession, sendJson, erroPublico, loadSnapshot, objLoad, objSave, objLoadParaGravar, comFila, readJsonBody, limite: limiteVendedoras, carregarUsuarios, alterarUsuarios, saidaDoPedido, saidasDoPeriodo, saidaDiasCarregar }));
+// Aba "Pedido" (romaneio de separação, rotas /api/separacao/*): módulo próprio (separacao-pedido.js). Login só com o nome (cookie próprio sc9_sep, nunca vale como operador/admin).
+let separacaoMod = null;
+const separacao = () => separacaoMod || (separacaoMod = require("./separacao-pedido.js")({
+  getSession, verificarToken, assinarToken, parseCookies, gerarJti: () => crypto.randomBytes(12).toString("hex"), ipDe, limite: limiteVendedoras, readJsonBody, sendJson, erroPublico,
+  objLoad, objLoadParaGravar, objSave, comFila, indiceCarregar, infoDoPedido, normalizarPedido, diaSP,
+  fixadoDoPedido: async (ped) => { const Fixados = require("./pedidos-fixados-store.js"); return Fixados.normalizarLista(await objLoad("pedidos-fixados.json")).find((x) => normalizarPedido(x && x.pedido) === ped) || null; },
+}));
 // Distribuição de pedidos por separador (rotas /api/distribuicao/*): módulo próprio (distribuicao-servidor.js), carregado só quando alguém usa. Perfil "distribuicao" (ou administrador).
 let distribuicaoMod = null;
 const distribuicao = () => distribuicaoMod || (distribuicaoMod = require("./distribuicao-servidor.js")({
@@ -3369,6 +3380,7 @@ async function handleApi(req, res, pathname) {
     for (const l of linhas) { const r = Rast.montarRastreio(snap, l.pedido, { saidaIso: saidas[l.pedido] || "", ocorrencias: ocs, agora: new Date(), nomeTransportadora: nomeTransp }); mapa.set(l.id, r.achado ? { texto: r.resumo.texto, nivel: r.resumo.nivel, cliente: r.detalhes.cliente, armazem: r.detalhes.armazem, transportadora: r.detalhes.transportadora } : null); }
     return mapa;
   };
+  if (pathname.startsWith("/api/separacao/") && await separacao().tratar(req, res, pathname, method)) return;
   if (pathname.startsWith("/api/distribuicao/") && await distribuicao().tratar(req, res, pathname, method)) return;
   if (pathname.startsWith("/api/despacho/") && await distribuicao().tratarDespacho(req, res, pathname, method)) return; // aviso do Despacho: pedidos distribuídos que ficaram prontos (admin e perfil despacho)
   if (pathname === "/api/acessos-qualidade" && await acessosQualidade().tratar(req, res, pathname, method)) return;

@@ -1,0 +1,119 @@
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const crypto = require('node:crypto');
+const Sep = require('../separacao-pedido.js');
+const Barras = require('../pedido-barcode.js');
+
+const agora = Date.now();
+const iso = (ms) => new Date(ms).toISOString();
+const diaSP = (ms) => new Date(ms).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+const ordem = (pedido, extra) => Object.assign({ pedido, armazem: 'Cambuci', nf: '', nome: 'CLIENTE ' + pedido, cliente: '001', dt: iso(agora - 3600e3), dtLiberacaoHora: iso(agora - 3600e3), qt: 10, itens: 3, status: 'Liberado', separador: '', conferente: '', transportadora: '4' }, extra);
+const item = (pedido, produto, qt, lote, armazem) => ({ armazem: armazem || 'Cambuci', pedido, produto, qt, lote: lote || '', dt: iso(agora - 3600e3), dtLiberacaoHora: iso(agora - 3600e3), nome: 'CLIENTE ' + pedido, transportadora: '4' });
+function base() {
+  return {
+    orders: [ordem('400001', { itens: 2, qt: 5 }), ordem('001234', { armazem: 'Tambore', nome: 'DRA ANA SOUZA', itens: 2, qt: 7, transportadora: '4' }), ordem('400009', { itens: 1, qt: 1, separador: 'JOSE SEPARADOR', conferente: 'PEDRO' })],
+    items: [item('400001', 'OSS100', 2, 'L1'), item('400001', 'OSS200', 3, 'L2'), item('001234', 'OSS100', 3, 'T1', 'Tambore'), item('001234', 'OSS300', 4, '', 'Tambore'), item('400009', 'OSS100', 1, 'L1')],
+    itemNames: [['OSS100', 'IMPLANTE CONICO 4.0 X 10'], ['OSS200', 'PILAR RETO 5MM'], ['OSS300', 'ANALOGO DE IMPLANTE']],
+    saldoPorLote: [], warehousesPresent: ['Cambuci', 'Tambore'], cutoff: diaSP(agora), faturamento: [], entregaInfo: [], valores: [], sc5PorPedido: [], bloqueioPorPedido: [],
+  };
+}
+let S;
+async function subir() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sc9-sep-'));
+  for (const f of fs.readdirSync(path.join(__dirname, '..'))) if (/\.(js|html|css)$/.test(f)) fs.copyFileSync(path.join(__dirname, '..', f), path.join(dir, f));
+  fs.mkdirSync(path.join(dir, 'data'));
+  delete process.env.SUPABASE_URL; delete process.env.SUPABASE_SERVICE_KEY;
+  process.env.PORT = '0'; process.env.APP_PASSWORD = crypto.randomUUID(); process.env.SESSION_SECRET = crypto.randomUUID(); process.env.NODE_ENV = 'test';
+  const server = require(path.join(dir, 'server.js'));
+  if (!server.listening) await new Promise((r) => server.once('listening', r));
+  const url = 'http://127.0.0.1:' + server.address().port;
+  const call = async (u, corpo, { cookie, headers, ip } = {}) => {
+    const r = await fetch(url + u, { method: corpo !== undefined ? 'POST' : 'GET', headers: Object.assign({ 'Content-Type': 'application/json', 'X-Sc9-App': '1' }, cookie ? { Cookie: cookie } : {}, ip ? { 'X-Forwarded-For': ip } : {}, headers || {}), body: corpo !== undefined ? JSON.stringify(corpo) : undefined });
+    const texto = await r.text(); let data = {}; try { data = JSON.parse(texto); } catch { /* texto puro */ }
+    return { status: r.status, data, texto, headers: r.headers };
+  };
+  const rl = await fetch(url + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Sc9-App': '1' }, body: JSON.stringify({ password: process.env.APP_PASSWORD }) });
+  const admin = rl.headers.getSetCookie().map((c) => c.split(';')[0]).find((c) => c.startsWith('sc9_sess='));
+  assert.equal((await call('/api/save', base(), { cookie: admin })).status, 200);
+  return { server, call, admin, url };
+}
+const entrar = async (nome, ip) => { const r = await S.call('/api/separacao/entrar', { nome }, { ip }); const c = (r.headers.getSetCookie() || []).map((x) => x.split(';')[0]).find((x) => x.startsWith('sc9_sep=')); return { r, cookie: c }; };
+before(async () => { S = await subir(); });
+after(async () => { await new Promise((r) => S.server.close(r)); });
+
+test('código de barras Code 128: dígitos em pares, completa com zeros (Tamboré 001234) e confere o dígito verificador', () => {
+  assert.equal(Barras.textoDoCodigo('1234'), '001234'); assert.equal(Barras.textoDoCodigo('371424'), '371424'); assert.equal(Barras.textoDoCodigo('4000010'), '04000010');
+  const c = Barras.codificar('1234'); assert.deepEqual(c.valores, [105, 0, 12, 34, (105 + 0 + 2 * 12 + 3 * 34) % 103, 106]); assert.equal(c.modulos, 68);
+  assert.equal(c.larguras.length % 2, 1, 'começa e termina em barra (parada tem 7 elementos)');
+  assert.match(Barras.svg('001234'), /<svg[^>]+aria-label="Código de barras do pedido 001234"/); assert.throws(() => Barras.codificar('abc'));
+});
+test('endereços: vale pelo código do produto, respeita o armazém e planilha sem linha ruim', () => {
+  const m = Sep.montarMapaEnderecos([{ produto: 'oss100', endereco: 'A-01-02', local: '03' }, { produto: 'OSS100', endereco: 'B-09', local: 'Cambuci' }, { produto: 'OSS300', endereco: 'C-1' }, { produto: '', endereco: 'X' }, { produto: 'OSS9', endereco: '' }, { produto: '000123', endereco: 'Z-1' }]);
+  assert.equal(m.aceitas, 4); assert.equal(m.ignoradas, 2); assert.ok(m.mapa['123'], 'código só com dígitos perde os zeros');
+  assert.equal(Sep.enderecoDoProduto(m.mapa.OSS100, 'Tambore'), 'A-01-02'); assert.equal(Sep.enderecoDoProduto(m.mapa.OSS100, 'Cambuci'), 'B-09'); assert.equal(Sep.enderecoDoProduto(m.mapa.OSS300, 'Tambore'), 'C-1'); assert.equal(Sep.enderecoDoProduto(undefined, 'Cambuci'), '');
+});
+test('sem login não entra; nome inválido é recusado; entrar só com o nome dá um cookie que NÃO é sessão de operador/admin', async () => {
+  assert.equal((await S.call('/api/separacao/pedido?numero=400001')).status, 401);
+  assert.equal((await S.call('/api/separacao/sessao')).data.autenticado, false);
+  for (const ruim of ['', 'a', '12345', '<script>', 'x'.repeat(60)]) assert.equal((await entrar(ruim, '10.0.0.' + (1 + Math.floor(Math.random() * 200)))).r.status, 400, ruim);
+  const { r, cookie } = await entrar('Maria Silva', '10.1.1.1'); assert.equal(r.status, 200); assert.ok(cookie);
+  assert.match(r.headers.getSetCookie().join(';'), /HttpOnly/);
+  assert.equal((await S.call('/api/separacao/sessao', undefined, { cookie })).data.nome, 'Maria Silva');
+  for (const rota of ['/api/usuarios', '/api/pedido-info?pedido=400001', '/api/solicitacoes', '/api/pedidos-fixados']) assert.equal((await S.call(rota, undefined, { cookie })).status, 401, rota + ' não aceita o cookie do separador');
+  assert.equal((await S.call('/api/separacao/admin', undefined, { cookie })).status, 403); assert.equal((await S.call('/api/separacao/enderecos', { linhas: [{ produto: 'A', endereco: 'B' }] }, { cookie })).status, 403);
+});
+test('romaneio: 001234, 1234 e "PV 001234" são o mesmo pedido do Tamboré, com produto, descrição, quantidade, lote e código de barras', async () => {
+  const { cookie } = await entrar('Maria Silva', '10.1.1.1');
+  const a = await S.call('/api/separacao/pedido?numero=001234', undefined, { cookie }), b = await S.call('/api/separacao/pedido?numero=1234', undefined, { cookie }), c = await S.call('/api/separacao/pedido?numero=' + encodeURIComponent('PV 001234'), undefined, { cookie });
+  for (const x of [a, b, c]) assert.equal(x.status, 200, x.texto);
+  const r = a.data.romaneio; assert.equal(r.pedido, '1234'); assert.equal(r.codigoBarras, '001234'); assert.equal(r.cliente, 'DRA ANA SOUZA'); assert.equal(r.armazem, 'Tambore');
+  assert.deepEqual(r.itens.map((i) => [i.produto, i.descricao, i.qt, i.lote]).sort(), [['OSS100', 'IMPLANTE CONICO 4.0 X 10', 3, 'T1'], ['OSS300', 'ANALOGO DE IMPLANTE', 4, '']].sort());
+  assert.deepEqual(b.data.romaneio.itens, r.itens); assert.equal(r.execucao, null); assert.equal(typeof r.transportadora, 'string'); assert.ok(!JSON.stringify(r).includes('JOSE'), 'não leva nome de separador do SC9 sem pedido');
+  const sc9 = (await S.call('/api/separacao/pedido?numero=400009', undefined, { cookie })).data.romaneio; assert.equal(sc9.separadorSC9, 'JOSE SEPARADOR');
+});
+test('administrador envia endereços; o romaneio mostra o endereço pelo código do produto e do armazém certo', async () => {
+  const { cookie } = await entrar('Maria Silva', '10.1.1.1');
+  const linhas = [{ produto: 'OSS100', endereco: 'TB-01-02', local: '03' }, { produto: 'OSS100', endereco: 'CB-09-01', local: '01' }, { produto: 'OSS300', endereco: 'TB-05-07' }, { produto: 'OSS200', endereco: 'CB-02-02' }];
+  const up = await S.call('/api/separacao/enderecos', { linhas, modo: 'substituir' }, { cookie: S.admin }); assert.equal(up.status, 200, up.texto); assert.equal(up.data.produtos, 3);
+  const tb = (await S.call('/api/separacao/pedido?numero=001234', undefined, { cookie })).data.romaneio, cb = (await S.call('/api/separacao/pedido?numero=400001', undefined, { cookie })).data.romaneio;
+  assert.deepEqual(tb.itens.map((i) => i.produto + '=' + i.endereco), ['OSS100=TB-01-02', 'OSS300=TB-05-07']); assert.deepEqual(cb.itens.map((i) => i.produto + '=' + i.endereco), ['OSS200=CB-02-02', 'OSS100=CB-09-01'], 'ordenado pelo endereço (rota de separação)');
+  assert.equal((await S.call('/api/separacao/enderecos', { linhas: [] }, { cookie: S.admin })).status, 400);
+});
+test('separação: tique só depois de iniciar, assinatura com o nome, conflito entre separadores, concluir só com tudo marcado e reabrir', async () => {
+  const maria = (await entrar('Maria Silva', '10.1.1.1')).cookie, joao = (await entrar('Joao Souza', '10.1.1.2')).cookie;
+  const rom = (await S.call('/api/separacao/pedido?numero=400001', undefined, { cookie: maria })).data.romaneio, [i1, i2] = rom.itens;
+  assert.equal((await S.call('/api/separacao/marcar', { pedido: '400001', chave: i1.chave, marcado: true }, { cookie: maria })).status, 409, 'antes de iniciar');
+  assert.equal((await S.call('/api/separacao/iniciar', { pedido: '400001', nome: '1' }, { cookie: maria })).status, 400);
+  const ini = await S.call('/api/separacao/iniciar', { pedido: '400001', nome: 'Maria Silva' }, { cookie: maria }); assert.equal(ini.status, 200); assert.equal(ini.data.execucao.separador, 'Maria Silva'); assert.ok(ini.data.execucao.iniciadoEm);
+  const conf = await S.call('/api/separacao/iniciar', { pedido: '400001', nome: 'Joao Souza' }, { cookie: joao }); assert.equal(conf.status, 409); assert.equal(conf.data.separador, 'Maria Silva');
+  assert.equal((await S.call('/api/separacao/marcar', { pedido: '400001', chave: 'INEXISTENTE|', marcado: true }, { cookie: maria })).status, 400);
+  assert.equal((await S.call('/api/separacao/marcar', { pedido: '400001', chave: i1.chave, marcado: true }, { cookie: maria })).status, 200);
+  const falta = await S.call('/api/separacao/concluir', { pedido: '400001' }, { cookie: maria }); assert.equal(falta.status, 409); assert.equal(falta.data.faltam, 1);
+  await S.call('/api/separacao/marcar', { pedido: '400001', chave: i2.chave, marcado: true }, { cookie: joao }); // outro separador marca na mesma separação
+  const fim = await S.call('/api/separacao/concluir', { pedido: '400001' }, { cookie: maria }); assert.equal(fim.status, 200); assert.ok(fim.data.execucao.concluidoEm); assert.equal(fim.data.execucao.concluidoPor, 'Maria Silva');
+  assert.equal((await S.call('/api/separacao/marcar', { pedido: '400001', chave: i1.chave, marcado: false }, { cookie: maria })).status, 409, 'concluído não muda sem reabrir');
+  const de = (await S.call('/api/separacao/pedido?numero=400001', undefined, { cookie: joao })).data.romaneio.execucao; assert.equal(de.separador, 'Maria Silva'); assert.equal(Object.keys(de.marcados).length, 2);
+  assert.equal((await S.call('/api/separacao/reabrir', { pedido: '400001' }, { cookie: maria })).data.execucao.concluidoEm, null);
+  const ass = await S.call('/api/separacao/iniciar', { pedido: '400001', nome: 'Joao Souza', assumir: true }, { cookie: joao }); assert.equal(ass.status, 200); assert.equal(ass.data.execucao.separador, 'Joao Souza');
+});
+test('administração: bloquear um nome derruba o acesso dele, desligar impede entrar, e quem erra muitos números é barrado', async () => {
+  const ana = await entrar('Ana Lima', '10.2.2.2'); assert.equal((await S.call('/api/separacao/pedido?numero=400001', undefined, { cookie: ana.cookie })).status, 200);
+  const adm = (await S.call('/api/separacao/admin', undefined, { cookie: S.admin })).data; assert.equal(adm.ligado, true); const lg = adm.logins.find((l) => l.nome === 'Ana Lima'); assert.ok(lg);
+  await S.call('/api/separacao/admin', { acao: 'revogar', id: lg.id }, { cookie: S.admin });
+  assert.equal((await S.call('/api/separacao/pedido?numero=400001', undefined, { cookie: ana.cookie })).status, 401, 'nome bloqueado perde o acesso na hora'); assert.equal((await entrar('Ana Lima', '10.2.2.2')).r.status, 403);
+  await S.call('/api/separacao/admin', { acao: 'liberar', id: lg.id }, { cookie: S.admin }); assert.equal((await entrar('Ana Lima', '10.2.2.2')).r.status, 200);
+  const rua = (await entrar('Rua Teste', '10.3.3.3')).cookie; let barrado = 0;
+  for (let i = 0; i < 16; i++) { const r = await S.call('/api/separacao/pedido?numero=' + (900000 + i), undefined, { cookie: rua, ip: '10.3.3.3' }); if (r.status === 429) barrado++; else assert.equal(r.status, 404); }
+  assert.ok(barrado >= 3, 'tentativas de adivinhar números são barradas: ' + barrado);
+  await S.call('/api/separacao/admin', { acao: 'ligado', valor: false }, { cookie: S.admin }); assert.equal((await entrar('Novo Nome', '10.4.4.4')).r.status, 403); assert.equal((await S.call('/api/separacao/pedido?numero=400001', undefined, { cookie: ana.cookie })).status, 401);
+  assert.equal((await S.call('/api/separacao/pedido?numero=400001', undefined, { cookie: S.admin })).status, 200, 'o administrador continua vendo');
+  await S.call('/api/separacao/admin', { acao: 'ligado', valor: true }, { cookie: S.admin });
+});
+test('a página do romaneio sai com CSP restrito e pode ser embutida no Control (mesma origem)', async () => {
+  const r = await fetch(S.url + '/pedido.html'); assert.equal(r.status, 200); const csp = r.headers.get('content-security-policy');
+  assert.match(csp, /script-src 'self'/); assert.match(csp, /frame-ancestors 'self'/); assert.doesNotMatch(csp, /unsafe-eval/);
+  for (const a of ['/pedido-ui.js', '/pedido-barcode.js', '/pedido.css']) assert.equal((await fetch(S.url + a)).status, 200, a);
+});

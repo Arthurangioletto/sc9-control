@@ -1,0 +1,230 @@
+/* Aba "Pedido": romaneio de separação. Página própria (/pedido.html), também aberta dentro do Control pela aba "Pedido".
+ * Digita ou bipa o número do pedido (com ou sem zeros à esquerda) -> romaneio com produto, descrição e quantidade em destaque, endereço ao lado, código de barras do pedido no canto,
+ * tique em cada item, assinatura do separador e impressão. Tudo montado com textContent (nada de HTML vindo do servidor). */
+(function () {
+  'use strict';
+  const raiz = document.getElementById('raiz');
+  const est = { sessao: null, rom: null, erro: '', aviso: '', buscando: false, admin: null, numero: '', adminAberto: false };
+  const BR = { timeZone: 'America/Sao_Paulo' };
+
+  function h(tag, attrs, ...filhos) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v == null || v === false) continue;
+      if (k === 'class') e.className = v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (k === 'checked' || k === 'disabled' || k === 'value') e[k] = v; else e.setAttribute(k, v === true ? '' : v);
+    }
+    for (const f of filhos.flat()) if (f != null && f !== false) e.append(f.nodeType ? f : document.createTextNode(String(f)));
+    return e;
+  }
+  async function api(caminho, opcoes) {
+    const o = Object.assign({ credentials: 'same-origin', cache: 'no-store', headers: {} }, opcoes || {});
+    o.headers = Object.assign({ 'X-SC9-App': '1' }, o.headers || {});
+    if (o.corpo !== undefined) { o.method = 'POST'; o.headers['Content-Type'] = 'application/json'; o.body = JSON.stringify(o.corpo); delete o.corpo; }
+    let r, j = {};
+    try { r = await fetch(caminho, o); j = await r.json().catch(() => ({})); } catch (e) { return { ok: false, status: 0, erro: 'Sem conexão com o servidor. Confira a internet e tente de novo.' }; }
+    return { ok: r.ok, status: r.status, dados: j, erro: r.ok ? '' : (j && j.error) || 'Erro ' + r.status };
+  }
+  const fmtHora = (iso) => { try { return new Date(iso).toLocaleString('pt-BR', Object.assign({ day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }, BR)); } catch { return ''; } };
+  const soHora = (iso) => { try { return new Date(iso).toLocaleTimeString('pt-BR', Object.assign({ hour: '2-digit', minute: '2-digit' }, BR)); } catch { return ''; } };
+  const so = (s) => String(s || '').replace(/\D/g, '');
+  const dentroDoControle = (() => { try { return window.self !== window.top; } catch { return true; } })();
+
+  /* ---------- telas ---------- */
+  function telaEntrar() {
+    const campo = h('input', { class: 'ped-campo', type: 'text', maxlength: 40, autocomplete: 'name', placeholder: 'Seu nome', 'aria-label': 'Seu nome' });
+    const msg = h('div');
+    const entrar = async () => {
+      msg.replaceChildren();
+      const r = await api('/api/separacao/entrar', { corpo: { nome: campo.value } });
+      if (!r.ok) { msg.append(h('div', { class: 'ped-erro' }, r.erro)); return; }
+      await iniciar();
+    };
+    campo.addEventListener('keydown', (e) => { if (e.key === 'Enter') entrar(); });
+    raiz.replaceChildren(h('div', { class: 'ped-pag' }, h('div', { class: 'ped-cartao ped-login' },
+      h('h2', null, 'Romaneio de separação'), h('p', null, 'Escreva seu nome para entrar. Não precisa de senha.'), campo, h('div', { style: 'height:12px' }), h('button', { class: 'ped-btn', style: 'width:100%', onclick: entrar }, 'Entrar'), msg)));
+    campo.focus();
+  }
+
+  function telaDesligada() {
+    raiz.replaceChildren(h('div', { class: 'ped-pag' }, h('div', { class: 'ped-cartao ped-login' }, h('h2', null, 'Acesso desligado'), h('p', null, 'O acesso de separação está desligado no momento. Fale com o administrador.'))));
+  }
+
+  function topo() {
+    const s = est.sessao || {};
+    return h('div', { class: 'ped-topo ped-nao-imp' }, h('h1', null, 'Pedido · Romaneio de separação'), h('span', { class: 'ped-quem' }, s.nome ? '👤 ' + s.nome : ''),
+      s.admin ? null : h('button', { class: 'ped-btn', onclick: async () => { await api('/api/separacao/sair', { corpo: {} }); est.sessao = null; est.rom = null; telaEntrar(); } }, 'Sair'));
+  }
+
+  function desenhar() {
+    const campo = h('input', { class: 'ped-campo', id: 'numero', type: 'text', inputmode: 'numeric', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', maxlength: 24, placeholder: 'Número do pedido', 'aria-label': 'Número do pedido', value: est.numero });
+    campo.addEventListener('keydown', (e) => { if (e.key === 'Enter') buscar(campo.value); });
+    const cartaoBusca = h('div', { class: 'ped-cartao ped-busca-cartao' },
+      h('div', { class: 'ped-busca' }, campo, h('button', { class: 'ped-btn', disabled: est.buscando, onclick: () => buscar(campo.value) }, est.buscando ? 'Buscando…' : 'Buscar')),
+      h('div', { class: 'ped-dica' }, 'Digite ou bipe o número do pedido. Pedidos do Tamboré podem ter zeros na frente (ex.: 001234).'),
+      est.erro ? h('div', { class: 'ped-erro', role: 'alert' }, est.erro) : null, est.aviso ? h('div', { class: 'ped-aviso' }, est.aviso) : null);
+    const pag = h('div', { class: 'ped-pag' }, cartaoBusca, est.rom ? romaneio(est.rom) : null, est.sessao && est.sessao.admin ? painelAdmin() : null);
+    raiz.replaceChildren(dentroDoControle ? h('span') : topo(), pag);
+    if (!est.rom) campo.focus();
+    if (est.erro && est.rom) window.scrollTo(0, 0); // erro fica no topo: leva a tela até ele
+  }
+
+  /* ---------- romaneio ---------- */
+  function romaneio(r) {
+    const ex = r.execucao, comecou = Boolean(ex), concluido = Boolean(ex && ex.concluidoEm), marcados = (ex && ex.marcados) || {};
+    const feitos = r.itens.filter((i) => marcados[i.chave]).length, total = r.itens.length;
+    const barras = h('div', { class: 'rom-barras' });
+    try { barras.innerHTML = window.SC9Barcode.svg(r.codigoBarras || r.pedido, { altura: 58, modulo: 2 }); } catch { /* sem código de barras: o número continua escrito */ }
+    const nomeCampo = h('input', { class: 'ped-campo', type: 'text', maxlength: 40, value: (est.sessao && est.sessao.nome) || '', 'aria-label': 'Nome de quem está separando', placeholder: 'Nome de quem vai separar' });
+    const assinatura = comecou
+      ? h('div', { class: 'rom-assina' }, h('span', { class: 'rot' }, concluido ? 'Separado por' : 'Separando'), h('span', { class: 'nome' }, concluido ? ex.concluidoPor || ex.separador : ex.separador),
+        h('span', { class: 'hora' }, 'início ' + fmtHora(ex.iniciadoEm) + (concluido ? ' · fim ' + soHora(ex.concluidoEm) : '')),
+        h('span', { class: 'rom-prog' }, feitos + ' de ' + total + ' itens'))
+      : h('div', { class: 'rom-assina' }, h('span', { class: 'rot' }, 'Separador'), nomeCampo,
+        h('button', { class: 'ped-btn verde', onclick: () => iniciarSeparacao(r.pedido, nomeCampo.value, false) }, 'Iniciar separação'), h('span', { class: 'hora' }, 'Escreva seu nome e inicie para poder dar o tique nos itens.'));
+    const lista = h('ul', { class: 'rom-itens' }, h('li', { class: 'rom-th' }, h('span'), h('span', null, 'Produto'), h('span', null, 'Descrição'), h('span', { class: 'q' }, 'Qtd'), h('span', null, 'Lote'), h('span', { style: 'text-align:right' }, 'Endereço')),
+      r.itens.map((i) => {
+        const feito = Boolean(marcados[i.chave]);
+        const tique = h('input', { class: 'tique', type: 'checkbox', checked: feito, disabled: !comecou || concluido, 'aria-label': 'Separado: ' + i.produto, onchange: (e) => marcar(r, i, e.target) });
+        return h('li', { class: 'item' + (feito ? ' feito' : ''), 'data-chave': i.chave },
+          h('span', { class: 'tq' }, tique), h('span', { class: 'prod' }, i.produto), h('span', { class: 'desc' + (i.descricao ? '' : ' vazia') }, i.descricao || 'sem descrição cadastrada'),
+          h('span', { class: 'qtd' }, h('b', null, String(i.qt))), h('span', { class: 'lote' }, i.lote ? 'Lote ' + i.lote : ''), h('span', { class: 'end' + (i.endereco ? '' : ' vazio') }, i.endereco || (r.enderecosEm ? 'sem endereço' : '')));
+      }));
+    const faltam = total - feitos;
+    return h('article', { class: 'rom' },
+      h('div', { class: 'rom-cab' }, h('div', null, h('div', { class: 'rom-titulo' }, 'Romaneio de separação'), h('div', { class: 'rom-num' }, h('small', null, 'PEDIDO'), r.codigoBarras || r.pedido)), barras),
+      r.fixado ? h('p', { class: 'rom-prio' }, '⚠ ' + (r.fixado.nota || 'Pedido priorizado')) : null,
+      h('div', { class: 'rom-info' },
+        h('div', { class: 'cli' }, h('div', { class: 'rot' }, 'Cliente'), h('div', { class: 'val' }, r.cliente || '—')),
+        h('div', null, h('div', { class: 'rot' }, 'Transportadora'), h('div', { class: 'val' }, h('span', { class: 'selo' + (r.retira ? ' retira' : '') }, r.transportadora || '—'))),
+        h('div', null, h('div', { class: 'rot' }, 'Armazém'), h('div', { class: 'val' }, h('span', { class: 'selo arm' }, r.armazem || '—'))),
+        h('div', null, h('div', { class: 'rot' }, 'Liberado em'), h('div', { class: 'val' }, r.liberadoEm ? fmtHora(r.liberadoEm) : '—')),
+        h('div', null, h('div', { class: 'rot' }, 'Itens / peças'), h('div', { class: 'val' }, r.itens.length + ' / ' + r.pecas)),
+        h('div', null, h('div', { class: 'rot' }, 'Nota fiscal'), h('div', { class: 'val' }, r.nf || '—'))),
+      r.separadorSC9 ? h('p', { class: 'rom-aviso-sc9' }, 'O SC9 já mostra separador neste pedido: ' + r.separadorSC9 + (r.conferidoSC9 ? ' (já conferido)' : '') + '.') : null,
+      assinatura, lista,
+      h('div', { class: 'rom-ass-imp' }, h('div', null, 'Separador'), h('div', null, 'Conferente'), h('div', null, 'Data / hora')),
+      h('div', { class: 'rom-rodape ped-nao-imp-btn' },
+        h('span', { class: 'rom-prog' }, concluido ? '✓ Separação concluída' : comecou ? (faltam ? 'Faltam ' + faltam + ' de ' + total : 'Todos os itens marcados') : ''), h('span', { class: 'esp' }),
+        concluido ? h('button', { class: 'ped-btn sec', onclick: () => reabrir(r.pedido) }, 'Reabrir') : h('button', { class: 'ped-btn verde', disabled: !comecou || faltam > 0, onclick: () => concluir(r.pedido) }, 'Concluir separação'),
+        h('button', { class: 'ped-btn sec', onclick: () => window.print() }, 'Imprimir romaneio')));
+  }
+
+  /* ---------- ações ---------- */
+  async function buscar(valor) {
+    const n = so(valor).replace(/^0+/, '');
+    est.numero = String(valor || '').trim(); est.erro = ''; est.aviso = '';
+    if (n.length < 4) { est.erro = 'Digite o número do pedido (pelo menos 4 números).'; est.rom = null; return desenhar(); }
+    est.buscando = true; desenhar();
+    const r = await api('/api/separacao/pedido?numero=' + encodeURIComponent(n));
+    est.buscando = false;
+    if (r.status === 401) { est.sessao = null; return telaEntrar(); }
+    if (!r.ok) { est.rom = null; est.erro = r.erro; return desenhar(); }
+    est.rom = r.dados.romaneio; est.numero = est.rom.codigoBarras || est.rom.pedido;
+    try { const u = new URL(location.href); u.searchParams.set('p', est.rom.pedido); history.replaceState(null, '', u); } catch { /* sem histórico: segue */ }
+    desenhar();
+    window.scrollTo(0, 0);
+    // computador com leitor: o próximo bipe cai no campo (no celular não, para não abrir o teclado)
+    if (window.matchMedia && window.matchMedia('(pointer: fine)').matches) { const c = document.getElementById('numero'); if (c) { c.focus({ preventScroll: true }); c.select(); } }
+  }
+  async function iniciarSeparacao(pedido, nome, assumir) {
+    est.erro = ''; est.aviso = '';
+    const r = await api('/api/separacao/iniciar', { corpo: { pedido, nome, assumir } });
+    if (r.status === 409 && r.dados && r.dados.separador && !assumir) {
+      if (window.confirm('Este pedido já está sendo separado por ' + r.dados.separador + ' desde ' + fmtHora(r.dados.iniciadoEm) + '.\n\nQuer assumir mesmo assim?')) return iniciarSeparacao(pedido, nome, true);
+      return;
+    }
+    if (!r.ok) { est.erro = r.erro; return desenhar(); }
+    est.rom.execucao = r.dados.execucao; desenhar();
+  }
+  async function marcar(rom, item, caixa) {
+    const marcado = caixa.checked; caixa.disabled = true;
+    const r = await api('/api/separacao/marcar', { corpo: { pedido: rom.pedido, chave: item.chave, marcado } });
+    if (!r.ok) { caixa.checked = !marcado; caixa.disabled = false; est.erro = r.erro; return desenhar(); }
+    rom.execucao = r.dados.execucao; est.erro = ''; desenhar();
+  }
+  async function concluir(pedido) {
+    const r = await api('/api/separacao/concluir', { corpo: { pedido } });
+    if (!r.ok) { est.erro = r.erro; return desenhar(); }
+    est.rom.execucao = r.dados.execucao; est.erro = ''; est.aviso = ''; desenhar(); window.scrollTo(0, 0);
+  }
+  async function reabrir(pedido) {
+    if (!window.confirm('Reabrir a separação? Os tiques continuam, mas ela volta a ficar em andamento.')) return;
+    const r = await api('/api/separacao/reabrir', { corpo: { pedido } });
+    if (!r.ok) { est.erro = r.erro; return desenhar(); }
+    est.rom.execucao = r.dados.execucao; desenhar();
+  }
+
+  /* ---------- administrador: liga/desliga, nomes e planilha de endereços ---------- */
+  const ALIAS = { produto: ['PRODUTO', 'COD', 'CODIGO', 'COD PRODUTO', 'COD. PRODUTO', 'BF_PRODUTO', 'BE_PRODUTO', 'B1_COD', 'ITEM'], endereco: ['ENDERECO', 'LOCALIZACAO', 'LOCALIZ', 'BF_LOCALIZ', 'BE_LOCALIZ', 'ENDERECO ESTOQUE', 'END'], local: ['ARMAZEM', 'LOCAL', 'ALMOXARIFADO', 'BF_LOCAL', 'BE_LOCAL', 'FILIAL'] };
+  const norm = (s) => String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toUpperCase();
+  function mapearColunas(linhas) {
+    for (let i = 0; i < Math.min(linhas.length, 8); i++) {
+      const cab = linhas[i].map(norm), col = {};
+      for (const [k, nomes] of Object.entries(ALIAS)) { const j = cab.findIndex((c) => nomes.includes(c)); if (j >= 0) col[k] = j; }
+      if (col.produto !== undefined && col.endereco !== undefined) return { col, de: i + 1 };
+    }
+    return null;
+  }
+  function linhasDeTexto(txt) {
+    const ls = String(txt).split(/\r?\n/).filter((l) => l.trim()); if (!ls.length) return [];
+    const sep = [';', '\t', ','].map((s) => [s, (ls[0].match(new RegExp(s === '\t' ? '\t' : '\\' + s, 'g')) || []).length]).sort((a, b) => b[1] - a[1])[0][0];
+    return ls.map((l) => l.split(sep).map((c) => c.replace(/^"|"$/g, '').trim()));
+  }
+  async function linhasDeXlsx(arq) {
+    if (!window.ExcelJS) await new Promise((ok, no) => { const s = document.createElement('script'); s.src = '/vendor-exceljs.js'; s.onload = ok; s.onerror = () => no(new Error('A biblioteca do Excel não carregou.')); document.head.append(s); });
+    const wb = new window.ExcelJS.Workbook(); await wb.xlsx.load(await arq.arrayBuffer());
+    const ws = wb.worksheets[0]; if (!ws) return [];
+    const out = []; ws.eachRow({ includeEmpty: false }, (row) => { const v = row.values.slice(1).map((c) => (c && typeof c === 'object' ? (c.result != null ? c.result : c.text != null ? c.text : '') : c == null ? '' : c)); out.push(v.map((x) => String(x).trim())); });
+    return out;
+  }
+  async function enviarEnderecos(arq, saida) {
+    saida.replaceChildren(h('span', null, 'Lendo a planilha…'));
+    try {
+      const linhas = /\.xlsx$/i.test(arq.name) ? await linhasDeXlsx(arq) : linhasDeTexto(await arq.text());
+      const m = mapearColunas(linhas);
+      if (!m) { saida.replaceChildren(h('div', { class: 'ped-erro' }, 'Não achei as colunas Produto e Endereço na primeira linha. Confira os títulos (ex.: Produto, Endereco, Armazem).')); return; }
+      const dados = linhas.slice(m.de).map((l) => ({ produto: l[m.col.produto], endereco: l[m.col.endereco], local: m.col.local !== undefined ? l[m.col.local] : '' })).filter((x) => x.produto && x.endereco);
+      if (!dados.length) { saida.replaceChildren(h('div', { class: 'ped-erro' }, 'Nenhuma linha com produto e endereço.')); return; }
+      let aceitas = 0, ignoradas = 0, produtos = 0;
+      for (let i = 0; i < dados.length; i += 5000) {
+        saida.replaceChildren(h('span', null, 'Enviando ' + Math.min(i + 5000, dados.length) + ' de ' + dados.length + '…'));
+        const r = await api('/api/separacao/enderecos', { corpo: { linhas: dados.slice(i, i + 5000), modo: i === 0 ? 'substituir' : 'somar' } });
+        if (!r.ok) { saida.replaceChildren(h('div', { class: 'ped-erro' }, r.erro)); return; }
+        aceitas += r.dados.aceitas; ignoradas += r.dados.ignoradas; produtos = r.dados.produtos;
+      }
+      saida.replaceChildren(h('div', { class: 'ped-ok' }, '✓ ' + produtos + ' produtos com endereço (' + aceitas + ' linhas' + (ignoradas ? ', ' + ignoradas + ' ignoradas' : '') + ').'));
+      carregarAdmin();
+    } catch (e) { saida.replaceChildren(h('div', { class: 'ped-erro' }, 'Não consegui ler o arquivo: ' + (e && e.message ? e.message : e))); }
+  }
+  async function carregarAdmin() { const r = await api('/api/separacao/admin'); if (r.ok) { est.admin = r.dados; if (est.sessao && est.sessao.admin) desenhar(); } }
+  function painelAdmin() {
+    const a = est.admin, saida = h('div');
+    const arq = h('input', { type: 'file', accept: '.xlsx,.csv,.txt,.tsv', onchange: (e) => { if (e.target.files[0]) enviarEnderecos(e.target.files[0], saida); } });
+    return h('details', { class: 'ped-cartao ped-admin', open: est.adminAberto, ontoggle: (e) => { est.adminAberto = e.target.open; if (e.target.open && !est.admin) carregarAdmin(); } },
+      h('summary', null, 'Administração (acesso, nomes e endereços)'),
+      !a ? h('p', null, 'Carregando…') : [
+        h('div', { class: 'grupo' }, h('h3', null, 'Acesso de separação'), h('div', { class: 'linha' }, h('span', null, a.ligado ? 'Ligado: qualquer pessoa que entrar com um nome vê o romaneio.' : 'Desligado: ninguém entra.'),
+          h('button', { class: 'ped-btn sec peq', onclick: async () => { await api('/api/separacao/admin', { corpo: { acao: 'ligado', valor: !a.ligado } }); carregarAdmin(); } }, a.ligado ? 'Desligar' : 'Ligar')),
+        h('div', { class: 'ped-dica' }, a.pedidosHoje + ' pedido(s) com separação hoje.')),
+        h('div', { class: 'grupo' }, h('h3', null, 'Nomes que já entraram'),
+          a.logins.length ? h('table', null, h('thead', null, h('tr', null, h('th', null, 'Nome'), h('th', null, 'Último acesso'), h('th', null, ''))),
+            h('tbody', null, a.logins.slice().sort((x, y) => String(y.ultimoAcesso).localeCompare(String(x.ultimoAcesso))).map((l) => h('tr', null, h('td', null, l.nome + (l.ativo ? '' : ' (bloqueado)')), h('td', null, l.ultimoAcesso ? fmtHora(l.ultimoAcesso) : '—'),
+              h('td', null, h('button', { class: 'ped-btn sec peq', onclick: async () => { await api('/api/separacao/admin', { corpo: { acao: l.ativo ? 'revogar' : 'liberar', id: l.id } }); carregarAdmin(); } }, l.ativo ? 'Bloquear' : 'Liberar')))))) : h('div', { class: 'ped-dica' }, 'Ninguém entrou ainda.')),
+        h('div', { class: 'grupo' }, h('h3', null, 'Endereços dos produtos'),
+          h('div', { class: 'ped-dica' }, a.enderecos.produtos ? a.enderecos.produtos + ' produtos com endereço (atualizado em ' + fmtHora(a.enderecos.atualizadoEm) + ').' : 'Nenhuma planilha enviada ainda.'),
+          h('div', { class: 'ped-dica' }, 'Envie a planilha (Excel ou CSV) com as colunas Produto e Endereco. Coluna Armazem é opcional (01 = Cambuci, 03 = Tamboré). Enviar de novo substitui a lista.'), arq, saida)]);
+  }
+
+  /* ---------- início ---------- */
+  async function iniciar() {
+    const s = await api('/api/separacao/sessao');
+    if (!s.ok) { raiz.replaceChildren(h('div', { class: 'ped-pag' }, h('div', { class: 'ped-erro' }, s.erro))); return; }
+    est.sessao = s.dados;
+    if (!s.dados.autenticado) return s.dados.ligado ? telaEntrar() : telaDesligada();
+    desenhar();
+    if (s.dados.admin) carregarAdmin();
+    const p = new URL(location.href).searchParams.get('p');
+    if (p) buscar(p);
+  }
+  iniciar();
+})();

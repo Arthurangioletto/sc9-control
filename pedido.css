@@ -1,0 +1,151 @@
+/* Aba "Pedido": romaneio de separação (tela, celular e impressão). Sem fontes nem imagens de fora. */
+:root { --az: #0f3d8a; --az2: #1d4ed8; --tx: #0f172a; --mut: #5b6678; --lin: #d3dae6; --fundo: #f3f5f9; --ok: #15803d; --okbg: #e7f6ec; --av: #b45309; --avbg: #fff4e0; --rd: #b91c1c; --rdbg: #fdecec; }
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body.ped { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; color: var(--tx); background: var(--fundo); -webkit-text-size-adjust: 100%; }
+.ped-carregando { padding: 24px; color: var(--mut); }
+.ped-topo { background: var(--az); color: #fff; display: flex; align-items: center; gap: 12px; padding: 10px 16px; position: sticky; top: 0; z-index: 5; }
+.ped-topo h1 { font-size: 17px; margin: 0; font-weight: 700; flex: 1; }
+.ped-topo .ped-quem { font-size: 14px; opacity: .92; }
+.ped-btn { font: inherit; font-weight: 600; font-size: 15px; border: 0; border-radius: 10px; padding: 11px 18px; min-height: 44px; cursor: pointer; background: var(--az2); color: #fff; }
+.ped-btn:disabled { opacity: .45; cursor: not-allowed; }
+.ped-btn.sec { background: #fff; color: var(--az); border: 1.5px solid var(--az2); }
+.ped-btn.verde { background: var(--ok); }
+.ped-btn.peq { padding: 6px 12px; min-height: 34px; font-size: 13px; }
+.ped-topo .ped-btn { background: rgba(255,255,255,.16); padding: 6px 12px; min-height: 34px; font-size: 13px; }
+.ped-pag { max-width: 1060px; margin: 0 auto; padding: 14px 12px 60px; }
+.ped-cartao { background: #fff; border: 1px solid var(--lin); border-radius: 14px; padding: 16px; margin-bottom: 14px; }
+.ped-login { max-width: 440px; margin: 40px auto; }
+.ped-login h2 { margin: 0 0 6px; font-size: 22px; }
+.ped-login p { color: var(--mut); margin: 0 0 14px; line-height: 1.4; }
+.ped-campo { width: 100%; font: inherit; font-size: 20px; padding: 12px 14px; border: 2px solid var(--lin); border-radius: 10px; background: #fff; color: var(--tx); }
+.ped-campo:focus { outline: 3px solid #bcd0ff; border-color: var(--az2); }
+.ped-busca { display: flex; gap: 10px; }
+.ped-busca .ped-campo { flex: 1; font-size: 24px; font-weight: 700; letter-spacing: .5px; }
+.ped-dica { font-size: 13px; color: var(--mut); margin-top: 8px; }
+.ped-erro { background: var(--rdbg); color: var(--rd); border: 1px solid #f3c1c1; padding: 10px 14px; border-radius: 10px; margin-top: 10px; font-weight: 600; }
+.ped-aviso { background: var(--avbg); color: var(--av); border: 1px solid #f1d4a2; padding: 10px 14px; border-radius: 10px; margin-top: 10px; font-weight: 600; }
+
+/* ---------- o romaneio ---------- */
+.rom { background: #fff; border: 1.5px solid #9aa7bd; border-radius: 12px; overflow: clip; }
+.rom-cab { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding: 14px 18px 10px; border-bottom: 3px solid var(--az); }
+.rom-titulo { font-size: 12px; letter-spacing: 1.6px; text-transform: uppercase; color: var(--mut); font-weight: 700; }
+.rom-num { font-size: 42px; line-height: 1.05; font-weight: 800; color: var(--az); letter-spacing: .5px; margin-top: 2px; }
+.rom-num small { font-size: 16px; color: var(--mut); font-weight: 700; letter-spacing: 0; margin-right: 6px; }
+.rom-barras { flex: none; text-align: right; }
+.rom-barras svg { display: block; width: 230px; height: auto; max-width: 100%; }
+.rom-info { display: grid; grid-template-columns: 1.6fr 1fr 1fr; gap: 10px 18px; padding: 12px 18px; border-bottom: 1px solid var(--lin); }
+.rom-info .rot { font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: var(--mut); font-weight: 700; }
+.rom-info .val { font-size: 18px; font-weight: 700; margin-top: 2px; word-break: break-word; }
+.rom-info .cli .val { font-size: 22px; }
+.selo { display: inline-block; padding: 4px 12px; border-radius: 8px; font-weight: 800; font-size: 17px; background: #e9eef8; color: var(--az); border: 1.5px solid #b8c7e6; }
+.selo.retira { background: #fff1d6; color: #92400e; border-color: #e9b455; font-size: 20px; }
+.selo.arm { background: #eef2f7; color: #334155; border-color: #cbd5e1; }
+.rom-prio { margin: 0; padding: 10px 18px; background: var(--rdbg); color: var(--rd); font-weight: 800; font-size: 18px; border-bottom: 1px solid #f3c1c1; text-transform: uppercase; }
+.rom-aviso-sc9 { margin: 0; padding: 8px 18px; background: var(--avbg); color: var(--av); font-weight: 700; font-size: 14px; border-bottom: 1px solid #f1d4a2; }
+.rom-assina { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 18px; background: #f7f9fd; border-bottom: 1px solid var(--lin); }
+.rom-assina .rot { font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: var(--mut); font-weight: 700; }
+.rom-assina .ped-campo { width: 260px; font-size: 18px; padding: 8px 12px; }
+.rom-assina .nome { font-size: 20px; font-weight: 800; }
+.rom-assina .hora { color: var(--mut); font-size: 14px; }
+.rom-prog { margin-left: auto; font-weight: 800; font-size: 16px; color: var(--az); }
+
+.rom-itens { margin: 0; padding: 0; list-style: none; }
+.rom-th, .item { display: grid; grid-template-columns: 54px 190px 1fr 120px 130px 150px; gap: 0 12px; align-items: center; padding: 10px 18px; }
+.rom-th { background: #eef2f9; font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: var(--mut); font-weight: 800; padding-top: 7px; padding-bottom: 7px; }
+.rom-th .q, .item .qtd { text-align: center; }
+.item { border-top: 1px solid var(--lin); min-height: 64px; }
+.item.feito { background: var(--okbg); }
+.item.feito .prod, .item.feito .desc { text-decoration: line-through; text-decoration-thickness: 2px; text-decoration-color: rgba(21,128,61,.6); color: #3f6f4f; }
+.item .tique { width: 38px; height: 38px; margin: 0; cursor: pointer; appearance: none; -webkit-appearance: none; border: 3px solid #475569; border-radius: 8px; background: #fff; display: inline-grid; place-content: center; }
+.item .tique:checked { background: var(--ok); border-color: var(--ok); }
+.item .tique:checked::after { content: "✓"; color: #fff; font-size: 26px; font-weight: 900; line-height: 1; }
+.item .tique:disabled { opacity: .55; cursor: not-allowed; }
+.item .prod { font-size: 22px; font-weight: 800; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; letter-spacing: .3px; word-break: break-all; }
+.item .desc { font-size: 17px; line-height: 1.25; font-weight: 600; }
+.item .desc.vazia { color: var(--mut); font-weight: 500; font-style: italic; }
+.item .qtd b { display: inline-block; min-width: 76px; padding: 6px 10px; font-size: 32px; line-height: 1.1; font-weight: 900; border: 3px solid var(--tx); border-radius: 10px; background: #fff; }
+.item.feito .qtd b { border-color: var(--ok); color: var(--ok); }
+.item .lote { font-size: 13px; color: var(--mut); word-break: break-all; }
+.item .end { font-size: 16px; font-weight: 700; color: #1e293b; text-align: right; word-break: break-word; }
+.item .end.vazio { color: #9aa5b6; font-size: 13px; font-weight: 500; }
+.item .rot-m { display: none; }
+.rom-rodape { padding: 14px 18px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; border-top: 2px solid var(--lin); background: #f7f9fd; }
+.rom-rodape .esp { flex: 1; }
+.rom-ass-imp { display: none; }
+.ped-admin summary { cursor: pointer; font-weight: 700; padding: 4px 0; }
+.ped-admin table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 14px; }
+.ped-admin th, .ped-admin td { border-bottom: 1px solid var(--lin); padding: 6px 8px; text-align: left; }
+.ped-admin .grupo { margin-top: 14px; }
+.ped-admin .grupo h3 { margin: 0 0 6px; font-size: 15px; }
+.ped-admin .linha { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.ped-ok { color: var(--ok); font-weight: 700; }
+
+/* ---------- celular ---------- */
+@media screen and (max-width: 900px) {
+  .ped-topo h1 { font-size: 15px; }
+  .ped-topo .ped-quem { display: none; }
+  .ped-pag { padding: 10px 8px 70px; }
+  .ped-busca { flex-direction: column; }
+  .rom-cab { flex-direction: column-reverse; align-items: stretch; padding: 12px; }
+  .rom-barras { text-align: center; }
+  .rom-barras svg { margin: 0 auto; width: 210px; }
+  .rom-num { font-size: 36px; }
+  .rom-info { grid-template-columns: 1fr 1fr; padding: 10px 12px; }
+  .rom-info .cli { grid-column: 1 / -1; }
+  .rom-assina { padding: 10px 12px; }
+  .rom-assina .ped-campo { width: 100%; }
+  .rom-prog { margin-left: 0; width: 100%; }
+  .rom-th { display: none; }
+  .item { grid-template-columns: 52px 1fr auto; grid-template-areas: "tq prod qtd" "tq desc qtd" "tq lote qtd" "tq end qtd"; gap: 2px 10px; padding: 12px; }
+  .item .tq { grid-area: tq; align-self: start; padding-top: 4px; }
+  .item .prod { grid-area: prod; font-size: 20px; }
+  .item .desc { grid-area: desc; font-size: 16px; }
+  .item .qtd { grid-area: qtd; align-self: center; }
+  .item .qtd b { font-size: 30px; min-width: 64px; }
+  .item .lote { grid-area: lote; font-size: 13px; }
+  .item .lote:empty { display: none; }
+  .item .end { grid-area: end; text-align: left; font-size: 17px; }
+  .item .tique { width: 48px; height: 48px; }
+  .ped-topo .ped-btn { min-height: 44px; }
+  .rom-rodape { position: sticky; bottom: 0; z-index: 4; box-shadow: 0 -4px 10px rgba(15,23,42,.12); }
+  .rom-rodape .ped-btn { flex: 1 1 45%; }
+}
+
+/* ---------- impressão (A4, preto no branco, caixinhas para tique à mão) ---------- */
+@page { size: A4; margin: 10mm; }
+@media print {
+  body.ped { background: #fff; }
+  .ped-topo, .ped-busca-cartao, .ped-admin, .ped-nao-imp, .rom-rodape .ped-btn, .rom-assina .ped-btn, .ped-erro, .ped-aviso { display: none !important; }
+  .ped-pag { max-width: none; padding: 0; }
+  .rom { border: 1.5px solid #000; border-radius: 0; }
+  .rom-cab { border-bottom: 3px solid #000; }
+  .rom-num { color: #000; }
+  .selo, .selo.retira, .selo.arm { background: #fff !important; color: #000 !important; border: 2px solid #000 !important; }
+  .rom-prio { background: #fff !important; color: #000 !important; border: 2px solid #000; }
+  .rom-aviso-sc9, .rom-assina { background: #fff !important; }
+  .rom-th { background: #e5e5e5 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; color: #000; }
+  .rom-th, .item { grid-template-columns: 30px 92px 1fr 62px 62px 92px; gap: 0 8px; padding: 5px 10px; }
+  .rom-th { display: grid; }
+  .item { break-inside: avoid; min-height: 0; border-top: 1px solid #888; }
+  .item.feito { background: #fff; }
+  .item.feito .prod, .item.feito .desc { text-decoration: none; color: #000; }
+  .item .tique, .item .tique:disabled { width: 24px; height: 24px; border: 2.5px solid #000; border-radius: 3px; opacity: 1; }
+  .item .tique:checked { background: #fff; border-color: #000; }
+  .item .tique:checked::after { color: #000; font-size: 20px; }
+  .item .prod { font-size: 15px; }
+  .item .desc { font-size: 12.5px; line-height: 1.2; }
+  .item .qtd b { border: 2.5px solid #000 !important; color: #000 !important; font-size: 24px; min-width: 52px; padding: 2px 6px; }
+  .item .lote { font-size: 11px; color: #000; }
+  .item .end { color: #000; font-size: 14px; font-weight: 800; }
+  .item .end.vazio { font-size: 0; }
+  .item .end.vazio::after { content: "—"; font-size: 14px; color: #000; }
+  .rom-assina .ped-campo, .rom-assina .hora { display: none !important; }
+  .rom-prog { color: #000 !important; }
+  .rom-th { display: grid; }
+  .rom-itens { display: block; }
+  .rom-rodape { display: none !important; }
+  .rom-ass-imp { padding-bottom: 10px; }
+  .rom-ass-imp { display: flex; gap: 40px; padding: 18px 18px 6px; width: 100%; }
+  .rom-ass-imp div { flex: 1; border-top: 1.5px solid #000; padding-top: 4px; font-size: 12px; }
+}
