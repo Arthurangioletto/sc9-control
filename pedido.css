@@ -257,3 +257,35 @@ body.ped { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, san
   .rom-ass-imp { display: flex; gap: 14mm; width: 100%; }
   .rom-ass-imp div { flex: 1; border-top: .5mm solid #000; padding-top: 1.5mm; font-size: 12pt; font-weight: 700; }
 }
+
+/* ---------- impressão em lote ---------- */
+#lote-impressao { display: none; }
+.ped-lote-atalho { margin-top: 12px; }
+.lote-topo { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; } .lote-topo h2 { margin: 0; font-size: 22px; color: var(--az, #0f3d8a); }
+.lote-filtros { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; margin: 12px 0; } .lote-filtros label { font-weight: 600; font-size: 15px; } .lote-chk { font-weight: 500 !important; }
+.lote-tab-rolagem { overflow-x: auto; border: 1px solid #cfd8e6; border-radius: 10px; }
+.lote-tab { width: 100%; border-collapse: collapse; font-size: 16px; } .lote-tab th { background: #eef2f9; text-align: left; padding: 10px 12px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: #475569; }
+.lote-tab td { padding: 10px 12px; border-top: 1px solid #e3e9f3; } .lote-tab tr.sel td { background: #eaf2ff; } .lote-tab .n { font-weight: 800; white-space: nowrap; }
+.tique-peq { width: 26px; height: 26px; accent-color: #0f3d8a; }
+.lote-rodape { position: sticky; bottom: 0; display: flex; align-items: center; gap: 12px; background: #fff; border-top: 2px solid #0f3d8a; padding: 12px 4px; margin-top: 12px; }
+@media print {
+  body.imprimindo-lote #raiz { display: none !important; }
+  body.imprimindo-lote #lote-impressao { display: block; }
+  .rl { break-after: page; color: #000; font-family: Arial, Helvetica, sans-serif; } .rl:last-child { break-after: auto; }
+  .rl-cab { display: flex; justify-content: space-between; align-items: flex-start; gap: 8mm; border-bottom: 1mm solid #000; padding-bottom: 3mm; margin-bottom: 3mm; break-inside: avoid; }
+  .rl-dados { flex: 1 1 auto; } .rl-par { display: flex; gap: 4mm; font-size: 12pt; line-height: 1.35; } .rl-rot { flex: 0 0 34mm; font-weight: 800; } .rl-val { font-weight: 600; }
+  .rl-ped .rl-val { font-size: 24pt; font-weight: 900; line-height: 1; } .rl-par.rl-retira .rl-val { border: .7mm solid #000; padding: 0 2mm; font-weight: 900; } .rl-prio .rl-val { font-weight: 900; }
+  .rl-meio { flex: 0 0 96mm; text-align: center; } .rl-titulo { font-size: 16pt; font-weight: 900; } .rl-sub { font-size: 11pt; margin-bottom: 2mm; }
+  .rl-barras svg { width: 90mm; height: auto; display: block; margin: 0 auto; } .rl-imp { font-size: 9pt; margin-top: 1mm; }
+  .rl-tab { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  .rc-seq { width: 10mm; } .rc-item { width: 25mm; } .rc-sub { width: 14mm; } .rc-lote { width: 21mm; } .rc-loc { width: 62mm; } .rc-qtd { width: 31mm; } .rc-ok { width: 15mm; }
+  .rl-tab thead { display: table-header-group; } .rl-tab tr { break-inside: avoid; page-break-inside: avoid; }
+  .rl-rep th { text-align: left; font-size: 10pt; font-weight: 700; padding: 0 0 1.5mm; border: 0; }
+  .rl-tab th { text-align: left; font-size: 10.5pt; font-weight: 800; border-bottom: .6mm solid #000; padding: 1.5mm 2mm; } .rl-tab th.rl-q { text-align: right; } .rl-tab th.rl-okh { text-align: center; }
+  .rl-item td { border-bottom: .25mm solid #777; padding: 2mm; vertical-align: middle; font-size: 13pt; }
+  .rl-item .rl-cod { font-size: 15pt; font-weight: 800; font-family: 'Courier New', monospace; } .rl-item .rl-nome { font-size: 13.5pt; font-weight: 600; line-height: 1.15; }
+  .rl-item .rl-loc { font-size: 14pt; font-weight: 900; line-height: 1.2; overflow-wrap: anywhere; } .rl-item .rl-loc .end-chip { display: inline-block; margin: 0 1.5mm 1mm 0; padding: 0 1.8mm; border: .35mm solid #000; border-radius: 1mm; max-width: 100%; overflow-wrap: anywhere; } .rl-item .rl-loc .end-chip.lote, .rl-leg .end-chip.lote { border: .9mm solid #000; font-weight: 900; } .rl-item .rl-loc .end-chip.prod, .rl-leg .end-chip.prod { border: .35mm dashed #000; font-weight: 600; font-style: italic; } .rl-item .rl-loc small.end-orig { display: block; font-size: 8pt; font-weight: 500; font-style: normal; line-height: 1.1; } .rl-leg { margin-top: 1.5mm; font-size: 8.5pt; } .rl-leg .end-chip { font-size: 8.5pt; padding: 0 1mm; margin: 0 1mm 0 0; display: inline-block; } .rl-item .rl-loc.vazio { font-weight: 500; }
+  .rl-item .rl-qtd { text-align: right; white-space: nowrap; } .rl-item .rl-qtd b { font-size: 24pt; font-weight: 900; } .rl-item .rl-qtd span { font-size: 10pt; }
+  .rl-item .rl-ok { text-align: center; } .caixa { display: inline-block; width: 9mm; height: 9mm; border: .8mm solid #000; border-radius: 1mm; }
+  .rl-ass td { padding-top: 12mm; border: 0; } .rl-ass-linhas { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14mm; font-size: 10pt; } .rl-ass-linhas div { border-top: .4mm solid #000; padding-top: 1mm; }
+}

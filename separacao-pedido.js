@@ -13,7 +13,7 @@ const OBJ_EXEC = 'separacao-execucao.json';
 const OBJ_END = 'separacao-enderecos.json';
 const COOKIE = 'sc9_sep';
 const TTL_S = 12 * 3600;
-const MAX_LOGINS = 300, MAX_EXEC = 3000, DIAS_EXEC = 20, MAX_END_LINHAS = 150000, MAX_END_POR_PRODUTO = 4, MAX_END_POR_CHAVE = 40;
+const MAX_LOGINS = 300, MAX_EXEC = 3000, DIAS_EXEC = 20, MAX_END_LINHAS = 150000, MAX_END_POR_PRODUTO = 4, MAX_END_POR_CHAVE = 40, MAX_END_POR_LOTE = 8, MAX_LOTE_LISTA = 500, MAX_LOTE_IMPRESSAO = 80;
 const MAX_ITENS_MARCAR = 400;
 
 const semAcento = (s) => String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
@@ -27,12 +27,12 @@ const chaveItem = (i) => String(i.produto) + '|' + String(i.lote || '');
 const iso = () => new Date().toISOString();
 
 /* Escolhe os endereços do produto que valem para o armazém do pedido ("Cambuci", "Tambore"...). linha.l vazio = vale para todos. */
-function enderecoDoProduto(lista, armazem) {
+function enderecoDoProduto(lista, armazem, max) {
   const arm = semAcento(armazem), tambore = /tambor/.test(arm), cambuci = /cambuci/.test(arm) || (!tambore && /^(?:01|1)?$/.test(arm));
   const casa = (l) => !l || arm.includes(l) || (/^0?1$/.test(l) && cambuci) || (/^0?3$/.test(l) && tambore) || (/tambor/.test(l) && tambore) || (/cambuci/.test(l) && cambuci);
   /* o endereço com mais saldo (q) vem primeiro; sem q mantém a ordem da planilha */
   const certos = (Array.isArray(lista) ? lista : []).filter((x) => casa(x.l)).sort((a, b) => (Number(b.q) || 0) - (Number(a.q) || 0)).map((x) => x.e);
-  return [...new Set(certos)].slice(0, MAX_END_POR_PRODUTO).join(' · ');
+  return [...new Set(certos)].slice(0, max || MAX_END_POR_PRODUTO).join(' · ');
 }
 /* Linhas de endereço vindas da planilha: { lote?, produto?, endereco, local?, qt? }. Devolve o mapa chave -> [{ l, e, q }].
    Linha com lote grava o endereço do LOTE (chave "L:<lote>") e também do produto (chave = código do produto, usada quando o lote não está na planilha). */
@@ -76,7 +76,9 @@ function criar(d) {
   /* Quem está falando: administrador (sessão normal) ou separador (cookie próprio). */
   async function quem(req) {
     const s = await d.getSession(req).catch(() => null);
-    if (s && s.role === 'admin') return { admin: true, id: 'admin', nome: 'Administrador' };
+    if (s && s.role === 'admin') return { admin: true, gestor: true, id: 'admin', nome: 'Administrador' };
+    /* quem já está logado no Control com o perfil da Saída/Distribuição (as mesmas pessoas que veem a aba Pedido) também entra, sem pedir nome */
+    if (s && s.role === 'operador' && Array.isArray(s.perfis) && (s.perfis.includes('saida') || s.perfis.includes('distribuicao'))) return { admin: false, gestor: true, id: 'op:' + String(s.usuario || '').slice(0, 30), nome: String(s.nome || s.usuario || 'Operador').slice(0, 40) };
     const p = d.verificarToken(d.parseCookies(req.headers.cookie)[COOKIE]);
     if (!p || p.r !== 'separador' || typeof p.u !== 'string' || !p.u.startsWith('sep:')) return null;
     const est = await estadoAcesso();
@@ -86,21 +88,21 @@ function criar(d) {
     return { admin: false, id: lg.id, nome: lg.nome };
   }
 
-  async function montarRomaneio(num, quemE) {
-    const indice = await d.indiceCarregar().catch(() => null);
+  async function montarRomaneio(num, quemE, ctx) {
+    const indice = ctx ? ctx.indice : await d.indiceCarregar().catch(() => null);
     const info = d.infoDoPedido(indice, num);
     if (!info) return null;
-    const end = await d.objLoad(OBJ_END).catch(() => null), mapa = (end && end.mapa) || {};
+    const end = ctx ? ctx.end : await d.objLoad(OBJ_END).catch(() => null), mapa = (end && end.mapa) || {};
     /* endereço do LOTE primeiro; só se o lote não estiver na planilha cai para o endereço do produto */
     const itens = (info.itens || []).map((i) => {
-      const lote = codigoLote(i.lote), doLote = lote ? enderecoDoProduto(mapa['L:' + lote], info.armazem) : '';
+      const lote = codigoLote(i.lote), doLote = lote ? enderecoDoProduto(mapa['L:' + lote], info.armazem, MAX_END_POR_LOTE) : ''; /* lote em vários endereços: mostra todos */
       const o = { chave: chaveItem(i), produto: String(i.produto), descricao: i.nome || '', qt: Number(i.qt) || 0, lote: i.lote || '', endereco: '', enderecoPor: '' };
       const doProduto = doLote ? '' : enderecoDoProduto(mapa[codigoProduto(i.produto)], info.armazem);
       o.endereco = doLote || doProduto; o.enderecoPor = doLote ? 'lote' : doProduto ? 'produto' : '';
       return o;
     });
     itens.sort((a, b) => (a.endereco ? 0 : 1) - (b.endereco ? 0 : 1) || a.endereco.localeCompare(b.endereco, 'pt-BR', { numeric: true }) || a.produto.localeCompare(b.produto, 'pt-BR', { numeric: true }));
-    const ex = (await d.objLoad(OBJ_EXEC).catch(() => null)) || {};
+    const ex = ctx ? ctx.ex : ((await d.objLoad(OBJ_EXEC).catch(() => null)) || {});
     const e = (ex.pedidos && ex.pedidos[num]) || null;
     let fixado = null; try { fixado = d.fixadoDoPedido ? await d.fixadoDoPedido(num) : null; } catch { fixado = null; }
     return {
@@ -146,7 +148,7 @@ function criar(d) {
         /* ---- entrar / sair / sessão ---- */
         if (pathname === '/api/separacao/sessao' && method === 'GET') {
           const q = await quem(req), est = await estadoAcesso();
-          return d.sendJson(res, 200, { ligado: est.cfg.ligado, autenticado: Boolean(q), admin: Boolean(q && q.admin), nome: q ? q.nome : '' });
+          return d.sendJson(res, 200, { ligado: est.cfg.ligado, autenticado: Boolean(q), admin: Boolean(q && q.admin), gestor: Boolean(q && q.gestor), nome: q ? q.nome : '' });
         }
         if (pathname === '/api/separacao/entrar' && method === 'POST') {
           const est = await estadoAcesso();
@@ -206,6 +208,36 @@ function criar(d) {
           });
           if (r.limite) return erro(413, 'Muitos endereços (limite de ' + MAX_END_LINHAS + ').');
           return d.sendJson(res, 200, Object.assign({ ok: true }, r));
+        }
+
+        /* ---- impressão em lote (só administrador e quem tem Saída/Distribuição no Control) ---- */
+        if (pathname === '/api/separacao/pendentes' && method === 'GET') {
+          if (!q.gestor) return erro(403, 'Só para quem tem acesso à Saída ou à Distribuição no Control.');
+          if (d.limite('sep-pend|' + q.id + '|' + ip, 30, 600e3)) return erro(429, 'Muitas consultas seguidas. Espere um pouco.');
+          const dias = Math.max(1, Math.min(60, Number(u.searchParams.get('dias')) || 3)), corte = Date.now() - dias * 864e5;
+          const indice = await d.indiceCarregar().catch(() => null), ex = (await d.objLoad(OBJ_EXEC).catch(() => null)) || {};
+          const lista = [], arms = new Set(), trs = new Set();
+          for (const num of Object.keys((indice && indice.pedidos) || {})) {
+            const i = d.infoDoPedido(indice, num);
+            if (!i || i.separador || i.conferente || i.fimConferencia || i.nf) continue; // já separado, conferido ou faturado no SC9
+            const dt = Date.parse(i.liberadoEm || 0); if (!dt || dt < corte) continue;
+            arms.add(i.armazem || ''); trs.add(i.transportadora || '');
+            const e = ex.pedidos && ex.pedidos[num];
+            lista.push({ pedido: num, codigoBarras: String(num).padStart(6, '0'), cliente: i.cliente || '', armazem: i.armazem || '', transportadora: i.transportadora || '', liberadoEm: i.liberadoEm, linhas: i.linhas || (i.itens || []).length, pecas: i.pecas || 0, emSeparacao: Boolean(e && e.iniciadoEm && !e.concluidoEm), separadoNaAba: Boolean(e && e.concluidoEm) });
+          }
+          lista.sort((a, b) => Date.parse(a.liberadoEm) - Date.parse(b.liberadoEm));
+          return d.sendJson(res, 200, { ok: true, dias, total: lista.length, cortado: lista.length > MAX_LOTE_LISTA, armazens: [...arms].sort(), transportadoras: [...trs].sort((a, b) => a.localeCompare(b, 'pt-BR')), pedidos: lista.slice(0, MAX_LOTE_LISTA) });
+        }
+        if (pathname === '/api/separacao/lote' && method === 'POST') {
+          if (!q.gestor) return erro(403, 'Só para quem tem acesso à Saída ou à Distribuição no Control.');
+          if (d.limite('sep-lote|' + q.id + '|' + ip, 12, 600e3)) return erro(429, 'Muitas impressões seguidas. Espere um pouco.');
+          const c = await d.readJsonBody(req), nums = [...new Set((Array.isArray(c && c.pedidos) ? c.pedidos : []).map((x) => d.normalizarPedido(x)).filter(Boolean))];
+          if (!nums.length) return erro(400, 'Escolha ao menos um pedido.');
+          if (nums.length > MAX_LOTE_IMPRESSAO) return erro(400, 'No máximo ' + MAX_LOTE_IMPRESSAO + ' romaneios por vez.');
+          const ctx = { indice: await d.indiceCarregar().catch(() => null), end: await d.objLoad(OBJ_END).catch(() => null), ex: (await d.objLoad(OBJ_EXEC).catch(() => null)) || {} };
+          const romaneios = []; for (const n of nums) { const r = await montarRomaneio(n, q, ctx); if (r) romaneios.push(r); }
+          console.log('[separacao] lote login=' + String(q.id).slice(0, 20) + ' pedidos=' + romaneios.length);
+          return d.sendJson(res, 200, { ok: true, romaneios, naoAchados: nums.length - romaneios.length });
         }
 
         /* ---- pedido (romaneio) ---- */
