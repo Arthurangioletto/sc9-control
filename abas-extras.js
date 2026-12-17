@@ -16,6 +16,9 @@
     { id: 'conferencia-erros', label: 'Conferência de erros', icone: 'check', url: '/conferencia-erros.html', depois: 'Saída p/ Expedição', apos: 'saida',
       descricao: 'Lance a conferência dos pedidos (bipar, itens e lotes, marcar o erro e concluir). Fica ao lado da Saída p/ Expedição.', palavras: 'conferencia erros medicao separacao qualidade lancar',
       quem: (s) => s.admin || TEM(s, 'saida') || TEM(s, 'conferencia_erros') },
+    { id: 'pedido-romaneio', label: 'Pedido', icone: 'box', url: '/pedido.html', depois: 'Saída p/ Expedição', apos: 'saida',
+      descricao: 'Digite ou bipe o número do pedido (com ou sem zeros à esquerda) e veja o romaneio de separação: produto, descrição, quantidade, endereço, tique e código de barras. Também imprime.', palavras: 'pedido romaneio separacao separar tambore codigo barras imprimir tique',
+      quem: (s) => s.admin || TEM(s, 'saida') || TEM(s, 'distribuicao') },
     { id: 'distribuicao', label: 'Distribuição', icone: 'users', link: '/distribuicao.html', depois: '', apos: '', // atalho: a Distribuição continua na página própria (/distribuicao.html), não é embutida
       descricao: 'Distribua os pedidos entre os separadores e acompanhe a fila e o andamento do dia.', palavras: 'distribuicao distribuir pedidos separadores fila andamento',
       quem: (s) => s.admin || TEM(s, 'distribuicao') }

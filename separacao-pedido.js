@@ -1,0 +1,260 @@
+/* Aba "Pedido" (romaneio de separação): rotas /api/separacao/*.
+ * O separador digita o número do pedido (com ou sem zeros à esquerda: "001234" e "1234" são o mesmo) e recebe um romaneio com produto, descrição e quantidade,
+ * marca (tique) o que já separou e assina a separação com o próprio nome. Nada aqui escreve no SC9 nem no Protheus: lê o índice de pedidos da base carregada
+ * e guarda só a execução (quem separou, quando, o que foi marcado) e os endereços que o administrador enviou.
+ * Login: só o nome (sem senha), a pedido do dono. Como o endereço do Control é público, ficam estas travas: chave de liga/desliga do administrador, revogação por nome,
+ * limite de logins novos por IP, limite de consultas e de pedidos NÃO encontrados (quem tenta adivinhar números é barrado) e nada além de cliente/produto/quantidade/lote/endereço.
+ * A sessão do separador é um cookie próprio (sc9_sep) que NUNCA vale como sessão de operador ou administrador. */
+'use strict';
+
+const OBJ_CFG = 'separacao-config.json';
+const OBJ_LOGINS = 'separacao-logins.json';
+const OBJ_EXEC = 'separacao-execucao.json';
+const OBJ_END = 'separacao-enderecos.json';
+const COOKIE = 'sc9_sep';
+const TTL_S = 12 * 3600;
+const MAX_LOGINS = 300, MAX_EXEC = 3000, DIAS_EXEC = 20, MAX_END_LINHAS = 150000, MAX_END_POR_PRODUTO = 4;
+const MAX_ITENS_MARCAR = 400;
+
+const semAcento = (s) => String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const limparNome = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+const NOME_OK = /^[\p{L}][\p{L} .'-]{1,39}$/u;
+const idDoNome = (nome) => semAcento(nome).replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+const codigoProduto = (v) => { const s = String(v == null ? '' : v).trim().toUpperCase(); return /^\d+$/.test(s) ? String(Number(s)) : s; };
+const chaveItem = (i) => String(i.produto) + '|' + String(i.lote || '');
+const iso = () => new Date().toISOString();
+
+/* Escolhe os endereços do produto que valem para o armazém do pedido ("Cambuci", "Tambore"...). linha.l vazio = vale para todos. */
+function enderecoDoProduto(lista, armazem) {
+  const arm = semAcento(armazem), tambore = /tambor/.test(arm), cambuci = /cambuci/.test(arm) || (!tambore && /^(?:01|1)?$/.test(arm));
+  const casa = (l) => !l || arm.includes(l) || (/^0?1$/.test(l) && cambuci) || (/^0?3$/.test(l) && tambore) || (/tambor/.test(l) && tambore) || (/cambuci/.test(l) && cambuci);
+  const certos = (Array.isArray(lista) ? lista : []).filter((x) => casa(x.l)).map((x) => x.e);
+  return [...new Set(certos)].slice(0, MAX_END_POR_PRODUTO).join(' · ');
+}
+/* Linhas de endereço vindas da planilha: { produto, endereco, local? }. Devolve o mapa produto -> [{ l, e }]. */
+function montarMapaEnderecos(linhas, base) {
+  const mapa = base && typeof base === 'object' ? JSON.parse(JSON.stringify(base)) : {};
+  let aceitas = 0, ignoradas = 0;
+  for (const r of Array.isArray(linhas) ? linhas : []) {
+    const produto = codigoProduto(r && r.produto), e = limparNome(r && r.endereco).slice(0, 40), l = semAcento(limparNome(r && r.local)).slice(0, 20);
+    if (!produto || produto.length > 40 || !e) { ignoradas++; continue; }
+    const lista = mapa[produto] || (mapa[produto] = []);
+    if (!lista.some((x) => x.e === e && x.l === l) && lista.length < MAX_END_POR_PRODUTO * 3) lista.push({ l, e });
+    aceitas++;
+  }
+  return { mapa, aceitas, ignoradas };
+}
+
+function criar(d) {
+  const cache = { at: 0, cfg: null, logins: null };
+  const lerCfg = async () => { const c = await d.objLoad(OBJ_CFG, { fresh: true }).catch(() => null); return { ligado: !(c && c.ligado === false) }; };
+  async function estadoAcesso() { // lido no máximo a cada 10 s: revogar um nome ou desligar o acesso vale quase na hora
+    if (cache.cfg && Date.now() - cache.at < 10000) return cache;
+    const [cfg, lg] = await Promise.all([lerCfg(), d.objLoad(OBJ_LOGINS, { fresh: true }).catch(() => null)]);
+    cache.cfg = cfg; cache.logins = Array.isArray(lg && lg.logins) ? lg.logins : []; cache.at = Date.now();
+    return cache;
+  }
+  const invalidar = () => { cache.at = 0; };
+  const https = (req) => req.headers['x-forwarded-proto'] === 'https' || process.env.NODE_ENV === 'production' || Boolean(req.socket && req.socket.encrypted);
+  const cookieSep = (req, res, valor, ttl) => res.setHeader('Set-Cookie', COOKIE + '=' + valor + '; HttpOnly; SameSite=Lax; Max-Age=' + ttl + (https(req) ? '; Secure' : '') + '; Path=/');
+
+  /* Quem está falando: administrador (sessão normal) ou separador (cookie próprio). */
+  async function quem(req) {
+    const s = await d.getSession(req).catch(() => null);
+    if (s && s.role === 'admin') return { admin: true, id: 'admin', nome: 'Administrador' };
+    const p = d.verificarToken(d.parseCookies(req.headers.cookie)[COOKIE]);
+    if (!p || p.r !== 'separador' || typeof p.u !== 'string' || !p.u.startsWith('sep:')) return null;
+    const est = await estadoAcesso();
+    if (!est.cfg.ligado) return null;
+    const lg = est.logins.find((x) => x.id === p.u.slice(4));
+    if (!lg || lg.ativo === false) return null;
+    return { admin: false, id: lg.id, nome: lg.nome };
+  }
+
+  async function montarRomaneio(num, quemE) {
+    const indice = await d.indiceCarregar().catch(() => null);
+    const info = d.infoDoPedido(indice, num);
+    if (!info) return null;
+    const end = await d.objLoad(OBJ_END).catch(() => null), mapa = (end && end.mapa) || {};
+    const itens = (info.itens || []).map((i) => ({ chave: chaveItem(i), produto: String(i.produto), descricao: i.nome || '', qt: Number(i.qt) || 0, lote: i.lote || '', endereco: enderecoDoProduto(mapa[codigoProduto(i.produto)], info.armazem) }));
+    itens.sort((a, b) => (a.endereco ? 0 : 1) - (b.endereco ? 0 : 1) || a.endereco.localeCompare(b.endereco, 'pt-BR', { numeric: true }) || a.produto.localeCompare(b.produto, 'pt-BR', { numeric: true }));
+    const ex = (await d.objLoad(OBJ_EXEC).catch(() => null)) || {};
+    const e = (ex.pedidos && ex.pedidos[num]) || null;
+    let fixado = null; try { fixado = d.fixadoDoPedido ? await d.fixadoDoPedido(num) : null; } catch { fixado = null; }
+    return {
+      pedido: num, codigoBarras: String(num).padStart(6, '0'), cliente: info.cliente || '', armazem: info.armazem || '', transportadora: info.transportadora || '', retira: /^retira/i.test(semAcento(info.transportadora || '')),
+      liberadoEm: info.liberadoEm || null, linhas: info.linhas || itens.length, pecas: info.pecas || itens.reduce((s, i) => s + i.qt, 0), nf: info.nf || '', separadorSC9: info.separador || '', conferidoSC9: Boolean(info.conferente || info.fimConferencia),
+      fixado: fixado ? { nota: String(fixado.nota || '').slice(0, 160) } : null,
+      enderecosEm: (end && end.atualizadoEm) || null, itens,
+      execucao: e ? { separador: e.separador, iniciadoEm: e.iniciadoEm, marcados: e.marcados || {}, concluidoEm: e.concluidoEm || null, concluidoPor: e.concluidoPor || '' } : null,
+    };
+  }
+
+  /* Leitura-modificação-gravação da execução, sempre na fila (dois separadores marcando ao mesmo tempo não se atropelam). */
+  const mexerExec = (fn) => d.comFila(OBJ_EXEC, async () => {
+    const dado = (await d.objLoadParaGravar(OBJ_EXEC)) || {};
+    const ex = { pedidos: dado.pedidos && typeof dado.pedidos === 'object' ? dado.pedidos : {} };
+    const r = await fn(ex);
+    if (r && r.gravar) {
+      const corte = Date.now() - DIAS_EXEC * 864e5;
+      for (const [k, v] of Object.entries(ex.pedidos)) if (!v || Date.parse(v.iniciadoEm || 0) < corte) delete ex.pedidos[k];
+      const chaves = Object.keys(ex.pedidos);
+      if (chaves.length > MAX_EXEC) for (const k of chaves.sort((a, b) => Date.parse(ex.pedidos[a].iniciadoEm) - Date.parse(ex.pedidos[b].iniciadoEm)).slice(0, chaves.length - MAX_EXEC)) delete ex.pedidos[k];
+      await d.objSave(OBJ_EXEC, ex);
+    }
+    return r;
+  });
+
+  const api = {
+    COOKIE, enderecoDoProduto, montarMapaEnderecos,
+    async tratar(req, res, pathname, method) { // true = a rota é desta aba e já respondeu
+      if (!pathname.startsWith('/api/separacao/')) return false;
+      await rotear(req, res, pathname, method);
+      return true;
+    },
+  };
+  async function rotear(req, res, pathname, method) {
+    {
+      const u = new URL(req.url, 'http://localhost');
+      const nunca = () => res.setHeader('Cache-Control', 'no-store');
+      const erro = (st, msg, extra) => d.sendJson(res, st, Object.assign({ error: msg }, extra || {}));
+      nunca();
+      try {
+        const ip = d.ipDe(req);
+        /* ---- entrar / sair / sessão ---- */
+        if (pathname === '/api/separacao/sessao' && method === 'GET') {
+          const q = await quem(req), est = await estadoAcesso();
+          return d.sendJson(res, 200, { ligado: est.cfg.ligado, autenticado: Boolean(q), admin: Boolean(q && q.admin), nome: q ? q.nome : '' });
+        }
+        if (pathname === '/api/separacao/entrar' && method === 'POST') {
+          const est = await estadoAcesso();
+          if (!est.cfg.ligado) return erro(403, 'O acesso de separação está desligado. Fale com o administrador.');
+          if (d.limite('sep-entrar|' + ip, 10, 3600e3)) return erro(429, 'Muitos logins novos deste aparelho. Tente de novo mais tarde.');
+          const corpo = await d.readJsonBody(req), nome = limparNome(corpo && corpo.nome);
+          if (!NOME_OK.test(nome)) return erro(400, 'Escreva seu nome (só letras, de 2 a 40 caracteres).');
+          const id = idDoNome(nome); if (!id) return erro(400, 'Escreva seu nome (só letras, de 2 a 40 caracteres).');
+          const r = await d.comFila(OBJ_LOGINS, async () => {
+            const dado = (await d.objLoadParaGravar(OBJ_LOGINS)) || {}; let logins = Array.isArray(dado.logins) ? dado.logins : [];
+            let lg = logins.find((x) => x.id === id);
+            if (lg && lg.ativo === false) return { bloqueado: true };
+            if (!lg) { lg = { id, nome, criadoEm: iso(), ativo: true }; logins.push(lg); if (logins.length > MAX_LOGINS) logins = logins.sort((a, b) => Date.parse(b.ultimoAcesso || b.criadoEm) - Date.parse(a.ultimoAcesso || a.criadoEm)).slice(0, MAX_LOGINS); }
+            lg.ultimoAcesso = iso(); await d.objSave(OBJ_LOGINS, { logins }); return { lg };
+          });
+          invalidar();
+          if (r.bloqueado) return erro(403, 'Este nome foi bloqueado pelo administrador.');
+          console.log('[separacao] login nome=' + String(r.lg.nome).replace(/[^\p{L} .'-]/gu, '?') + ' ip=' + ip);
+          cookieSep(req, res, d.assinarToken({ u: 'sep:' + r.lg.id, r: 'separador', jti: d.gerarJti(), exp: Math.floor(Date.now() / 1000) + TTL_S }), TTL_S);
+          return d.sendJson(res, 200, { ok: true, nome: r.lg.nome });
+        }
+        if (pathname === '/api/separacao/sair' && method === 'POST') { cookieSep(req, res, '', 0); return d.sendJson(res, 200, { ok: true }); }
+
+        const q = await quem(req);
+        if (!q) return erro(401, 'Entre com o seu nome para continuar.');
+
+        /* ---- administração (só administrador) ---- */
+        if (pathname === '/api/separacao/admin') {
+          if (!q.admin) return erro(403, 'Só o administrador.');
+          if (method === 'GET') {
+            const est = await estadoAcesso(); const end = await d.objLoad(OBJ_END).catch(() => null); const ex = (await d.objLoad(OBJ_EXEC).catch(() => null)) || {};
+            const hoje = d.diaSP(); const execHoje = Object.values(ex.pedidos || {}).filter((x) => String(x.iniciadoEm || '').slice(0, 10) >= hoje || String(x.concluidoEm || '').slice(0, 10) === hoje).length;
+            return d.sendJson(res, 200, { ligado: est.cfg.ligado, logins: est.logins.map((x) => ({ id: x.id, nome: x.nome, criadoEm: x.criadoEm, ultimoAcesso: x.ultimoAcesso || '', ativo: x.ativo !== false })), enderecos: { produtos: Object.keys((end && end.mapa) || {}).length, atualizadoEm: (end && end.atualizadoEm) || null }, pedidosHoje: execHoje });
+          }
+          if (method === 'POST') {
+            const c = await d.readJsonBody(req);
+            if (c && c.acao === 'ligado') { await d.comFila(OBJ_CFG, () => d.objSave(OBJ_CFG, { ligado: c.valor !== false })); invalidar(); return d.sendJson(res, 200, { ok: true, ligado: c.valor !== false }); }
+            if (c && (c.acao === 'revogar' || c.acao === 'liberar') && typeof c.id === 'string') {
+              await d.comFila(OBJ_LOGINS, async () => { const dado = (await d.objLoadParaGravar(OBJ_LOGINS)) || {}; const logins = Array.isArray(dado.logins) ? dado.logins : []; const lg = logins.find((x) => x.id === c.id); if (lg) lg.ativo = c.acao === 'liberar'; await d.objSave(OBJ_LOGINS, { logins }); });
+              invalidar(); return d.sendJson(res, 200, { ok: true });
+            }
+            return erro(400, 'ação inválida');
+          }
+        }
+        if (pathname === '/api/separacao/enderecos' && method === 'POST') {
+          if (!q.admin) return erro(403, 'Só o administrador.');
+          const c = await d.readJsonBody(req); const linhas = Array.isArray(c && c.linhas) ? c.linhas : [];
+          if (!linhas.length || linhas.length > 20000) return erro(400, 'Envie entre 1 e 20.000 linhas por vez.');
+          const r = await d.comFila(OBJ_END, async () => {
+            const atual = (await d.objLoadParaGravar(OBJ_END)) || {};
+            const base = c.modo === 'somar' ? atual.mapa : {};
+            const m = montarMapaEnderecos(linhas, base);
+            const total = Object.values(m.mapa).reduce((s, l) => s + l.length, 0);
+            if (total > MAX_END_LINHAS) return { limite: true };
+            await d.objSave(OBJ_END, { mapa: m.mapa, atualizadoEm: iso(), por: 'admin' });
+            return { aceitas: m.aceitas, ignoradas: m.ignoradas, produtos: Object.keys(m.mapa).length };
+          });
+          if (r.limite) return erro(413, 'Muitos endereços (limite de ' + MAX_END_LINHAS + ').');
+          return d.sendJson(res, 200, Object.assign({ ok: true }, r));
+        }
+
+        /* ---- pedido (romaneio) ---- */
+        if (pathname === '/api/separacao/pedido' && method === 'GET') {
+          const num = d.normalizarPedido(u.searchParams.get('numero'));
+          if (!num) return erro(400, 'Digite o número do pedido (só números; os zeros à esquerda podem ficar).');
+          if (d.limite('sep-cons|' + q.id + '|' + ip, 40, 600e3) || d.limite('sep-cons-h|' + q.id + '|' + ip, 250, 3600e3)) return erro(429, 'Muitas consultas seguidas. Espere alguns minutos.');
+          const r = await montarRomaneio(num, q);
+          if (!r) {
+            if (!q.admin && d.limite('sep-falta|' + ip, 12, 600e3)) return erro(429, 'Muitos números sem pedido. Espere alguns minutos e confira o número.');
+            return erro(404, 'Não achei o pedido ' + num + ' na base. Confira o número ou espere a próxima atualização do SC9.');
+          }
+          console.log('[separacao] consulta login=' + String(q.id).slice(0, 20) + ' pedido=' + num);
+          return d.sendJson(res, 200, { ok: true, romaneio: r });
+        }
+
+        /* ---- iniciar / marcar / concluir / reabrir ---- */
+        if (['/api/separacao/iniciar', '/api/separacao/marcar', '/api/separacao/concluir', '/api/separacao/reabrir'].includes(pathname) && method === 'POST') {
+          const c = await d.readJsonBody(req), num = d.normalizarPedido(c && c.pedido);
+          if (!num) return erro(400, 'pedido inválido');
+          if (d.limite('sep-acao|' + q.id + '|' + ip, 400, 600e3)) return erro(429, 'Muitas ações seguidas. Espere um pouco.');
+          const rom = await montarRomaneio(num, q); if (!rom) return erro(404, 'Pedido não encontrado na base.');
+          const chaves = new Set(rom.itens.map((i) => i.chave));
+          if (pathname === '/api/separacao/iniciar') {
+            const nome = limparNome((c && c.nome) || q.nome);
+            if (!NOME_OK.test(nome)) return erro(400, 'Escreva o nome de quem está separando.');
+            const r = await mexerExec((ex) => {
+              const e = ex.pedidos[num];
+              if (e && !e.concluidoEm && e.separador && semAcento(e.separador) !== semAcento(nome) && !(c && c.assumir === true)) return { conflito: e };
+              ex.pedidos[num] = { separador: nome, loginId: q.id, iniciadoEm: (e && !e.concluidoEm && semAcento(e.separador) === semAcento(nome) && e.iniciadoEm) || iso(), marcados: (e && !e.concluidoEm && e.marcados) || {}, concluidoEm: null, concluidoPor: '' };
+              return { gravar: true, e: ex.pedidos[num] };
+            });
+            if (r.conflito) return erro(409, 'Este pedido já está sendo separado por ' + r.conflito.separador + '.', { separador: r.conflito.separador, iniciadoEm: r.conflito.iniciadoEm });
+            return d.sendJson(res, 200, { ok: true, execucao: r.e });
+          }
+          if (pathname === '/api/separacao/marcar') {
+            const chave = String((c && c.chave) || '');
+            if (!chaves.has(chave)) return erro(400, 'item inválido');
+            const r = await mexerExec((ex) => {
+              const e = ex.pedidos[num]; if (!e || e.concluidoEm) return { naoIniciado: !e, concluido: Boolean(e && e.concluidoEm) };
+              if (c.marcado === false) delete e.marcados[chave]; else e.marcados[chave] = { por: q.nome, em: iso() };
+              return { gravar: true, e };
+            });
+            if (r.naoIniciado) return erro(409, 'Antes, toque em "Iniciar separação" e escreva seu nome.');
+            if (r.concluido) return erro(409, 'Esta separação já foi concluída. Reabra para mudar.');
+            return d.sendJson(res, 200, { ok: true, execucao: r.e });
+          }
+          if (pathname === '/api/separacao/concluir') {
+            const r = await mexerExec((ex) => {
+              const e = ex.pedidos[num]; if (!e) return { naoIniciado: true };
+              const faltam = [...chaves].filter((k) => !e.marcados[k]).length;
+              if (faltam) return { faltam };
+              e.concluidoEm = iso(); e.concluidoPor = q.nome; return { gravar: true, e };
+            });
+            if (r.naoIniciado) return erro(409, 'Antes, toque em "Iniciar separação".');
+            if (r.faltam) return erro(409, 'Ainda faltam ' + r.faltam + ' item(ns) sem tique.', { faltam: r.faltam });
+            return d.sendJson(res, 200, { ok: true, execucao: r.e });
+          }
+          if (pathname === '/api/separacao/reabrir') {
+            const r = await mexerExec((ex) => { const e = ex.pedidos[num]; if (!e) return {}; e.concluidoEm = null; e.concluidoPor = ''; return { gravar: true, e }; });
+            return d.sendJson(res, 200, { ok: true, execucao: r.e || null });
+          }
+        }
+        return erro(404, 'rota não encontrada');
+      } catch (e) {
+        if (e && /corpo|JSON|payload|limite/i.test(String(e.message))) return d.sendJson(res, 400, { error: 'requisição inválida' });
+        return d.sendJson(res, 500, d.erroPublico(e, 'erro interno'));
+      }
+    }
+  }
+  return api;
+}
+criar.enderecoDoProduto = enderecoDoProduto; criar.montarMapaEnderecos = montarMapaEnderecos; criar.COOKIE = COOKIE;
+module.exports = criar;

@@ -47,11 +47,11 @@ async function comSessao(sessao) {
 const ids = (n) => Array.from(n.root.SC9AbasExtras.itens(), (i) => i.id);
 
 test('quem vê cada aba: administrador vê as duas; Saída p/ Expedição e conferencia_erros veem só a Conferência; distribuicao vê só a Distribuição; os demais perfis e sessão sem login não veem nenhuma', async () => {
-  assert.deepEqual(ids(await comSessao(sessaoDe('admin', []))), ['conferencia-erros', 'distribuicao']);
-  assert.deepEqual(ids(await comSessao(sessaoDe('operador', ['saida']))), ['conferencia-erros'], 'a Conferência segue o acesso à Saída p/ Expedição');
+  assert.deepEqual(ids(await comSessao(sessaoDe('admin', []))), ['conferencia-erros', 'pedido-romaneio', 'distribuicao']);
+  assert.deepEqual(ids(await comSessao(sessaoDe('operador', ['saida']))), ['conferencia-erros', 'pedido-romaneio'], 'a Conferência e o Pedido seguem o acesso à Saída p/ Expedição');
   assert.deepEqual(ids(await comSessao(sessaoDe('operador', ['conferencia_erros']))), ['conferencia-erros'], 'perfil antigo continua valendo');
-  assert.deepEqual(ids(await comSessao(sessaoDe('operador', ['distribuicao']))), ['distribuicao']);
-  assert.deepEqual(ids(await comSessao(sessaoDe('operador', ['saida', 'distribuicao']))), ['conferencia-erros', 'distribuicao']);
+  assert.deepEqual(ids(await comSessao(sessaoDe('operador', ['distribuicao']))), ['pedido-romaneio', 'distribuicao']);
+  assert.deepEqual(ids(await comSessao(sessaoDe('operador', ['saida', 'distribuicao']))), ['conferencia-erros', 'pedido-romaneio', 'distribuicao']);
   for (const p of [['geral'], ['recebimento'], ['despacho'], ['exp_bipar'], ['exp_planilha'], ['exp_pod'], ['ocorrencias'], ['controle0201'], ['gestao_setor'], ['alteracoes', 'cadastro']]) assert.deepEqual(ids(await comSessao(sessaoDe('operador', p))), [], 'sem aba para ' + p.join(','));
   assert.deepEqual(ids(await comSessao(sessaoDe('admin', [], false))), [], 'sem sessão: nada');
   const sem = navegador(sessaoDe('admin', [])); assert.deepEqual(ids(sem), [], 'antes de a sessão chegar não aparece nada');
@@ -63,16 +63,16 @@ test('posição: Conferência de erros logo depois de Saída p/ Expedição e Di
   assert.equal(itens.find((i) => i.id === 'conferencia-erros').apos, 'saida');
   assert.equal(itens.find((i) => i.id === 'distribuicao').apos, '', 'Distribuição não acompanha nenhuma tela: vai para o fim');
   assert.equal(itens.find((i) => i.id === 'distribuicao').link, '/distribuicao.html', 'Distribuição é um atalho para a página própria, não uma tela embutida'); assert.equal(itens.find((i) => i.id === 'conferencia-erros').link, '');
-  assert.deepEqual(Array.from(itens, (i) => i.id), ['conferencia-erros', 'distribuicao']);
+  assert.deepEqual(Array.from(itens, (i) => i.id), ['conferencia-erros', 'pedido-romaneio', 'distribuicao']); assert.equal(itens.find((i) => i.id === 'pedido-romaneio').link, '', 'Pedido abre embutido, na mesma origem');
   // menu lateral (navigation.js)
   vm.runInContext(ler('navigation.js'), n.ctx);
   const links = (tree) => { const achados = []; (function visita(no) { if (!no || typeof no !== 'object') return; if (String(no.props && no.props.className || '').split(' ').includes('sc9-nav-link')) achados.push(no); for (const f of ((no.props && no.props.children) || []).flat(Infinity)) visita(f); })(tree); return achados; };
   const render = (tabs, active, query) => { n.R._zerar(); let tree = n.root.SC9Navigation({ tabs, active, onNavigate() {} }); if (query) { tree = n.root.SC9Navigation({ tabs, active, onNavigate() {} }); } return tree; };
   const completo = [['geral', 'Geral'], ['fluxo', 'Fluxo'], ['controle0201', 'Controle'], ['saida', 'Saída p/ Expedição'], ['recebimento', 'Recebimento'], ['expedicao', 'Expedição'], ['movimentacao', 'Movimentação'], ['separadores', 'Separadores']];
   const chaves = (tabs) => links(render(tabs, 'saida')).map((l) => String(l.key));
-  assert.deepEqual(chaves(completo), ['geral', 'fluxo', 'controle0201', 'saida', 'extra-conferencia-erros', 'recebimento', 'expedicao', 'movimentacao', 'extra-distribuicao', 'separadores']);
-  assert.deepEqual(chaves([['retem26', 'Retem'], ['gaveta', 'Gaveta'], ['ocorrencias', 'Ocorrências']]), ['retem26', 'gaveta', 'ocorrencias', 'extra-conferencia-erros', 'extra-distribuicao'], 'tela inicial do administrador (sem Saída): as duas ficam no fim da Operação');
-  assert.deepEqual(chaves([['geral', 'Geral']]), ['geral', 'extra-conferencia-erros', 'extra-distribuicao'], 'a seção Operação aparece mesmo sem nenhuma tela dela');
+  assert.deepEqual(chaves(completo), ['geral', 'fluxo', 'controle0201', 'saida', 'extra-conferencia-erros', 'extra-pedido-romaneio', 'recebimento', 'expedicao', 'movimentacao', 'extra-distribuicao', 'separadores']);
+  assert.deepEqual(chaves([['retem26', 'Retem'], ['gaveta', 'Gaveta'], ['ocorrencias', 'Ocorrências']]), ['retem26', 'gaveta', 'ocorrencias', 'extra-conferencia-erros', 'extra-pedido-romaneio', 'extra-distribuicao'], 'tela inicial do administrador (sem Saída): as duas ficam no fim da Operação');
+  assert.deepEqual(chaves([['geral', 'Geral']]), ['geral', 'extra-conferencia-erros', 'extra-pedido-romaneio', 'extra-distribuicao'], 'a seção Operação aparece mesmo sem nenhuma tela dela');
   // clicar abre a aba extra e fecha o menu; clicar numa tela do SC9 fecha a aba extra
   const dl = links(render(completo, 'saida')).find((l) => l.key === 'extra-distribuicao'); assert.equal(dl.type, 'a'); assert.equal(dl.props.href, '/distribuicao.html');
   const todos = links(render(completo, 'saida')), conf = todos.find((l) => l.key === 'extra-conferencia-erros');
