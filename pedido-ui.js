@@ -4,7 +4,7 @@
 (function () {
   'use strict';
   const raiz = document.getElementById('raiz');
-  const est = { sessao: null, rom: null, erro: '', aviso: '', buscando: false, admin: null, numero: '', adminAberto: false };
+  const est = { tela: '', lote: null, sessao: null, rom: null, erro: '', aviso: '', buscando: false, admin: null, numero: '', adminAberto: false };
   const BR = { timeZone: 'America/Sao_Paulo' };
 
   function h(tag, attrs, ...filhos) {
@@ -56,11 +56,13 @@
   }
 
   function desenhar() {
+    if (est.tela === 'lote') return desenharLote();
     const campo = h('input', { class: 'ped-campo', id: 'numero', type: 'text', inputmode: 'numeric', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', maxlength: 24, placeholder: 'Número do pedido', 'aria-label': 'Número do pedido', value: est.numero });
     campo.addEventListener('keydown', (e) => { if (e.key === 'Enter') buscar(campo.value); });
     const cartaoBusca = h('div', { class: 'ped-cartao ped-busca-cartao' },
       h('div', { class: 'ped-busca' }, campo, h('button', { class: 'ped-btn', disabled: est.buscando, onclick: () => buscar(campo.value) }, est.buscando ? 'Buscando…' : 'Buscar')),
       h('div', { class: 'ped-dica' }, 'Digite ou bipe o número do pedido. Pedidos do Tamboré podem ter zeros na frente (ex.: 001234).'),
+      est.sessao && est.sessao.gestor ? h('div', { class: 'ped-lote-atalho' }, h('button', { class: 'ped-btn sec', onclick: () => abrirLote() }, '🖨 Imprimir vários romaneios de uma vez')) : null,
       est.erro ? h('div', { class: 'ped-erro', role: 'alert' }, est.erro) : null, est.aviso ? h('div', { class: 'ped-aviso' }, est.aviso) : null);
     const pag = h('div', { class: 'ped-pag' }, cartaoBusca, est.rom ? romaneio(est.rom) : null, est.sessao && est.sessao.admin ? painelAdmin() : null);
     raiz.replaceChildren(dentroDoControle ? h('span') : topo(), pag);
@@ -115,6 +117,85 @@
         h('span', { class: 'rom-prog' }, concluido ? '✓ Separação concluída' : comecou ? (faltam ? 'Faltam ' + faltam + ' de ' + total : 'Todos os itens marcados') : ''), h('span', { class: 'esp' }),
         concluido ? h('button', { class: 'ped-btn sec', onclick: () => reabrir(r.pedido) }, 'Reabrir') : h('button', { class: 'ped-btn verde', disabled: !comecou || faltam > 0, onclick: () => concluir(r.pedido) }, 'Concluir separação'),
         h('button', { class: 'ped-btn sec', onclick: () => window.print() }, 'Imprimir romaneio')));
+  }
+
+
+  /* ---------- impressão em lote (formato parecido com o romaneio do SC9, em A4 paisagem) ---------- */
+  const agoraBR = () => new Date().toLocaleString('pt-BR', Object.assign({ day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }, BR));
+  const casaArm = (v) => (/tambor/i.test(String(v || '')) ? '03' : '01');
+  const qtBR = (n) => Number(n || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  function romaneioLote(r, impressoEm) {
+    const barras = h('div', { class: 'rl-barras' });
+    try { barras.innerHTML = window.SC9Barcode.svg(r.codigoBarras || r.pedido, { altura: 60, modulo: 2 }); } catch { /* o número continua escrito */ }
+    const par = (rot, val, cls) => h('div', { class: 'rl-par' + (cls ? ' ' + cls : '') }, h('span', { class: 'rl-rot' }, rot), h('span', { class: 'rl-val' }, val || '—'));
+    const itens = r.itens || [];
+    return h('section', { class: 'rl' },
+      h('div', { class: 'rl-cab' },
+        h('div', { class: 'rl-dados' }, par('Pedido', r.codigoBarras || r.pedido, 'rl-ped'), par('Cliente', r.cliente), par('Centro de custo', r.armazem), par('Transportadora', r.transportadora, r.retira ? 'rl-retira' : ''), par('Liberado em', r.liberadoEm ? fmtHora(r.liberadoEm) : ''), r.fixado ? par('Prioridade', r.fixado.nota || 'Pedido priorizado', 'rl-prio') : null),
+        h('div', { class: 'rl-meio' }, h('div', { class: 'rl-titulo' }, 'Romaneio de Separação'), h('div', { class: 'rl-sub' }, itens.length + ' itens · ' + r.pecas + ' peças'), barras, h('div', { class: 'rl-imp' }, 'Impresso em ' + impressoEm), h('div', { class: 'rl-leg' }, h('span', { class: 'end-chip lote' }, 'A-01'), ' endereço do lote (principal)  ', h('span', { class: 'end-chip prod' }, 'A-01'), ' endereço do produto'))),
+      h('table', { class: 'rl-tab' },
+        h('colgroup', null, h('col', { class: 'rc-seq' }), h('col', { class: 'rc-item' }), h('col', { class: 'rc-nome' }), h('col', { class: 'rc-sub' }), h('col', { class: 'rc-lote' }), h('col', { class: 'rc-loc' }), h('col', { class: 'rc-qtd' }), h('col', { class: 'rc-ok' })),
+        h('thead', null,
+          h('tr', { class: 'rl-rep' }, h('th', { colspan: 8 }, 'Pedido ' + (r.codigoBarras || r.pedido) + ' · ' + (r.cliente || '') + (r.retira ? ' · ' + r.transportadora : ''))),
+          h('tr', null, ['Seq.', 'Item', 'Nome', 'Sub-Est.', 'Lote', 'Localização', 'Qtde.', 'OK'].map((t, k) => h('th', { class: k === 6 ? 'rl-q' : k === 7 ? 'rl-okh' : '' }, t)))),
+        h('tbody', null, itens.map((i, k) => h('tr', { class: 'rl-item' },
+          h('td', { class: 'rl-seq' }, String(k + 1).padStart(2, '0')), h('td', { class: 'rl-cod' }, i.produto), h('td', { class: 'rl-nome' }, i.descricao || 'sem descrição cadastrada'),
+          h('td', { class: 'rl-sub' }, casaArm(r.armazem)), h('td', { class: 'rl-lote' }, i.lote || ''),
+          h('td', { class: 'rl-loc' + (i.endereco ? '' : ' vazio') }, i.endereco ? i.endereco.split(' · ').map((e) => h('span', { class: 'end-chip ' + (i.enderecoPor === 'produto' ? 'prod' : 'lote') }, e)) : (r.enderecosEm ? '—' : ''), i.endereco ? h('small', { class: 'end-orig' }, i.enderecoPor === 'produto' ? 'endereço do produto (lote fora da planilha)' : 'endereço do lote') : null),
+          h('td', { class: 'rl-qtd' }, h('b', null, qtBR(i.qt)), h('span', null, ' UN')), h('td', { class: 'rl-ok' }, h('span', { class: 'caixa' })))),
+          h('tr', { class: 'rl-ass' }, h('td', { colspan: 8 }, h('div', { class: 'rl-ass-linhas' }, h('div', null, 'Separador'), h('div', null, 'Conferente'), h('div', null, 'Data / hora')))))));
+  }
+
+  async function abrirLote() { est.tela = 'lote'; est.erro = ''; est.lote = est.lote || { dados: null, sel: new Set(), dias: 3, arm: '', tr: '', iniciados: true, carregando: false, imprimindo: false, erro: '' }; desenhar(); carregarLote(); }
+  async function carregarLote() {
+    const L = est.lote; L.carregando = true; L.erro = ''; desenhar();
+    const r = await api('/api/separacao/pendentes?dias=' + L.dias);
+    L.carregando = false;
+    if (!r.ok) { L.erro = r.erro; L.dados = null; return desenhar(); }
+    L.dados = r.dados; for (const n of Array.from(L.sel)) if (!r.dados.pedidos.some((p) => p.pedido === n)) L.sel.delete(n);
+    desenhar();
+  }
+  const visiveisLote = () => { const L = est.lote; return ((L.dados && L.dados.pedidos) || []).filter((p) => (!L.arm || p.armazem === L.arm) && (!L.tr || p.transportadora === L.tr) && (L.iniciados || !p.emSeparacao)); };
+  async function imprimirLote() {
+    const L = est.lote, nums = Array.from(L.sel); if (!nums.length) return;
+    L.imprimindo = true; L.erro = ''; desenhar();
+    const r = await api('/api/separacao/lote', { corpo: { pedidos: nums } });
+    L.imprimindo = false;
+    if (!r.ok) { L.erro = r.erro; return desenhar(); }
+    const quando = agoraBR(), alvo = document.getElementById('lote-impressao') || document.body.appendChild(h('div', { id: 'lote-impressao' }));
+    alvo.replaceChildren(...r.dados.romaneios.map((x) => romaneioLote(x, quando)));
+    if (r.dados.naoAchados) L.erro = r.dados.naoAchados + ' pedido(s) não foram achados na base e ficaram de fora.';
+    desenhar();
+    document.body.classList.add('imprimindo-lote');
+    const fim = () => { document.body.classList.remove('imprimindo-lote'); alvo.replaceChildren(); window.removeEventListener('afterprint', fim); };
+    window.addEventListener('afterprint', fim);
+    setTimeout(() => window.print(), 150);
+  }
+  function desenharLote() {
+    const L = est.lote, vis = visiveisLote(), todosMarcados = vis.length > 0 && vis.every((p) => L.sel.has(p.pedido)), nSel = Array.from(L.sel).length;
+    const sel = (rot, valor, opcoes, aoMudar) => { const e = h('select', { class: 'ped-campo ped-sel', 'aria-label': rot }, opcoes.map((o) => h('option', { value: o[0] }, o[1]))); e.value = valor; e.addEventListener('change', () => aoMudar(e.value)); return e; };
+    const filtros = h('div', { class: 'lote-filtros' },
+      h('label', null, 'Liberados nos últimos ', sel('Dias', String(L.dias), [['1', '1 dia'], ['2', '2 dias'], ['3', '3 dias'], ['7', '7 dias'], ['15', '15 dias'], ['30', '30 dias']], (v) => { L.dias = Number(v); carregarLote(); })),
+      h('label', null, 'Armazém ', sel('Armazém', L.arm, [['', 'Todos']].concat(((L.dados && L.dados.armazens) || []).map((a) => [a, a])), (v) => { L.arm = v; desenhar(); })),
+      h('label', null, 'Transportadora ', sel('Transportadora', L.tr, [['', 'Todas']].concat(((L.dados && L.dados.transportadoras) || []).map((a) => [a, a])), (v) => { L.tr = v; desenhar(); })),
+      h('label', { class: 'lote-chk' }, h('input', { type: 'checkbox', checked: L.iniciados, onchange: (e) => { L.iniciados = e.target.checked; desenhar(); } }), ' mostrar os que já foram iniciados aqui'),
+      h('button', { class: 'ped-btn sec', onclick: () => carregarLote() }, 'Atualizar'));
+    const linhas = vis.map((p) => h('tr', { class: L.sel.has(p.pedido) ? 'sel' : '' },
+      h('td', null, h('input', { type: 'checkbox', class: 'tique-peq', checked: L.sel.has(p.pedido), 'aria-label': 'Selecionar o pedido ' + p.codigoBarras, onchange: (e) => { if (e.target.checked) L.sel.add(p.pedido); else L.sel.delete(p.pedido); desenhar(); } })),
+      h('td', { class: 'n' }, p.codigoBarras), h('td', null, p.cliente || '—'), h('td', null, p.transportadora || '—'), h('td', null, p.armazem || '—'), h('td', null, p.liberadoEm ? fmtHora(p.liberadoEm) : '—'),
+      h('td', { class: 'n' }, p.linhas + ' / ' + p.pecas), h('td', null, p.separadoNaAba ? 'Separado aqui' : p.emSeparacao ? 'Em separação aqui' : '')));
+    const corpo = h('div', { class: 'ped-cartao' },
+      h('div', { class: 'lote-topo' }, h('button', { class: 'ped-btn sec', onclick: () => { est.tela = ''; desenhar(); } }, '← Voltar'), h('h2', null, 'Imprimir vários romaneios'), h('span', { class: 'esp' })),
+      h('p', { class: 'ped-dica' }, 'Pedidos que o SC9 ainda mostra sem separador, sem conferência e sem nota fiscal. Marque os que quer e imprima todos de uma vez, já com os endereços.'),
+      filtros,
+      L.erro ? h('div', { class: 'ped-erro', role: 'alert' }, L.erro) : null,
+      L.carregando ? h('p', { class: 'ped-carregando' }, 'Buscando pedidos…') : L.dados ? h('p', { class: 'ped-dica' }, vis.length + ' pedido(s) na lista' + (L.dados.cortado ? ' (mostrando os ' + L.dados.pedidos.length + ' mais antigos)' : '') + '.') : null,
+      h('div', { class: 'lote-tab-rolagem' }, h('table', { class: 'lote-tab' }, h('thead', null, h('tr', null,
+        h('th', null, h('input', { type: 'checkbox', class: 'tique-peq', checked: todosMarcados, disabled: !vis.length, 'aria-label': 'Selecionar todos', onchange: (e) => { for (const p of vis) { if (e.target.checked) L.sel.add(p.pedido); else L.sel.delete(p.pedido); } desenhar(); } })),
+        ['Pedido', 'Cliente', 'Transportadora', 'Armazém', 'Liberado em', 'Itens / peças', ''].map((t) => h('th', null, t)))), h('tbody', null, linhas))),
+      h('div', { class: 'lote-rodape' }, h('span', { class: 'rom-prog' }, nSel + ' selecionado(s)' + (nSel > 80 ? ' — no máximo 80 por vez' : '')), h('span', { class: 'esp' }),
+        h('button', { class: 'ped-btn verde', disabled: !nSel || nSel > 80 || L.imprimindo, onclick: () => imprimirLote() }, L.imprimindo ? 'Preparando…' : '🖨 Imprimir ' + (nSel || '') + ' romaneio(s)')));
+    raiz.replaceChildren(dentroDoControle ? h('span') : topo(), h('div', { class: 'ped-pag' }, corpo));
   }
 
   /* ---------- ações ---------- */

@@ -134,6 +134,21 @@ test('administração: bloquear um nome derruba o acesso dele, desligar impede e
   assert.equal((await S.call('/api/separacao/pedido?numero=400001', undefined, { cookie: S.admin })).status, 200, 'o administrador continua vendo');
   await S.call('/api/separacao/admin', { acao: 'ligado', valor: true }, { cookie: S.admin });
 });
+test('impressão em lote: só administrador/Saída; lista só pedidos sem separador, conferência e NF; devolve os romaneios com endereços', async () => {
+  const sep = (await entrar('Maria Silva', '10.5.5.5')).cookie;
+  assert.equal((await S.call('/api/separacao/pendentes', undefined, { cookie: sep })).status, 403, 'separador de nome não lista pedidos');
+  assert.equal((await S.call('/api/separacao/lote', { pedidos: ['400001'] }, { cookie: sep })).status, 403);
+  assert.equal((await S.call('/api/separacao/pendentes')).status, 401);
+  const p = await S.call('/api/separacao/pendentes?dias=3', undefined, { cookie: S.admin }); assert.equal(p.status, 200, p.texto);
+  const nums = p.data.pedidos.map((x) => x.pedido).sort(); assert.deepEqual(nums, ['1234', '400001'], '400009 já tem separador no SC9 e fica de fora');
+  const tb = p.data.pedidos.find((x) => x.pedido === '1234'); assert.equal(tb.codigoBarras, '001234'); assert.equal(tb.armazem, 'Tambore'); assert.ok(p.data.armazens.includes('Cambuci') && p.data.armazens.includes('Tambore'));
+  const l = await S.call('/api/separacao/lote', { pedidos: ['001234', '400001', '400001', '999999'] }, { cookie: S.admin }); assert.equal(l.status, 200, l.texto);
+  assert.deepEqual(l.data.romaneios.map((r) => r.pedido).sort(), ['1234', '400001']); assert.equal(l.data.naoAchados, 1);
+  assert.ok(l.data.romaneios.find((r) => r.pedido === '1234').itens.every((i) => 'endereco' in i));
+  assert.equal((await S.call('/api/separacao/lote', { pedidos: [] }, { cookie: S.admin })).status, 400);
+  assert.equal((await S.call('/api/separacao/lote', { pedidos: Array.from({ length: 81 }, (_, i) => String(500000 + i)) }, { cookie: S.admin })).status, 400);
+  assert.equal((await S.call('/api/separacao/pendentes?dias=3', undefined, { cookie: sep })).status, 403);
+});
 test('a página do romaneio sai com CSP restrito e pode ser embutida no Control (mesma origem)', async () => {
   const r = await fetch(S.url + '/pedido.html'); assert.equal(r.status, 200); const csp = r.headers.get('content-security-policy');
   assert.match(csp, /script-src 'self'/); assert.match(csp, /frame-ancestors 'self'/); assert.doesNotMatch(csp, /unsafe-eval/);
