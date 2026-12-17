@@ -149,6 +149,19 @@ test('impressão em lote: só administrador/Saída; lista só pedidos sem separa
   assert.equal((await S.call('/api/separacao/lote', { pedidos: Array.from({ length: 81 }, (_, i) => String(500000 + i)) }, { cookie: S.admin })).status, 400);
   assert.equal((await S.call('/api/separacao/pendentes?dias=3', undefined, { cookie: sep })).status, 403);
 });
+test('cobertura: cruza os itens do SC9 carregado com a base de endereços (lote, só produto, sem endereço)', async () => {
+  const sep = (await entrar('Maria Silva', '10.6.6.6')).cookie;
+  assert.equal((await S.call('/api/separacao/cobertura', undefined, { cookie: sep })).status, 403);
+  // base: só o lote T1 do Tambore tem endereço (mais o produto OSS300 do teste anterior)
+  await S.call('/api/separacao/enderecos', { modo: 'substituir', linhas: [{ lote: 'T1', endereco: 'X-1', local: '03' }, { produto: 'OSS300', endereco: 'P-9', local: '03' }] }, { cookie: S.admin });
+  const c = await S.call('/api/separacao/cobertura?dias=30', undefined, { cookie: S.admin }); assert.equal(c.status, 200, c.texto);
+  assert.equal(c.data.baseSubida, true); assert.equal(c.data.lotesNaBase, 1);
+  assert.equal(c.data.total.itens, 5); assert.equal(c.data.total.porLote, 1, 'OSS100 lote T1'); assert.equal(c.data.total.porProduto, 1, 'OSS300 sem lote cai no produto'); assert.equal(c.data.total.semEndereco, 3);
+  assert.equal(c.data.porArmazem.Tambore.itens, 2); assert.equal(c.data.porArmazem.Cambuci.semEndereco, 3);
+  assert.ok(c.data.faltam.some((f) => f.lote === 'L1' && f.produto === 'OSS100' && f.pedidos === 2), 'o mesmo lote/produto em 2 pedidos conta 2'); assert.equal(c.data.soProduto.length, 1);
+  const p = await S.call('/api/separacao/cobertura?dias=30&pendentes=1', undefined, { cookie: S.admin }); assert.equal(p.data.total.pedidos, 2, 'sem o pedido que já tem separador no SC9');
+  await S.call('/api/separacao/enderecos', { modo: 'substituir', linhas: [{ lote: 'L1', endereco: 'A-1', local: '01' }] }, { cookie: S.admin }); // deixa a base como estava para os próximos testes
+});
 test('a página do romaneio sai com CSP restrito e pode ser embutida no Control (mesma origem)', async () => {
   const r = await fetch(S.url + '/pedido.html'); assert.equal(r.status, 200); const csp = r.headers.get('content-security-policy');
   assert.match(csp, /script-src 'self'/); assert.match(csp, /frame-ancestors 'self'/); assert.doesNotMatch(csp, /unsafe-eval/);
