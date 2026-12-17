@@ -149,3 +149,4 @@ body.ped { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, san
   .rom-ass-imp { display: flex; gap: 40px; padding: 18px 18px 6px; width: 100%; }
   .rom-ass-imp div { flex: 1; border-top: 1.5px solid #000; padding-top: 4px; font-size: 12px; }
 }
+.ped-sel { width: auto; font-size: 15px; padding: 6px 10px; }
