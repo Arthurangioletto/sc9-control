@@ -65,6 +65,7 @@
     const pag = h('div', { class: 'ped-pag' }, cartaoBusca, est.rom ? romaneio(est.rom) : null, est.sessao && est.sessao.admin ? painelAdmin() : null);
     raiz.replaceChildren(dentroDoControle ? h('span') : topo(), pag);
     if (!est.rom) campo.focus();
+    if (est.erro && est.rom) window.scrollTo(0, 0); // erro fica no topo: leva a tela até ele
   }
 
   /* ---------- romaneio ---------- */
@@ -122,6 +123,8 @@
     try { const u = new URL(location.href); u.searchParams.set('p', est.rom.pedido); history.replaceState(null, '', u); } catch { /* sem histórico: segue */ }
     desenhar();
     window.scrollTo(0, 0);
+    // computador com leitor: o próximo bipe cai no campo (no celular não, para não abrir o teclado)
+    if (window.matchMedia && window.matchMedia('(pointer: fine)').matches) { const c = document.getElementById('numero'); if (c) { c.focus({ preventScroll: true }); c.select(); } }
   }
   async function iniciarSeparacao(pedido, nome, assumir) {
     est.erro = ''; est.aviso = '';
@@ -145,6 +148,7 @@
     est.rom.execucao = r.dados.execucao; est.erro = ''; est.aviso = ''; desenhar(); window.scrollTo(0, 0);
   }
   async function reabrir(pedido) {
+    if (!window.confirm('Reabrir a separação? Os tiques continuam, mas ela volta a ficar em andamento.')) return;
     const r = await api('/api/separacao/reabrir', { corpo: { pedido } });
     if (!r.ok) { est.erro = r.erro; return desenhar(); }
     est.rom.execucao = r.dados.execucao; desenhar();

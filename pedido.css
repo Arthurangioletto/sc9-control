@@ -27,7 +27,7 @@ body.ped { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, san
 .ped-aviso { background: var(--avbg); color: var(--av); border: 1px solid #f1d4a2; padding: 10px 14px; border-radius: 10px; margin-top: 10px; font-weight: 600; }
 
 /* ---------- o romaneio ---------- */
-.rom { background: #fff; border: 1.5px solid #9aa7bd; border-radius: 12px; overflow: hidden; }
+.rom { background: #fff; border: 1.5px solid #9aa7bd; border-radius: 12px; overflow: clip; }
 .rom-cab { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding: 14px 18px 10px; border-bottom: 3px solid var(--az); }
 .rom-titulo { font-size: 12px; letter-spacing: 1.6px; text-transform: uppercase; color: var(--mut); font-weight: 700; }
 .rom-num { font-size: 42px; line-height: 1.05; font-weight: 800; color: var(--az); letter-spacing: .5px; margin-top: 2px; }
@@ -67,8 +67,8 @@ body.ped { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, san
 .item .qtd b { display: inline-block; min-width: 76px; padding: 6px 10px; font-size: 32px; line-height: 1.1; font-weight: 900; border: 3px solid var(--tx); border-radius: 10px; background: #fff; }
 .item.feito .qtd b { border-color: var(--ok); color: var(--ok); }
 .item .lote { font-size: 13px; color: var(--mut); word-break: break-all; }
-.item .end { font-size: 13px; color: #334155; text-align: right; word-break: break-word; }
-.item .end.vazio { color: #9aa5b6; }
+.item .end { font-size: 16px; font-weight: 700; color: #1e293b; text-align: right; word-break: break-word; }
+.item .end.vazio { color: #9aa5b6; font-size: 13px; font-weight: 500; }
 .item .rot-m { display: none; }
 .rom-rodape { padding: 14px 18px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; border-top: 2px solid var(--lin); background: #f7f9fd; }
 .rom-rodape .esp { flex: 1; }
@@ -82,7 +82,7 @@ body.ped { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, san
 .ped-ok { color: var(--ok); font-weight: 700; }
 
 /* ---------- celular ---------- */
-@media (max-width: 720px) {
+@media screen and (max-width: 900px) {
   .ped-topo h1 { font-size: 15px; }
   .ped-topo .ped-quem { display: none; }
   .ped-pag { padding: 10px 8px 70px; }
@@ -97,16 +97,18 @@ body.ped { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, san
   .rom-assina .ped-campo { width: 100%; }
   .rom-prog { margin-left: 0; width: 100%; }
   .rom-th { display: none; }
-  .item { grid-template-columns: 52px 1fr auto; grid-template-areas: "tq prod qtd" "tq desc qtd" "tq meta qtd"; gap: 2px 10px; padding: 12px; }
+  .item { grid-template-columns: 52px 1fr auto; grid-template-areas: "tq prod qtd" "tq desc qtd" "tq lote qtd" "tq end qtd"; gap: 2px 10px; padding: 12px; }
   .item .tq { grid-area: tq; align-self: start; padding-top: 4px; }
   .item .prod { grid-area: prod; font-size: 20px; }
   .item .desc { grid-area: desc; font-size: 16px; }
   .item .qtd { grid-area: qtd; align-self: center; }
   .item .qtd b { font-size: 30px; min-width: 64px; }
-  .item .lote, .item .end { grid-area: meta; text-align: left; font-size: 13px; }
-  .item .lote:not(:empty) { margin-right: 8px; }
-  .item .meta { grid-area: meta; display: flex; flex-wrap: wrap; gap: 2px 12px; }
-  .rom-rodape { position: sticky; bottom: 0; }
+  .item .lote { grid-area: lote; font-size: 13px; }
+  .item .lote:empty { display: none; }
+  .item .end { grid-area: end; text-align: left; font-size: 17px; }
+  .item .tique { width: 48px; height: 48px; }
+  .ped-topo .ped-btn { min-height: 44px; }
+  .rom-rodape { position: sticky; bottom: 0; z-index: 4; box-shadow: 0 -4px 10px rgba(15,23,42,.12); }
   .rom-rodape .ped-btn { flex: 1 1 45%; }
 }
 
@@ -123,15 +125,27 @@ body.ped { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, san
   .rom-prio { background: #fff !important; color: #000 !important; border: 2px solid #000; }
   .rom-aviso-sc9, .rom-assina { background: #fff !important; }
   .rom-th { background: #e5e5e5 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; color: #000; }
-  .item { break-inside: avoid; min-height: 0; padding-top: 7px; padding-bottom: 7px; border-top: 1px solid #888; }
+  .rom-th, .item { grid-template-columns: 30px 92px 1fr 62px 62px 92px; gap: 0 8px; padding: 5px 10px; }
+  .rom-th { display: grid; }
+  .item { break-inside: avoid; min-height: 0; border-top: 1px solid #888; }
   .item.feito { background: #fff; }
   .item.feito .prod, .item.feito .desc { text-decoration: none; color: #000; }
-  .item .tique { width: 28px; height: 28px; border: 2.5px solid #000; border-radius: 3px; }
+  .item .tique, .item .tique:disabled { width: 24px; height: 24px; border: 2.5px solid #000; border-radius: 3px; opacity: 1; }
   .item .tique:checked { background: #fff; border-color: #000; }
-  .item .tique:checked::after { color: #000; font-size: 22px; }
-  .item .qtd b { border: 2.5px solid #000 !important; color: #000 !important; }
-  .item .end { color: #000; }
-  .rom-rodape { background: #fff; border-top: 2px solid #000; }
+  .item .tique:checked::after { color: #000; font-size: 20px; }
+  .item .prod { font-size: 15px; }
+  .item .desc { font-size: 12.5px; line-height: 1.2; }
+  .item .qtd b { border: 2.5px solid #000 !important; color: #000 !important; font-size: 24px; min-width: 52px; padding: 2px 6px; }
+  .item .lote { font-size: 11px; color: #000; }
+  .item .end { color: #000; font-size: 14px; font-weight: 800; }
+  .item .end.vazio { font-size: 0; }
+  .item .end.vazio::after { content: "—"; font-size: 14px; color: #000; }
+  .rom-assina .ped-campo, .rom-assina .hora { display: none !important; }
+  .rom-prog { color: #000 !important; }
+  .rom-th { display: grid; }
+  .rom-itens { display: block; }
+  .rom-rodape { display: none !important; }
+  .rom-ass-imp { padding-bottom: 10px; }
   .rom-ass-imp { display: flex; gap: 40px; padding: 18px 18px 6px; width: 100%; }
   .rom-ass-imp div { flex: 1; border-top: 1.5px solid #000; padding-top: 4px; font-size: 12px; }
 }
