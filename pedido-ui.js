@@ -87,7 +87,7 @@
         const tique = h('input', { class: 'tique', type: 'checkbox', checked: feito, disabled: !comecou || concluido, 'aria-label': 'Separado: ' + i.produto, onchange: (e) => marcar(r, i, e.target) });
         return h('li', { class: 'item' + (feito ? ' feito' : ''), 'data-chave': i.chave },
           h('span', { class: 'tq' }, tique), h('span', { class: 'prod' }, i.produto), h('span', { class: 'desc' + (i.descricao ? '' : ' vazia') }, i.descricao || 'sem descrição cadastrada'),
-          h('span', { class: 'qtd' }, h('b', null, String(i.qt))), h('span', { class: 'lote' }, i.lote ? 'Lote ' + i.lote : ''), h('span', { class: 'end' + (i.endereco ? '' : ' vazio') }, i.endereco || (r.enderecosEm ? 'sem endereço' : '')));
+          h('span', { class: 'qtd' }, h('b', null, String(i.qt))), h('span', { class: 'lote' }, i.lote ? 'Lote ' + i.lote : ''), h('span', { class: 'end' + (i.endereco ? '' : ' vazio'), title: i.enderecoPor === 'produto' ? 'Este lote não está na planilha: endereço(s) do produto' : '' }, i.endereco || (r.enderecosEm ? 'sem endereço' : ''), i.enderecoPor === 'produto' ? h('small', { class: 'end-prod' }, ' (produto)') : null));
       }));
     const faltam = total - feitos;
     return h('article', { class: 'rom' },
@@ -155,7 +155,7 @@
   }
 
   /* ---------- administrador: liga/desliga, nomes e planilha de endereços ---------- */
-  const ALIAS = { lote: ['LOTE', 'NUM LOTE', 'NUMERO DO LOTE', 'LOTECTL', 'B8_LOTECTL', 'BF_LOTECTL'], produto: ['PRODUTO', 'COD', 'CODIGO', 'COD PRODUTO', 'COD. PRODUTO', 'BF_PRODUTO', 'BE_PRODUTO', 'B1_COD', 'ITEM'], endereco: ['ENDERECO', 'LOCALIZACAO', 'LOCALIZ', 'BF_LOCALIZ', 'BE_LOCALIZ', 'ENDERECO ESTOQUE', 'END'], local: ['ARMAZEM', 'ALMOXARIFADO', 'BF_LOCAL', 'BE_LOCAL', 'FILIAL'] };
+  const ALIAS = { qt: ['QUANT', 'QUANTIDADE', 'QTD', 'SALDO', 'SALDO LOTE'], lote: ['LOTE', 'NUM LOTE', 'NUMERO DO LOTE', 'LOTECTL', 'B8_LOTECTL', 'BF_LOTECTL'], produto: ['PRODUTO', 'COD', 'CODIGO', 'COD PRODUTO', 'COD. PRODUTO', 'BF_PRODUTO', 'BE_PRODUTO', 'B1_COD', 'ITEM'], endereco: ['ENDERECO', 'LOCALIZACAO', 'LOCALIZ', 'BF_LOCALIZ', 'BE_LOCALIZ', 'ENDERECO ESTOQUE', 'END'], local: ['ARMAZEM', 'ALMOXARIFADO', 'BF_LOCAL', 'BE_LOCAL', 'FILIAL'] };
   const norm = (s) => String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toUpperCase();
   function mapearColunas(linhas) {
     for (let i = 0; i < Math.min(linhas.length, 8); i++) {
@@ -186,7 +186,7 @@
       const m = mapearColunas(linhas);
       if (!m) { saida.replaceChildren(h('div', { class: 'ped-erro' }, 'Não achei as colunas Lote (ou Produto) e Endereço/Local na primeira linha. Confira os títulos (ex.: Lote, Produto, Local).')); return; }
       const arm = opcoes.arm;
-      const dados = linhas.slice(m.de).map((l) => ({ lote: m.col.lote !== undefined ? l[m.col.lote] : '', produto: m.col.produto !== undefined ? l[m.col.produto] : '', endereco: l[m.col.endereco], local: (m.col.local !== undefined && l[m.col.local]) || arm })).filter((x) => (x.lote || x.produto) && x.endereco);
+      const dados = linhas.slice(m.de).map((l) => ({ lote: m.col.lote !== undefined ? l[m.col.lote] : '', produto: m.col.produto !== undefined ? l[m.col.produto] : '', endereco: l[m.col.endereco], qt: m.col.qt !== undefined ? l[m.col.qt] : '', local: (m.col.local !== undefined && l[m.col.local]) || arm })).filter((x) => (x.lote || x.produto) && x.endereco);
       if (!dados.length) { saida.replaceChildren(h('div', { class: 'ped-erro' }, 'Nenhuma linha com lote/produto e endereço.')); return; }
       let aceitas = 0, ignoradas = 0, produtos = 0, lotes = 0;
       for (let i = 0; i < dados.length; i += 5000) {
@@ -217,7 +217,7 @@
               h('td', null, h('button', { class: 'ped-btn sec peq', onclick: async () => { await api('/api/separacao/admin', { corpo: { acao: l.ativo ? 'revogar' : 'liberar', id: l.id } }); carregarAdmin(); } }, l.ativo ? 'Bloquear' : 'Liberar')))))) : h('div', { class: 'ped-dica' }, 'Ninguém entrou ainda.')),
         h('div', { class: 'grupo' }, h('h3', null, 'Endereços dos produtos'),
           h('div', { class: 'ped-dica' }, (a.enderecos.produtos || a.enderecos.lotes) ? (a.enderecos.lotes || 0) + ' lotes e ' + (a.enderecos.produtos || 0) + ' produtos com endereço (atualizado em ' + fmtHora(a.enderecos.atualizadoEm) + ').' : 'Nenhuma planilha enviada ainda.'),
-          h('div', { class: 'ped-dica' }, 'Envie a planilha (Excel ou CSV). Se tiver a coluna Lote, o endereço é procurado pelo LOTE (a coluna Local é o endereço) e só se o lote não estiver na planilha usa o endereço do produto. Sem coluna de lote, usa Produto e Endereco. Escolha o armazém abaixo antes de enviar.'),
+          h('div', { class: 'ped-dica' }, 'Envie a planilha (Excel ou CSV). Se tiver a coluna Lote, o endereço é procurado pelo LOTE (a coluna Local é o endereço); se o lote não estiver na planilha, usa o endereço do produto com mais saldo (Quant). Escolha o armazém abaixo antes de enviar.'),
           h('div', { class: 'linha' }, h('label', null, 'Armazém: '), selArm), h('div', { class: 'linha' }, h('label', null, 'Ao enviar: '), selModo), arq, saida)]);
   }
 
