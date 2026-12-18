@@ -146,7 +146,7 @@
           h('tr', { class: 'rl-ass' }, h('td', { colspan: 8 }, h('div', { class: 'rl-ass-linhas' }, h('div', null, 'Separador'), h('div', null, 'Conferente'), h('div', null, 'Data / hora')))))));
   }
 
-  async function abrirLote() { est.tela = 'lote'; est.erro = ''; est.lote = est.lote || { dados: null, sel: new Set(), dias: 3, arm: '', tr: '', iniciados: true, ordem: 'numero', tOrdem: [], carregando: false, imprimindo: false, erro: '' }; desenhar(); carregarLote(); }
+  async function abrirLote() { est.tela = 'lote'; est.erro = ''; est.lote = est.lote || { dados: null, sel: new Set(), dias: 3, arm: '', tr: '', iniciados: false, ordem: 'numero', tOrdem: [], carregando: false, imprimindo: false, erro: '' }; desenhar(); carregarLote(); }
   async function carregarLote() {
     const L = est.lote; L.carregando = true; L.erro = ''; desenhar();
     const r = await api('/api/separacao/pendentes?dias=' + L.dias);
@@ -161,6 +161,8 @@
   const numDoPedido = (p) => Number(String(p.pedido).replace(/\D/g, '')) || 0;
   function ordenarLote(lista) {
     const L = est.lote, rank = (p) => { if (L.ordem !== 'transportadora') return 0; const k = L.tOrdem.indexOf(p.transportadora); return k < 0 ? 9999 : k; };
+    const liber = (p) => Date.parse(p.liberadoEm) || 0;
+    if (L.ordem === 'liberacao') return lista.slice().sort((a, b) => liber(a) - liber(b) || numDoPedido(a) - numDoPedido(b));
     return lista.slice().sort((a, b) => rank(a) - rank(b) || (L.ordem === 'transportadora' && rank(a) === 9999 ? String(a.transportadora).localeCompare(String(b.transportadora), 'pt-BR', { numeric: true }) : 0) || numDoPedido(a) - numDoPedido(b));
   }
   const visiveisLote = () => { const L = est.lote; return ordenarLote(((L.dados && L.dados.pedidos) || []).filter((p) => (!L.arm || p.armazem === L.arm) && (!L.tr || p.transportadora === L.tr) && (L.iniciados || !p.emSeparacao))); };
@@ -192,12 +194,12 @@
       h('label', null, 'Liberados nos últimos ', sel('Dias', String(L.dias), [['1', '1 dia'], ['2', '2 dias'], ['3', '3 dias'], ['7', '7 dias'], ['15', '15 dias'], ['30', '30 dias']], (v) => { L.dias = Number(v); carregarLote(); })),
       h('label', null, 'Armazém ', sel('Armazém', L.arm, [['', 'Todos']].concat(((L.dados && L.dados.armazens) || []).map((a) => [a, a])), (v) => { L.arm = v; desenhar(); })),
       h('label', null, 'Só a transportadora ', sel('Transportadora', L.tr, [['', 'Todas']].concat(((L.dados && L.dados.transportadoras) || []).map((a) => [a, a])), (v) => { L.tr = v; desenhar(); })),
-      h('label', { class: 'lote-chk' }, h('input', { type: 'checkbox', checked: L.iniciados, onchange: (e) => { L.iniciados = e.target.checked; desenhar(); } }), ' mostrar os que já foram iniciados aqui'),
+      h('label', { class: 'lote-chk' }, h('input', { type: 'checkbox', checked: L.iniciados, onchange: (e) => { L.iniciados = e.target.checked; desenhar(); } }), ' incluir os que já foram iniciados aqui (desmarcado = só sem separação)'),
       h('button', { class: 'ped-btn sec', onclick: () => carregarLote() }, 'Atualizar'));
     const transps = ((L.dados && L.dados.transportadoras) || []);
     const ordem = h('div', { class: 'lote-ordem' },
       h('div', { class: 'lote-ordem-linha' }, h('strong', null, 'Ordem de impressão: '),
-        sel('Ordem', L.ordem, [['numero', 'Sequencial pelo número do pedido'], ['transportadora', 'Por transportadora (eu escolho a ordem)']], (v) => { L.ordem = v; desenhar(); })),
+        sel('Ordem', L.ordem, [['numero', 'Sequencial pelo número do pedido'], ['liberacao', 'Por data de liberação (mais antigos primeiro)'], ['transportadora', 'Por transportadora (eu escolho a ordem)']], (v) => { L.ordem = v; desenhar(); })),
       L.ordem === 'transportadora' ? h('div', null,
         h('p', { class: 'ped-dica' }, 'Toque nas transportadoras na ordem em que quer imprimir (1º, 2º, 3º…). Dentro de cada uma os pedidos saem em sequência. As que você não marcar saem no fim.'),
         h('div', { class: 'lote-chips' }, transps.map((t) => { const k = L.tOrdem.indexOf(t); return h('button', { class: 'lote-chip' + (k >= 0 ? ' on' : ''), onclick: () => { if (k >= 0) L.tOrdem.splice(k, 1); else L.tOrdem.push(t); desenhar(); } }, k >= 0 ? h('b', null, String(k + 1)) : null, ' ' + (t || 'sem transportadora') + ' (' + ((L.dados.pedidos || []).filter((p) => p.transportadora === t).length) + ')'); })),
