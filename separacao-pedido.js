@@ -45,12 +45,13 @@ function montarMapaEnderecos(linhas, base) {
     const lista = mapa[chave] || (mapa[chave] = []), ja = lista.find((x) => x.e === e && x.l === l);
     if (ja) { if (q) ja.q = (Number(ja.q) || 0) + q; } else if (lista.length < MAX_END_POR_CHAVE) lista.push(q ? { l, e, q } : { l, e });
   };
+  const limpos = new Set(); // local fixo reenviado: troca o anterior do mesmo lote/armazém (não acumula caixas velhas)
   for (const r of Array.isArray(linhas) ? linhas : []) {
     const lote = codigoLote(r && r.lote), produto = codigoProduto(r && r.produto), e = limparNome(r && r.endereco).slice(0, 40), l = semAcento(limparNome(r && r.local)).slice(0, 20);
     const q = Math.max(0, Math.min(1e9, Number(String(r && r.qt != null ? r.qt : '').replace(',', '.')) || 0));
     const padrao = !!(r && r.padrao === true); // endereço de reserva do lote (ex.: retorno da Sterigenics = Sala M): só vale se o lote não tiver endereço próprio
     if ((!lote && !produto) || (produto && produto.length > 40) || !e || (padrao && !lote)) { ignoradas++; continue; }
-    if (padrao) { por('D:' + lote, l, e, 0); aceitas++; continue; }
+    if (padrao) { const ch = 'D:' + lote, marca = ch + '|' + l; if (!limpos.has(marca)) { limpos.add(marca); if (mapa[ch]) { mapa[ch] = mapa[ch].filter((x) => x.l !== l); if (!mapa[ch].length) delete mapa[ch]; } } por(ch, l, e, 0); aceitas++; continue; }
     if (lote) por('L:' + lote, l, e, q);
     if (produto) por(produto, l, e, q);
     aceitas++;
