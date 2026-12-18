@@ -167,8 +167,8 @@
   }
   const visiveisLote = () => { const L = est.lote; return ordenarLote(((L.dados && L.dados.pedidos) || []).filter((p) => (!L.arm || p.armazem === L.arm) && (!L.tr || p.transportadora === L.tr) && (L.iniciados || !p.emSeparacao))); };
   async function imprimirLote(todos) {
-    const L = est.lote, vis = visiveisLote(); if (todos) for (const p of vis) L.sel.add(p.pedido);
-    const nums = vis.filter((p) => L.sel.has(p.pedido)).map((p) => p.pedido); if (!nums.length) return;
+    const L = est.lote, vis = visiveisLote(); if (todos) for (const p of vis) if (!p.impresso) L.sel.add(p.pedido); // "imprimir todos" só pega os que ainda não foram impressos
+    const nums = vis.filter((p) => (todos ? !p.impresso : true) && L.sel.has(p.pedido)).map((p) => p.pedido); if (!nums.length) return;
     L.imprimindo = true; L.erro = ''; desenhar();
     const achados = new Map(); let faltou = 0;
     for (let i = 0; i < nums.length; i += 100) { // pedaços de 100 para não pesar; a ordem escolhida é mantida
@@ -176,7 +176,8 @@
       if (!r.ok) { L.imprimindo = false; L.erro = r.erro; return desenhar(); }
       for (const x of r.dados.romaneios) achados.set(x.pedido, x); faltou += r.dados.naoAchados || 0;
     }
-    L.imprimindo = false;
+    L.imprimindo = false; for (const n of nums) L.sel.delete(n);
+    const agora = new Date().toISOString(), quemImp = (est.sessao && est.sessao.nome) || ''; for (const p of ((L.dados && L.dados.pedidos) || [])) if (nums.includes(p.pedido)) p.impresso = { em: agora, por: quemImp }; // o servidor já registrou: a lista passa a mostrá-los em "já impressos"
     const romaneios = nums.map((n) => achados.get(n)).filter(Boolean);
     const quando = agoraBR(), alvo = document.getElementById('lote-impressao') || document.body.appendChild(h('div', { id: 'lote-impressao' }));
     alvo.replaceChildren(...romaneios.map((x) => romaneioLote(x, quando)));
@@ -188,7 +189,7 @@
     setTimeout(() => window.print(), 150);
   }
   function desenharLote() {
-    const L = est.lote, vis = visiveisLote(), todosMarcados = vis.length > 0 && vis.every((p) => L.sel.has(p.pedido)), nSel = vis.filter((p) => L.sel.has(p.pedido)).length;
+    const L = est.lote, vis = visiveisLote();
     const sel = (rot, valor, opcoes, aoMudar) => { const e = h('select', { class: 'ped-campo ped-sel', 'aria-label': rot }, opcoes.map((o) => h('option', { value: o[0] }, o[1]))); e.value = valor; e.addEventListener('change', () => aoMudar(e.value)); return e; };
     const filtros = h('div', { class: 'lote-filtros' },
       h('label', null, 'Liberados nos últimos ', sel('Dias', String(L.dias), [['1', '1 dia'], ['2', '2 dias'], ['3', '3 dias'], ['7', '7 dias'], ['15', '15 dias'], ['30', '30 dias']], (v) => { L.dias = Number(v); carregarLote(); })),
@@ -205,22 +206,43 @@
         h('div', { class: 'lote-chips' }, transps.map((t) => { const k = L.tOrdem.indexOf(t); return h('button', { class: 'lote-chip' + (k >= 0 ? ' on' : ''), onclick: () => { if (k >= 0) L.tOrdem.splice(k, 1); else L.tOrdem.push(t); desenhar(); } }, k >= 0 ? h('b', null, String(k + 1)) : null, ' ' + (t || 'sem transportadora') + ' (' + ((L.dados.pedidos || []).filter((p) => p.transportadora === t).length) + ')'); })),
         h('div', { class: 'lote-chips' }, h('button', { class: 'ped-btn sec', onclick: () => { L.tOrdem = []; desenhar(); } }, 'Limpar ordem'),
           h('button', { class: 'ped-btn sec', disabled: !L.tOrdem.length, onclick: () => { for (const p of (L.dados.pedidos || [])) { if (L.tOrdem.includes(p.transportadora)) L.sel.add(p.pedido); else L.sel.delete(p.pedido); } desenhar(); } }, 'Selecionar só as escolhidas'))) : null);
-    const linhas = vis.map((p, k) => h('tr', { class: L.sel.has(p.pedido) ? 'sel' : '' },
-      h('td', null, h('input', { type: 'checkbox', class: 'tique-peq', checked: L.sel.has(p.pedido), 'aria-label': 'Selecionar o pedido ' + p.codigoBarras, onchange: (e) => { if (e.target.checked) L.sel.add(p.pedido); else L.sel.delete(p.pedido); desenhar(); } })),
-      h('td', { class: 'n' }, String(k + 1)), h('td', { class: 'n' }, p.codigoBarras), h('td', null, p.cliente || '—'), h('td', null, p.transportadora || '—'), h('td', null, p.armazem || '—'), h('td', null, p.liberadoEm ? fmtHora(p.liberadoEm) : '—'),
-      h('td', { class: 'n' }, p.linhas + ' / ' + p.pecas), h('td', null, p.separadoNaAba ? 'Separado aqui' : p.emSeparacao ? 'Em separação aqui' : '')));
+    const naoImp = vis.filter((p) => !p.impresso), jaImp = vis.filter((p) => p.impresso), nSelNao = naoImp.filter((p) => L.sel.has(p.pedido)).length, nSelJa = jaImp.filter((p) => L.sel.has(p.pedido)).length;
+    const tabela = (lista, rotuloExtra) => {
+      const todos = lista.length > 0 && lista.every((p) => L.sel.has(p.pedido));
+      const linhas = lista.map((p, k) => h('tr', { class: L.sel.has(p.pedido) ? 'sel' : '' },
+        h('td', null, h('input', { type: 'checkbox', class: 'tique-peq', checked: L.sel.has(p.pedido), 'aria-label': 'Selecionar o pedido ' + p.codigoBarras, onchange: (e) => { if (e.target.checked) L.sel.add(p.pedido); else L.sel.delete(p.pedido); desenhar(); } })),
+        h('td', { class: 'n' }, String(k + 1)), h('td', { class: 'n' }, p.codigoBarras), h('td', null, p.cliente || '—'), h('td', null, p.transportadora || '—'), h('td', null, p.armazem || '—'), h('td', null, p.liberadoEm ? fmtHora(p.liberadoEm) : '—'),
+        h('td', { class: 'n' }, p.linhas + ' / ' + p.pecas), h('td', null, rotuloExtra ? rotuloExtra(p) : (p.separadoNaAba ? 'Separado aqui' : p.emSeparacao ? 'Em separação aqui' : ''))));
+      return h('div', { class: 'lote-tab-rolagem' }, h('table', { class: 'lote-tab' }, h('thead', null, h('tr', null,
+        h('th', null, h('input', { type: 'checkbox', class: 'tique-peq', checked: todos, disabled: !lista.length, 'aria-label': 'Selecionar todos da lista', onchange: (e) => { for (const p of lista) { if (e.target.checked) L.sel.add(p.pedido); else L.sel.delete(p.pedido); } desenhar(); } })),
+        ['Ordem', 'Pedido', 'Cliente', 'Transportadora', 'Armazém', 'Liberado em', 'Itens / peças', rotuloExtra ? 'Impresso' : ''].map((t) => h('th', null, t)))), h('tbody', null, linhas)));
+    };
+    async function desmarcarImpressos() {
+      const nums = jaImp.filter((p) => L.sel.has(p.pedido)).map((p) => p.pedido); if (!nums.length) return;
+      const r = await api('/api/separacao/impressos', { corpo: { pedidos: nums } });
+      if (!r.ok) { L.erro = r.erro; return desenhar(); }
+      for (const p of ((L.dados && L.dados.pedidos) || [])) if (nums.includes(p.pedido)) p.impresso = null; desenhar();
+    }
+    const secNao = h('div', { class: 'lote-sec' },
+      h('div', { class: 'lote-sec-topo' }, h('h3', null, 'Ainda não impressos (' + naoImp.length + ')'), h('span', { class: 'esp' }),
+        h('button', { class: 'ped-btn verde', disabled: !naoImp.length || L.imprimindo, onclick: () => imprimirLote(true) }, L.imprimindo ? 'Preparando…' : '🖨 Imprimir TODOS os não impressos (' + naoImp.length + ')')),
+      naoImp.length ? tabela(naoImp) : h('p', { class: 'ped-dica' }, 'Nada pendente: tudo o que está na lista já foi impresso.'),
+      h('div', { class: 'lote-rodape' }, h('span', { class: 'rom-prog' }, nSelNao + ' selecionado(s)'), h('span', { class: 'esp' }),
+        h('button', { class: 'ped-btn sec', disabled: !nSelNao || L.imprimindo, onclick: () => imprimirLote(false) }, '🖨 Imprimir só os ' + (nSelNao || '') + ' selecionado(s)')));
+    const secJa = h('div', { class: 'lote-sec ja' },
+      h('div', { class: 'lote-sec-topo' }, h('h3', null, 'Já impressos (' + jaImp.length + ')'), h('span', { class: 'esp' }),
+        h('button', { class: 'ped-btn sec', disabled: !nSelJa, onclick: () => desmarcarImpressos() }, 'Marcar como não impresso'),
+        h('button', { class: 'ped-btn', disabled: !nSelJa || L.imprimindo, onclick: () => imprimirLote(false) }, '🖨 Reimprimir ' + (nSelJa || '') + ' selecionado(s)')),
+      h('p', { class: 'ped-dica' }, 'Estes já saíram na impressora e não entram no "Imprimir TODOS". Para imprimir de novo, marque e use "Reimprimir".'),
+      jaImp.length ? tabela(jaImp, (p) => fmtHora(p.impresso.em) + (p.impresso.por ? ' · ' + p.impresso.por : '')) : null);
     const corpo = h('div', { class: 'ped-cartao' },
       h('div', { class: 'lote-topo' }, h('button', { class: 'ped-btn sec', onclick: () => { est.tela = ''; desenhar(); } }, '← Voltar'), h('h2', null, 'Imprimir vários romaneios'), h('span', { class: 'esp' }),
-        h('button', { class: 'ped-btn verde', disabled: !vis.length || L.imprimindo, onclick: () => imprimirLote(true) }, L.imprimindo ? 'Preparando…' : '🖨 Imprimir TODOS (' + vis.length + ')')),
-      h('p', { class: 'ped-dica' }, 'Pedidos que o SC9 ainda mostra sem separador, sem conferência e sem nota fiscal. Imprima todos de uma vez ou marque só os que quer. A lista abaixo já está na ordem em que vão sair.'),
+        h('button', { class: 'ped-btn verde', disabled: !naoImp.length || L.imprimindo, onclick: () => imprimirLote(true) }, L.imprimindo ? 'Preparando…' : '🖨 Imprimir TODOS os não impressos (' + naoImp.length + ')')),
+      h('p', { class: 'ped-dica' }, 'Pedidos que o SC9 ainda mostra sem separador, sem conferência e sem nota fiscal. Imprima todos de uma vez ou marque só os que quer. Os que já foram impressos ficam separados, na lista "Já impressos", e não entram no "Imprimir TODOS". As listas já estão na ordem em que vão sair.'),
       filtros, ordem,
       L.erro ? h('div', { class: 'ped-erro', role: 'alert' }, L.erro) : null,
       L.carregando ? h('p', { class: 'ped-carregando' }, 'Buscando pedidos…') : L.dados ? h('p', { class: 'ped-dica' }, vis.length + ' pedido(s) na lista' + (L.dados.cortado ? ' (mostrando os ' + L.dados.pedidos.length + ' mais antigos)' : '') + '.') : null,
-      h('div', { class: 'lote-tab-rolagem' }, h('table', { class: 'lote-tab' }, h('thead', null, h('tr', null,
-        h('th', null, h('input', { type: 'checkbox', class: 'tique-peq', checked: todosMarcados, disabled: !vis.length, 'aria-label': 'Selecionar todos', onchange: (e) => { for (const p of vis) { if (e.target.checked) L.sel.add(p.pedido); else L.sel.delete(p.pedido); } desenhar(); } })),
-        ['Ordem', 'Pedido', 'Cliente', 'Transportadora', 'Armazém', 'Liberado em', 'Itens / peças', ''].map((t) => h('th', null, t)))), h('tbody', null, linhas))),
-      h('div', { class: 'lote-rodape' }, h('span', { class: 'rom-prog' }, nSel + ' selecionado(s)'), h('span', { class: 'esp' }),
-        h('button', { class: 'ped-btn verde', disabled: !nSel || L.imprimindo, onclick: () => imprimirLote(false) }, L.imprimindo ? 'Preparando…' : '🖨 Imprimir ' + (nSel || '') + ' selecionado(s)')));
+      secNao, secJa);
     raiz.replaceChildren(dentroDoControle ? h('span') : topo(), h('div', { class: 'ped-pag' }, corpo));
   }
 

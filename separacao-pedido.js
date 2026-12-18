@@ -11,9 +11,10 @@ const OBJ_CFG = 'separacao-config.json';
 const OBJ_LOGINS = 'separacao-logins.json';
 const OBJ_EXEC = 'separacao-execucao.json';
 const OBJ_END = 'separacao-enderecos.json';
+const OBJ_IMP = 'separacao-impressos.json', MAX_IMPRESSOS = 20000, DIAS_IMPRESSOS = 90;
 const COOKIE = 'sc9_sep';
 const TTL_S = 12 * 3600;
-const MAX_LOGINS = 300, MAX_EXEC = 3000, DIAS_EXEC = 20, MAX_END_LINHAS = 150000, MAX_END_POR_PRODUTO = 4, MAX_END_POR_CHAVE = 40, MAX_END_POR_LOTE = 8, MAX_LOTE_LISTA = 800, MAX_LOTE_IMPRESSAO = 150;
+const MAX_LOGINS = 300, MAX_EXEC = 3000, DIAS_EXEC = 20, MAX_END_LINHAS = 150000, MAX_END_POR_PRODUTO = 4, MAX_END_POR_CHAVE = 40, MAX_END_POR_LOTE = 8, MAX_LOTE_LISTA = 1500, MAX_LOTE_IMPRESSAO = 150;
 const MAX_ITENS_MARCAR = 400;
 
 const semAcento = (s) => String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
@@ -226,7 +227,7 @@ function criar(d) {
           if (!q.gestor) return erro(403, 'Só para quem tem acesso à Saída ou à Distribuição no Control.');
           if (d.limite('sep-pend|' + q.id + '|' + ip, 30, 600e3)) return erro(429, 'Muitas consultas seguidas. Espere um pouco.');
           const dias = Math.max(1, Math.min(60, Number(u.searchParams.get('dias')) || 3)), corte = Date.now() - dias * 864e5;
-          const indice = await d.indiceCarregar().catch(() => null), ex = (await d.objLoad(OBJ_EXEC).catch(() => null)) || {};
+          const indice = await d.indiceCarregar().catch(() => null), ex = (await d.objLoad(OBJ_EXEC).catch(() => null)) || {}, imp = ((await d.objLoad(OBJ_IMP, { fresh: true }).catch(() => null)) || {}).pedidos || {};
           const lista = [], arms = new Set(), trs = new Set();
           for (const num of Object.keys((indice && indice.pedidos) || {})) {
             const i = d.infoDoPedido(indice, num);
@@ -234,10 +235,17 @@ function criar(d) {
             const dt = Date.parse(i.liberadoEm || 0); if (!dt || dt < corte) continue;
             arms.add(i.armazem || ''); trs.add(i.transportadora || '');
             const e = ex.pedidos && ex.pedidos[num];
-            lista.push({ pedido: num, codigoBarras: String(num).padStart(6, '0'), cliente: i.cliente || '', armazem: i.armazem || '', transportadora: i.transportadora || '', liberadoEm: i.liberadoEm, linhas: i.linhas || (i.itens || []).length, pecas: i.pecas || 0, emSeparacao: Boolean(e && e.iniciadoEm && !e.concluidoEm), separadoNaAba: Boolean(e && e.concluidoEm) });
+            lista.push({ pedido: num, codigoBarras: String(num).padStart(6, '0'), cliente: i.cliente || '', armazem: i.armazem || '', transportadora: i.transportadora || '', liberadoEm: i.liberadoEm, linhas: i.linhas || (i.itens || []).length, pecas: i.pecas || 0, emSeparacao: Boolean(e && e.iniciadoEm && !e.concluidoEm), separadoNaAba: Boolean(e && e.concluidoEm), impresso: imp[num] ? { em: imp[num].em, por: imp[num].por } : null });
           }
           lista.sort((a, b) => Date.parse(a.liberadoEm) - Date.parse(b.liberadoEm));
           return d.sendJson(res, 200, { ok: true, dias, total: lista.length, cortado: lista.length > MAX_LOTE_LISTA, armazens: [...arms].sort(), transportadoras: [...trs].sort((a, b) => a.localeCompare(b, 'pt-BR')), pedidos: lista.slice(0, MAX_LOTE_LISTA) });
+        }
+        if (pathname === '/api/separacao/impressos' && method === 'POST') { // desfaz a marca de "já impresso" (ex.: cancelou a impressão ou precisa refazer)
+          if (!q.gestor) return erro(403, 'Só para quem tem acesso à Saída ou à Distribuição no Control.');
+          const c = await d.readJsonBody(req), nums = [...new Set((Array.isArray(c && c.pedidos) ? c.pedidos : []).map((x) => d.normalizarPedido(x)).filter(Boolean))].slice(0, 500);
+          if (!nums.length) return erro(400, 'Escolha ao menos um pedido.');
+          await d.comFila(OBJ_IMP, async () => { const dado = (await d.objLoadParaGravar(OBJ_IMP)) || {}, ped = dado.pedidos || {}; for (const n of nums) delete ped[n]; await d.objSave(OBJ_IMP, { pedidos: ped }); });
+          return d.sendJson(res, 200, { ok: true, desmarcados: nums.length });
         }
         /* Cobertura: quantos itens dos pedidos carregados do SC9 têm endereço na base subida pelo ADM (e quais lotes/produtos faltam). */
         if (pathname === '/api/separacao/cobertura' && method === 'GET') {
@@ -296,6 +304,16 @@ function criar(d) {
           if (nums.length > MAX_LOTE_IMPRESSAO) return erro(400, 'No máximo ' + MAX_LOTE_IMPRESSAO + ' romaneios por vez.');
           const ctx = { indice: await d.indiceCarregar().catch(() => null), end: await d.objLoad(OBJ_END).catch(() => null), ex: (await d.objLoad(OBJ_EXEC).catch(() => null)) || {} };
           const romaneios = []; for (const n of nums) { const r = await montarRomaneio(n, q, ctx); if (r) romaneios.push(r); }
+          if (c && c.marcar !== false && romaneios.length) { // registra que estes pedidos foram impressos (para não imprimir de novo sem querer)
+            await d.comFila(OBJ_IMP, async () => {
+              const dado = (await d.objLoadParaGravar(OBJ_IMP)) || {}, ped = dado.pedidos || {}, agora = iso();
+              for (const r of romaneios) ped[r.pedido] = { em: agora, por: String(q.nome || q.id).slice(0, 40) };
+              const corte = Date.now() - DIAS_IMPRESSOS * 864e5; let chaves = Object.keys(ped);
+              for (const k of chaves) if (Date.parse(ped[k].em) < corte) delete ped[k];
+              chaves = Object.keys(ped); if (chaves.length > MAX_IMPRESSOS) for (const k of chaves.sort((a, b) => Date.parse(ped[a].em) - Date.parse(ped[b].em)).slice(0, chaves.length - MAX_IMPRESSOS)) delete ped[k];
+              await d.objSave(OBJ_IMP, { pedidos: ped });
+            }).catch(() => {});
+          }
           console.log('[separacao] lote login=' + String(q.id).slice(0, 20) + ' pedidos=' + romaneios.length);
           return d.sendJson(res, 200, { ok: true, romaneios, naoAchados: nums.length - romaneios.length });
         }
