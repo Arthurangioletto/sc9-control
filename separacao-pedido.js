@@ -75,6 +75,7 @@ function enderecoDoItem(mapa, armazem, i) {
 }
 
 function criar(d) {
+  const bloqueiosImpressao = require('./pedido-bloqueios-store.js')(d);
   const cache = { at: 0, cfg: null, logins: null };
   const lerCfg = async () => { const c = await d.objLoad(OBJ_CFG, { fresh: true }).catch(() => null); return { ligado: !(c && c.ligado === false) }; };
   async function estadoAcesso() { // lido no máximo a cada 10 s: revogar um nome ou desligar o acesso vale quase na hora
@@ -141,6 +142,25 @@ function criar(d) {
     return r;
   });
 
+  function registrarImpressao(numeros, q) {
+    if (!numeros.length) return;
+    return d.comFila(OBJ_IMP, async () => {
+      const dado = (await d.objLoadParaGravar(OBJ_IMP)) || {};
+      const pedidos = dado.pedidos || {}, em = iso();
+      for (const pedido of numeros) pedidos[pedido] = { em, por: String(q.nome || q.id).slice(0, 40) };
+      const corte = Date.now() - DIAS_IMPRESSOS * 864e5;
+      for (const [pedido, registro] of Object.entries(pedidos)) {
+        if (Date.parse(registro.em) < corte) delete pedidos[pedido];
+      }
+      const chaves = Object.keys(pedidos);
+      if (chaves.length > MAX_IMPRESSOS) {
+        chaves.sort((a, b) => Date.parse(pedidos[a].em) - Date.parse(pedidos[b].em));
+        for (const pedido of chaves.slice(0, chaves.length - MAX_IMPRESSOS)) delete pedidos[pedido];
+      }
+      await d.objSave(OBJ_IMP, { pedidos });
+    }).catch(() => {});
+  }
+
   const api = {
     COOKIE, enderecoDoProduto, montarMapaEnderecos,
     async tratar(req, res, pathname, method) { // true = a rota é desta aba e já respondeu
@@ -154,6 +174,9 @@ function criar(d) {
       const u = new URL(req.url, 'http://localhost');
       const nunca = () => res.setHeader('Cache-Control', 'no-store');
       const erro = (st, msg, extra) => d.sendJson(res, st, Object.assign({ error: msg }, extra || {}));
+      const bloqueado = (pedido, registro, q) => erro(423, 'Pedido ' + pedido + ' bloqueado para impressão. Aguarde a liberação.' +
+        (q.gestor && registro.motivo ? ' Motivo: ' + registro.motivo : ''), { bloqueado: true, pedido });
+      const semConsulta = () => erro(503, 'Não foi possível confirmar os bloqueios de impressão. Tente de novo.');
       nunca();
       try {
         const ip = d.ipDe(req);
@@ -186,6 +209,25 @@ function criar(d) {
 
         const q = await quem(req);
         if (!q) return erro(401, 'Entre com o seu nome para continuar.');
+
+        if (pathname === '/api/separacao/bloqueios' && (method === 'GET' || method === 'POST')) {
+          if (!q.gestor) return erro(403, 'Só para quem tem acesso à Saída ou à Distribuição no Control.');
+          let lista;
+          if (method === 'POST') {
+            const c = await d.readJsonBody(req), pedido = d.normalizarPedido(c?.numero);
+            if (!pedido || typeof c.bloqueado !== 'boolean') return erro(400, 'Informe o número do pedido e a ação.');
+            const motivo = limparNome(typeof c.motivo === 'string' ? c.motivo : '').slice(0, 160) || 'Pedido em alteração';
+            try {
+              lista = await bloqueiosImpressao.alterar({ pedido, bloqueado: c.bloqueado, motivo, por: q.nome });
+            } catch {
+              return erro(503, 'Não foi possível salvar o bloqueio de impressão. Confira a lista e tente de novo.');
+            }
+          } else {
+            lista = await bloqueiosImpressao.ler().catch(() => null);
+            if (!lista) return semConsulta();
+          }
+          return d.sendJson(res, 200, { ok: true, gestor: true, bloqueios: [...lista.values()] });
+        }
 
         /* ---- administração (só administrador) ---- */
         if (pathname === '/api/separacao/admin') {
@@ -228,8 +270,11 @@ function criar(d) {
           if (d.limite('sep-pend|' + q.id + '|' + ip, 30, 600e3)) return erro(429, 'Muitas consultas seguidas. Espere um pouco.');
           const dias = Math.max(1, Math.min(60, Number(u.searchParams.get('dias')) || 3)), corte = Date.now() - dias * 864e5;
           const indice = await d.indiceCarregar().catch(() => null), ex = (await d.objLoad(OBJ_EXEC).catch(() => null)) || {}, imp = ((await d.objLoad(OBJ_IMP, { fresh: true }).catch(() => null)) || {}).pedidos || {};
+          const bloqueios = await bloqueiosImpressao.ler().catch(() => null);
+          if (!bloqueios) return semConsulta();
           const lista = [], arms = new Set(), trs = new Set();
           for (const num of Object.keys((indice && indice.pedidos) || {})) {
+            if (bloqueios.has(num)) continue;
             const i = d.infoDoPedido(indice, num);
             if (!i || i.separador || i.conferente || i.fimConferencia || i.nf) continue; // já separado, conferido ou faturado no SC9
             const dt = Date.parse(i.liberadoEm || 0); if (!dt || dt < corte) continue;
@@ -296,6 +341,23 @@ function criar(d) {
           const lista = dias.map((dia) => por[dia]), total = lista.reduce((a, x) => ({ pedidos: a.pedidos + x.pedidos, pecas: a.pecas + x.pecas, itens: a.itens + x.itens }), { pedidos: 0, pecas: 0, itens: 0 });
           return d.sendJson(res, 200, { ok: true, armazem: arm, de, ate, armazens: [...armazens].filter(Boolean).sort(), dias: lista, total, atualizadoEm: (indice && indice.savedAt) || null });
         }
+        if (pathname === '/api/separacao/lote/confirmar-impressao' && method === 'POST') {
+          if (!q.gestor) return erro(403, 'Só para quem tem acesso à Saída ou à Distribuição no Control.');
+          if (d.limite('sep-conf-imp|' + q.id + '|' + ip, 12, 600e3)) return erro(429, 'Muitas impressões seguidas. Espere um pouco.');
+          const c = await d.readJsonBody(req);
+          if (!Array.isArray(c?.pedidos) || !c.pedidos.length || c.pedidos.length > MAX_LOTE_LISTA) {
+            return erro(400, 'Escolha entre 1 e ' + MAX_LOTE_LISTA + ' pedidos.');
+          }
+          const indice = await d.indiceCarregar();
+          const lista = await bloqueiosImpressao.ler().catch(() => null);
+          if (!lista) return semConsulta();
+          const nums = [...new Set(c.pedidos.map(d.normalizarPedido).filter(Boolean))];
+          const bloqueados = nums.filter((n) => lista.has(n));
+          const autorizados = nums.filter((n) => !lista.has(n) && d.infoDoPedido(indice, n));
+          await registrarImpressao(autorizados, q);
+          return d.sendJson(res, 200, { ok: true, bloqueados, autorizados });
+        }
+
         if (pathname === '/api/separacao/lote' && method === 'POST') {
           if (!q.gestor) return erro(403, 'Só para quem tem acesso à Saída ou à Distribuição no Control.');
           if (d.limite('sep-lote|' + q.id + '|' + ip, 12, 600e3)) return erro(429, 'Muitas impressões seguidas. Espere um pouco.');
@@ -303,19 +365,18 @@ function criar(d) {
           if (!nums.length) return erro(400, 'Escolha ao menos um pedido.');
           if (nums.length > MAX_LOTE_IMPRESSAO) return erro(400, 'No máximo ' + MAX_LOTE_IMPRESSAO + ' romaneios por vez.');
           const ctx = { indice: await d.indiceCarregar().catch(() => null), end: await d.objLoad(OBJ_END).catch(() => null), ex: (await d.objLoad(OBJ_EXEC).catch(() => null)) || {} };
-          const romaneios = []; for (const n of nums) { const r = await montarRomaneio(n, q, ctx); if (r) romaneios.push(r); }
-          if (c && c.marcar !== false && romaneios.length) { // registra que estes pedidos foram impressos (para não imprimir de novo sem querer)
-            await d.comFila(OBJ_IMP, async () => {
-              const dado = (await d.objLoadParaGravar(OBJ_IMP)) || {}, ped = dado.pedidos || {}, agora = iso();
-              for (const r of romaneios) ped[r.pedido] = { em: agora, por: String(q.nome || q.id).slice(0, 40) };
-              const corte = Date.now() - DIAS_IMPRESSOS * 864e5; let chaves = Object.keys(ped);
-              for (const k of chaves) if (Date.parse(ped[k].em) < corte) delete ped[k];
-              chaves = Object.keys(ped); if (chaves.length > MAX_IMPRESSOS) for (const k of chaves.sort((a, b) => Date.parse(ped[a].em) - Date.parse(ped[b].em)).slice(0, chaves.length - MAX_IMPRESSOS)) delete ped[k];
-              await d.objSave(OBJ_IMP, { pedidos: ped });
-            }).catch(() => {});
+          const lista = await bloqueiosImpressao.ler().catch(() => null);
+          if (!lista) return semConsulta();
+          const bloqueados = nums.filter((n) => lista.has(n));
+          const romaneios = [];
+          for (const n of nums) {
+            if (lista.has(n)) continue;
+            const r = await montarRomaneio(n, q, ctx);
+            if (r) romaneios.push(r);
           }
+          if (c.marcar !== false) await registrarImpressao(romaneios.map((r) => r.pedido), q);
           console.log('[separacao] lote login=' + String(q.id).slice(0, 20) + ' pedidos=' + romaneios.length);
-          return d.sendJson(res, 200, { ok: true, romaneios, naoAchados: nums.length - romaneios.length });
+          return d.sendJson(res, 200, { ok: true, romaneios, bloqueados, naoAchados: nums.length - bloqueados.length - romaneios.length });
         }
 
         /* ---- pedido (romaneio) ---- */
@@ -324,6 +385,9 @@ function criar(d) {
           if (!num) return erro(400, 'Digite o número do pedido (só números; os zeros à esquerda podem ficar).');
           if (d.limite('sep-cons|' + q.id + '|' + ip, 40, 600e3) || d.limite('sep-cons-h|' + q.id + '|' + ip, 250, 3600e3)) return erro(429, 'Muitas consultas seguidas. Espere alguns minutos.');
           const r = await montarRomaneio(num, q);
+          const lista = await bloqueiosImpressao.ler().catch(() => null);
+          if (!lista) return semConsulta();
+          if (lista.has(num)) return bloqueado(num, lista.get(num), q);
           if (!r) {
             if (!q.admin && d.limite('sep-falta|' + ip, 12, 600e3)) return erro(429, 'Muitos números sem pedido. Espere alguns minutos e confira o número.');
             return erro(404, 'Não achei o pedido ' + num + ' na base. Confira o número ou espere a próxima atualização do SC9.');

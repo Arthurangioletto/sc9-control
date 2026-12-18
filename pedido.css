@@ -191,6 +191,7 @@ body.ped { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, san
  * As linhas de Separador / Conferente / Data-hora ficam no fim do último trecho. Margem de 10 mm. */
 @page { size: A4 landscape; margin: 10mm; @bottom-right { content: "Folha " counter(page) " de " counter(pages); font: 9pt Arial, sans-serif; color: #000; } }
 @media print {
+  body.ped:not(.imprimindo-pedido) #raiz .rom { display: none !important; }
   html, body.ped { background: #fff !important; color: #000; }
   body.ped { font-size: 12pt; }
   .ped-topo, .ped-busca-cartao, .ped-admin, .ped-nao-imp, .rom-rodape, .ped-erro, .ped-aviso, .rom-assina.nao-iniciada, .rom-assina .ped-btn, .rom-assina .ped-campo, .rom-assina .hora { display: none !important; }
@@ -260,6 +261,8 @@ body.ped { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, san
 
 /* ---------- impressão em lote ---------- */
 #lote-impressao { display: none; }
+.ped-bloqueios-lista { max-height: 24rem; overflow: auto; }
+.ped-bloqueio-item { display: flex; justify-content: space-between; align-items: center; gap: .75rem; padding: .6rem 0; border-bottom: 1px solid #e5e7eb; }
 .ped-lote-atalho { margin-top: 12px; }
 .lote-topo { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; } .lote-topo h2 { margin: 0; font-size: 22px; color: var(--az, #0f3d8a); }
 .lote-filtros { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; margin: 12px 0; } .lote-filtros label { font-weight: 600; font-size: 15px; } .lote-chk { font-weight: 500 !important; }

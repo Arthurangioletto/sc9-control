@@ -28,6 +28,8 @@
   const soHora = (iso) => { try { return new Date(iso).toLocaleTimeString('pt-BR', Object.assign({ hour: '2-digit', minute: '2-digit' }, BR)); } catch { return ''; } };
   const so = (s) => String(s || '').replace(/\D/g, '');
   const dentroDoControle = (() => { try { return window.self !== window.top; } catch { return true; } })();
+  const numeroCanonico = (valor) => so(valor).replace(/^0+/, '');
+  const painelBloqueios = { aberto: false, dados: null, erro: '', carregando: false, salvando: false };
 
   /* ---------- telas ---------- */
   function telaEntrar() {
@@ -64,10 +66,78 @@
       h('div', { class: 'ped-dica' }, 'Digite ou bipe o número do pedido. Pedidos do Tamboré podem ter zeros na frente (ex.: 001234).'),
       est.sessao && est.sessao.gestor ? h('div', { class: 'ped-lote-atalho' }, h('button', { class: 'ped-btn sec', onclick: () => abrirLote() }, '🖨 Imprimir vários romaneios de uma vez')) : null,
       est.erro ? h('div', { class: 'ped-erro', role: 'alert' }, est.erro) : null, est.aviso ? h('div', { class: 'ped-aviso' }, est.aviso) : null);
-    const pag = h('div', { class: 'ped-pag' }, cartaoBusca, est.rom ? romaneio(est.rom) : null, est.sessao && est.sessao.gestor ? blocoRelatorio() : null, est.sessao && est.sessao.gestor ? blocoCobertura() : null, est.sessao && est.sessao.admin ? painelAdmin() : null);
+    const pag = h('div', { class: 'ped-pag' }, cartaoBusca, est.rom ? romaneio(est.rom) : null, est.sessao && est.sessao.gestor ? blocoBloqueios() : null, est.sessao && est.sessao.gestor ? blocoRelatorio() : null, est.sessao && est.sessao.gestor ? blocoCobertura() : null, est.sessao && est.sessao.admin ? painelAdmin() : null);
     raiz.replaceChildren(dentroDoControle ? h('span') : topo(), pag);
     if (!est.rom) campo.focus();
     if (est.erro && est.rom) window.scrollTo(0, 0); // erro fica no topo: leva a tela até ele
+  }
+
+  function blocoBloqueios() {
+    const estado = painelBloqueios;
+    const corpo = h('div', { class: 'grupo' });
+    const numero = h('input', { class: 'ped-campo', type: 'text', inputmode: 'numeric', maxlength: 24, placeholder: 'Número do pedido', 'aria-label': 'Número do pedido para bloquear' });
+    const motivo = h('input', { class: 'ped-campo', type: 'text', maxlength: 160, placeholder: 'Motivo (opcional)', 'aria-label': 'Motivo do bloqueio' });
+    const filtro = h('input', { class: 'ped-campo', type: 'search', placeholder: 'Buscar bloqueio', 'aria-label': 'Buscar pedido bloqueado' });
+    const lista = h('div', { class: 'ped-bloqueios-lista' });
+    const mensagem = h('p', { role: 'status', class: 'ped-dica' });
+    const bloquear = h('button', { class: 'ped-btn', type: 'submit' }, 'Bloquear impressão');
+    const atualizar = h('button', { class: 'ped-btn sec', type: 'button', onclick: carregar }, 'Atualizar lista');
+
+    function mostrar() {
+      const ocupada = estado.salvando || estado.carregando;
+      bloquear.disabled = ocupada;
+      atualizar.disabled = ocupada;
+      mensagem.textContent = estado.erro || (estado.carregando ? 'Consultando bloqueios…' : estado.salvando ? 'Salvando…' : '');
+      mensagem.className = estado.erro ? 'ped-erro' : 'ped-dica';
+      const consulta = filtro.value.trim().toLowerCase();
+      const registros = (estado.dados || []).filter((r) => String(r.pedido).includes(consulta) || String(r.motivo || '').toLowerCase().includes(consulta));
+      lista.replaceChildren(...registros.map((r) => h('div', { class: 'ped-bloqueio-item' },
+        h('div', null, h('strong', null, 'Pedido ' + r.pedido),
+          h('div', { class: 'ped-dica' }, [r.motivo, r.por, r.em ? fmtHora(r.em) : ''].filter(Boolean).join(' · '))),
+        h('button', { class: 'ped-btn sec', disabled: ocupada, 'aria-label': 'Liberar impressão do pedido ' + r.pedido,
+          onclick: () => salvar(r.pedido, false, '') }, 'Liberar impressão'))));
+      if (estado.dados && !registros.length) lista.append(h('p', { class: 'ped-dica' }, consulta ? 'Nenhum bloqueio encontrado.' : 'Nenhum pedido com impressão bloqueada.'));
+    }
+    async function carregar() {
+      if (estado.carregando || estado.salvando) return;
+      estado.carregando = true; estado.erro = ''; mostrar();
+      const r = await api('/api/separacao/bloqueios');
+      estado.carregando = false;
+      if (r.ok && Array.isArray(r.dados.bloqueios)) estado.dados = r.dados.bloqueios;
+      else estado.erro = r.erro || 'Não foi possível consultar os bloqueios.';
+      mostrar();
+    }
+    async function salvar(pedido, bloqueado, observacao) {
+      if (estado.salvando || estado.carregando) return;
+      if (!/^\d{4,10}$/.test(numeroCanonico(pedido))) {
+        estado.erro = 'Digite um número de pedido com 4 a 10 dígitos, sem contar os zeros à esquerda.';
+        mostrar();
+        return;
+      }
+      estado.salvando = true; estado.erro = ''; mostrar();
+      const r = await api('/api/separacao/bloqueios', { corpo: { numero: pedido, bloqueado, motivo: observacao } });
+      estado.salvando = false;
+      if (!r.ok) { estado.erro = r.erro; mostrar(); return; }
+      if (bloqueado) { numero.value = ''; motivo.value = ''; }
+      if (Array.isArray(r.dados.bloqueios)) estado.dados = r.dados.bloqueios;
+      else await carregar();
+      if (numeroCanonico(est.numero) === numeroCanonico(pedido)) {
+        if (bloqueado) {
+          est.rom = null;
+          est.erro = 'Impressão bloqueada para o pedido ' + numeroCanonico(pedido) + '.';
+          desenhar();
+        } else await buscar(est.numero);
+      }
+      mostrar();
+    }
+    filtro.addEventListener('input', mostrar);
+    corpo.append(h('form', { class: 'linha', onsubmit: (e) => { e.preventDefault(); salvar(numero.value, true, motivo.value); } }, numero, motivo, bloquear),
+      h('div', { class: 'linha' }, filtro, atualizar), mensagem, lista);
+    mostrar();
+    return h('details', { class: 'ped-cartao ped-admin ped-nao-imp', open: estado.aberto, ontoggle: (e) => {
+      estado.aberto = e.target.open;
+      if (estado.aberto && !estado.dados && !estado.erro) carregar();
+    } }, h('summary', null, 'Bloqueios de impressão'), corpo);
   }
 
   /* ---------- romaneio ---------- */
@@ -116,7 +186,31 @@
       h('div', { class: 'rom-rodape ped-nao-imp-btn' },
         h('span', { class: 'rom-prog' }, concluido ? '✓ Separação concluída' : comecou ? (faltam ? 'Faltam ' + faltam + ' de ' + total : 'Todos os itens marcados') : ''), h('span', { class: 'esp' }),
         concluido ? h('button', { class: 'ped-btn sec', onclick: () => reabrir(r.pedido) }, 'Reabrir') : h('button', { class: 'ped-btn verde', disabled: !comecou || faltam > 0, onclick: () => concluir(r.pedido) }, 'Concluir separação'),
-        h('button', { class: 'ped-btn sec', onclick: () => window.print() }, 'Imprimir romaneio')));
+        h('button', { class: 'ped-btn sec', onclick: (e) => imprimirPedido(r.pedido, e.currentTarget) }, 'Imprimir romaneio')));
+  }
+
+  function imprimirAutorizado(classe, limpar = () => {}) {
+    const fim = () => { document.body.classList.remove(classe); limpar(); };
+    document.body.classList.add(classe);
+    try { window.print(); } finally { fim(); }
+  }
+
+  async function imprimirPedido(pedido, botao) {
+    if (botao.disabled) return;
+    botao.disabled = true;
+    try {
+      const r = await api('/api/separacao/pedido?numero=' + encodeURIComponent(pedido));
+      if (est.buscando || est.tela === 'lote' || est.rom?.pedido !== pedido) return;
+      if (!r.ok || r.dados.romaneio?.pedido !== pedido) {
+        const mensagem = r.erro || 'Não foi possível verificar a impressão deste pedido.';
+        if (r.status === 423) { est.rom = null; est.erro = mensagem; desenhar(); }
+        else { est.erro = mensagem; desenhar(); }
+        return;
+      }
+      est.rom = r.dados.romaneio;
+      desenhar();
+      imprimirAutorizado('imprimindo-pedido');
+    } finally { botao.disabled = false; }
   }
 
 
@@ -170,23 +264,40 @@
     const L = est.lote, vis = visiveisLote(); if (todos) for (const p of vis) if (!p.impresso) L.sel.add(p.pedido); // "imprimir todos" só pega os que ainda não foram impressos
     const nums = vis.filter((p) => (todos ? !p.impresso : true) && L.sel.has(p.pedido)).map((p) => p.pedido); if (!nums.length) return;
     L.imprimindo = true; L.erro = ''; desenhar();
-    const achados = new Map(); let faltou = 0;
+    const achados = new Map(), bloqueados = new Set(); let faltou = 0;
     for (let i = 0; i < nums.length; i += 100) { // pedaços de 100 para não pesar; a ordem escolhida é mantida
-      const r = await api('/api/separacao/lote', { corpo: { pedidos: nums.slice(i, i + 100) } });
+      const r = await api('/api/separacao/lote', { corpo: { pedidos: nums.slice(i, i + 100), marcar: false } });
       if (!r.ok) { L.imprimindo = false; L.erro = r.erro; return desenhar(); }
+      for (const n of r.dados.bloqueados || []) bloqueados.add(String(n));
       for (const x of r.dados.romaneios) achados.set(x.pedido, x); faltou += r.dados.naoAchados || 0;
     }
-    L.imprimindo = false; for (const n of nums) L.sel.delete(n);
-    const agora = new Date().toISOString(), quemImp = (est.sessao && est.sessao.nome) || ''; for (const p of ((L.dados && L.dados.pedidos) || [])) if (nums.includes(p.pedido)) p.impresso = { em: agora, por: quemImp }; // o servidor já registrou: a lista passa a mostrá-los em "já impressos"
-    const romaneios = nums.map((n) => achados.get(n)).filter(Boolean);
+    if (est.tela !== 'lote' || est.lote !== L) { L.imprimindo = false; return; }
+    const situacao = achados.size
+      ? await api('/api/separacao/lote/confirmar-impressao', { corpo: { pedidos: [...achados.keys()] } })
+      : { ok: true, dados: { autorizados: [], bloqueados: [] } };
+    L.imprimindo = false;
+    if (est.tela !== 'lote' || est.lote !== L) return;
+    if (!situacao.ok || !Array.isArray(situacao.dados.autorizados) || !Array.isArray(situacao.dados.bloqueados)) {
+      L.erro = situacao.erro || 'Não foi possível verificar os bloqueios antes de imprimir.';
+      return desenhar();
+    }
+    for (const n of situacao.dados.bloqueados) bloqueados.add(String(n));
+    const autorizados = new Set(situacao.dados.autorizados);
+    faltou += achados.size - autorizados.size - situacao.dados.bloqueados.length;
+    for (const n of nums) L.sel.delete(n);
+    const romaneios = nums.filter((n) => autorizados.has(n)).map((n) => achados.get(n)).filter(Boolean);
+    const impressos = new Set(romaneios.map((r) => r.pedido));
+    const em = new Date().toISOString(), por = est.sessao?.nome || '';
+    for (const p of L.dados?.pedidos || []) if (impressos.has(p.pedido)) p.impresso = { em, por };
+    L.erro = [
+      bloqueados.size ? 'Impressão bloqueada para: ' + [...bloqueados].join(', ') + '.' : '',
+      faltou ? faltou + ' pedido(s) não foram achados na base e ficaram de fora.' : '',
+    ].filter(Boolean).join(' ');
+    desenhar();
+    if (!romaneios.length) return;
     const quando = agoraBR(), alvo = document.getElementById('lote-impressao') || document.body.appendChild(h('div', { id: 'lote-impressao' }));
     alvo.replaceChildren(...romaneios.map((x) => romaneioLote(x, quando)));
-    if (faltou) L.erro = faltou + ' pedido(s) não foram achados na base e ficaram de fora.';
-    desenhar();
-    document.body.classList.add('imprimindo-lote');
-    const fim = () => { document.body.classList.remove('imprimindo-lote'); alvo.replaceChildren(); window.removeEventListener('afterprint', fim); };
-    window.addEventListener('afterprint', fim);
-    setTimeout(() => window.print(), 150);
+    imprimirAutorizado('imprimindo-lote', () => alvo.replaceChildren());
   }
   function desenharLote() {
     const L = est.lote, vis = visiveisLote();

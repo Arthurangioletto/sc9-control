@@ -21,13 +21,14 @@ function base() {
   };
 }
 let S;
-async function subir() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sc9-sep-'));
+async function subir(dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sc9-sep-'))) {
   for (const f of fs.readdirSync(path.join(__dirname, '..'))) if (/\.(js|html|css)$/.test(f)) fs.copyFileSync(path.join(__dirname, '..', f), path.join(dir, f));
-  fs.mkdirSync(path.join(dir, 'data'));
+  fs.mkdirSync(path.join(dir, 'data'), { recursive: true });
   delete process.env.SUPABASE_URL; delete process.env.SUPABASE_SERVICE_KEY;
   process.env.PORT = '0'; process.env.APP_PASSWORD = crypto.randomUUID(); process.env.SESSION_SECRET = crypto.randomUUID(); process.env.NODE_ENV = 'test';
-  const server = require(path.join(dir, 'server.js'));
+  const arquivoServidor = path.join(dir, 'server.js');
+  delete require.cache[require.resolve(arquivoServidor)];
+  const server = require(arquivoServidor);
   if (!server.listening) await new Promise((r) => server.once('listening', r));
   const url = 'http://127.0.0.1:' + server.address().port;
   const call = async (u, corpo, { cookie, headers, ip } = {}) => {
@@ -38,7 +39,7 @@ async function subir() {
   const rl = await fetch(url + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Sc9-App': '1' }, body: JSON.stringify({ password: process.env.APP_PASSWORD }) });
   const admin = rl.headers.getSetCookie().map((c) => c.split(';')[0]).find((c) => c.startsWith('sc9_sess='));
   assert.equal((await call('/api/save', base(), { cookie: admin })).status, 200);
-  return { server, call, admin, url };
+  return { server, call, admin, url, dir };
 }
 const entrar = async (nome, ip) => { const r = await S.call('/api/separacao/entrar', { nome }, { ip }); const c = (r.headers.getSetCookie() || []).map((x) => x.split(';')[0]).find((x) => x.startsWith('sc9_sep=')); return { r, cookie: c }; };
 before(async () => { S = await subir(); });
@@ -211,4 +212,90 @@ test('impressão em lote registra o que já foi impresso; lista mostra quem/quan
   p = await S.call('/api/separacao/pendentes?dias=3', undefined, { cookie: S.admin }); assert.equal(p.data.pedidos.find((x) => x.pedido === '400001').impresso, null);
   await S.call('/api/separacao/lote', { pedidos: ['400001'], marcar: false }, { cookie: S.admin });
   p = await S.call('/api/separacao/pendentes?dias=3', undefined, { cookie: S.admin }); assert.equal(p.data.pedidos.find((x) => x.pedido === '400001').impresso, null, 'marcar:false não registra');
+});
+
+test('bloqueios de impressão protegem a consulta e o lote e persistem em outra base e após reinício', async () => {
+  const bloqueios = '/api/separacao/bloqueios';
+  const pedido = (numero) => '/api/separacao/pedido?numero=' + encodeURIComponent(numero);
+  const gestor = () => ({ cookie: S.admin });
+  const separador = (await entrar('Maria Silva', '10.8.8.8')).cookie;
+  assert.ok(separador);
+  assert.equal((await S.call(bloqueios)).status, 401);
+  assert.equal((await S.call(bloqueios, undefined, { cookie: separador })).status, 403);
+  const inicial = await S.call(bloqueios, undefined, gestor());
+  assert.equal(inicial.status, 200, inicial.texto);
+  assert.equal(inicial.data.bloqueios.length, 51);
+  assert.equal(new Set(inicial.data.bloqueios.map((registro) => registro.pedido)).size, 51);
+  assert.ok(inicial.data.bloqueios.some((registro) => registro.pedido === '2401'));
+  assert.ok(!inicial.data.bloqueios.some((registro) => registro.pedido === '2399'), 'pedido exclusivo de revisão parcial');
+  const inserir = { numero: '0001234', bloqueado: true, motivo: 'Alteração em andamento' };
+  assert.equal((await S.call(bloqueios, inserir, { cookie: separador })).status, 403);
+  const liberadoAntes = await S.call(pedido('PV 001234'), undefined, { cookie: separador });
+  assert.equal(liberadoAntes.status, 200, liberadoAntes.texto);
+  const preparar = await S.call('/api/separacao/lote', { pedidos: ['1234'], marcar: false }, gestor());
+  assert.equal(preparar.data.romaneios[0].pedido, '1234');
+  assert.equal((await S.call(bloqueios, inserir, gestor())).status, 200);
+  const confirmar = await S.call('/api/separacao/lote/confirmar-impressao', { pedidos: ['1234'] }, gestor());
+  assert.equal(confirmar.status, 200, confirmar.texto);
+  assert.deepEqual(confirmar.data.bloqueados, ['1234']);
+  assert.deepEqual(confirmar.data.autorizados, []);
+
+  const fechado = await S.call(pedido('PV 001234'), undefined, { cookie: separador });
+  assert.equal(fechado.status, 423, fechado.texto);
+  assert.equal(fechado.data.bloqueado, true);
+  assert.equal(fechado.data.romaneio, undefined);
+  const lote = await S.call('/api/separacao/lote', { pedidos: ['001234', '400001', '999999'] }, gestor());
+  assert.equal(lote.status, 200, lote.texto);
+  assert.deepEqual(lote.data.romaneios.map((r) => r.pedido), ['400001']);
+  assert.deepEqual(lote.data.bloqueados, ['1234']);
+  assert.equal(lote.data.naoAchados, 1);
+  const pendentes = await S.call('/api/separacao/pendentes?dias=3', undefined, gestor());
+  assert.equal(pendentes.status, 200, pendentes.texto);
+  assert.ok(!pendentes.data.pedidos.some((r) => r.pedido === '1234' && !r.bloqueado), 'pedido bloqueado não pode entrar em seleção de impressão');
+
+  const registrarLiberacao = { numero: '002401', bloqueado: false };
+  assert.equal((await S.call(bloqueios, registrarLiberacao, gestor())).status, 200);
+  const novaBase = base();
+  novaBase.orders = novaBase.orders.filter((r) => r.pedido !== '001234');
+  novaBase.items = novaBase.items.filter((r) => r.pedido !== '001234');
+  assert.equal((await S.call('/api/save', novaBase, gestor())).status, 200);
+  const depoisDaBase = await S.call(bloqueios, undefined, gestor());
+  assert.ok(depoisDaBase.data.bloqueios.some((registro) => registro.pedido === '1234'));
+  assert.ok(!depoisDaBase.data.bloqueios.some((registro) => registro.pedido === '2401'));
+
+  const { dir, server } = S;
+  await new Promise((resolve) => server.close(resolve));
+  S = await subir(dir);
+  const depoisDoReinicio = await S.call(bloqueios, undefined, gestor());
+  assert.ok(depoisDoReinicio.data.bloqueios.some((registro) => registro.pedido === '1234'));
+  assert.ok(!depoisDoReinicio.data.bloqueios.some((registro) => registro.pedido === '2401'));
+  assert.equal((await S.call(pedido('001234'), undefined, gestor())).status, 423);
+  assert.equal((await S.call(bloqueios, { numero: '001234', bloqueado: false }, gestor())).status, 200);
+  assert.equal((await S.call(pedido('001234'), undefined, gestor())).status, 200);
+  const lancado = await S.call('/api/separacao/lote/confirmar-impressao', { pedidos: ['1234'] }, gestor());
+  assert.deepEqual(lancado.data.autorizados, ['1234']);
+  const lista = await S.call('/api/separacao/pendentes?dias=3', undefined, gestor());
+  assert.equal(lista.data.pedidos.find((r) => r.pedido === '1234').impresso.por, 'Administrador');
+});
+
+test('falha na leitura dos bloqueios impede a emissão de romaneios', async () => {
+  const sessao = { cookie: S.admin };
+  const registro = await S.call('/api/separacao/bloqueios', { numero: '400001', bloqueado: true, motivo: 'Aguardando alteração' }, sessao);
+  assert.equal(registro.status, 200, registro.texto);
+  const arquivo = path.join(S.dir, 'data', 'separacao-bloqueios-impressao.json');
+  const backup = fs.readFileSync(arquivo);
+  try {
+    fs.writeFileSync(arquivo, '{');
+    for (const consulta of [
+      S.call('/api/separacao/pedido?numero=400001', undefined, sessao),
+      S.call('/api/separacao/lote', { pedidos: ['400001'] }, sessao),
+    ]) {
+      const resposta = await consulta;
+      assert.ok(resposta.status >= 500, resposta.texto);
+      assert.equal(resposta.data.romaneio, undefined);
+      assert.equal(resposta.data.romaneios, undefined);
+    }
+  } finally {
+    fs.writeFileSync(arquivo, backup);
+  }
 });
