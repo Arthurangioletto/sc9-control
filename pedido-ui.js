@@ -381,17 +381,17 @@
         }
       }
       if (!m) { saida.replaceChildren(h('div', { class: 'ped-erro' }, 'Não achei coluna de endereço (Local/Endereço) junto com Lote ou Produto. Esta planilha não tem endereço, então não dá para vincular o lote. Títulos esperados, por ex.: Lote, Produto, Local.')); return false; }
-      const arm = opcoes.arm;
-      const dados = linhas.slice(m.de).map((l) => ({ lote: m.col.lote !== undefined ? l[m.col.lote] : '', produto: m.col.produto !== undefined ? l[m.col.produto] : '', endereco: l[m.col.endereco], qt: m.col.qt !== undefined ? l[m.col.qt] : '', local: (m.col.local !== undefined && l[m.col.local]) || arm })).filter((x) => (x.lote || x.produto) && x.endereco);
+      const arm = opcoes.arm, ehSter = /sterigenics/i.test(arq.name); // planilha da Sterigenics (lote + local/caixa): vale só para o lote que não tem endereço na planilha de endereços
+      const dados = linhas.slice(m.de).map((l) => ({ lote: m.col.lote !== undefined ? l[m.col.lote] : '', produto: m.col.produto !== undefined ? l[m.col.produto] : '', endereco: l[m.col.endereco], qt: m.col.qt !== undefined ? l[m.col.qt] : '', local: (m.col.local !== undefined && l[m.col.local]) || arm, padrao: ehSter })).filter((x) => (x.lote || (!ehSter && x.produto)) && x.endereco);
       if (!dados.length) { saida.replaceChildren(h('div', { class: 'ped-erro' }, 'Nenhuma linha com lote/produto e endereço.')); return false; }
       let aceitas = 0, ignoradas = 0, produtos = 0, lotes = 0;
       for (let i = 0; i < dados.length; i += 5000) {
         saida.replaceChildren(h('span', null, 'Enviando ' + Math.min(i + 5000, dados.length) + ' de ' + dados.length + '…'));
-        const r = await api('/api/separacao/enderecos', { corpo: { linhas: dados.slice(i, i + 5000), modo: i === 0 ? opcoes.modo : 'somar', local: arm } });
+        const r = await api('/api/separacao/enderecos', { corpo: { linhas: dados.slice(i, i + 5000), modo: i === 0 && !ehSter ? opcoes.modo : 'somar', local: arm } });
         if (!r.ok) { saida.replaceChildren(h('div', { class: 'ped-erro' }, r.erro)); return false; }
         aceitas += r.dados.aceitas; ignoradas += r.dados.ignoradas; produtos = r.dados.produtos; lotes = r.dados.lotes;
       }
-      saida.replaceChildren(h('div', { class: 'ped-ok' }, '✓ ' + lotes + ' lotes e ' + produtos + ' produtos com endereço (' + aceitas + ' linhas' + (ignoradas ? ', ' + ignoradas + ' ignoradas' : '') + ').'));
+      saida.replaceChildren(h('div', { class: 'ped-ok' }, ehSter ? '✓ Localização da Sterigenics: ' + new Set(dados.map((x) => x.lote)).size + ' lotes (' + aceitas + ' linhas). Vale só para o lote que não tem endereço na planilha de endereços.' : '✓ ' + lotes + ' lotes e ' + produtos + ' produtos com endereço (' + aceitas + ' linhas' + (ignoradas ? ', ' + ignoradas + ' ignoradas' : '') + ').'));
       carregarAdmin(false); return true; /* sem redesenhar: o aviso do envio fica na tela */
     } catch (e) { saida.replaceChildren(h('div', { class: 'ped-erro' }, 'Não consegui ler o arquivo: ' + (e && e.message ? e.message : e))); return false; }
   }

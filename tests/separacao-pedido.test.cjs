@@ -190,3 +190,9 @@ test('local fixo do lote (retorno Sterigenics = SALA M): só vale quando o lote 
   assert.equal(Sep.enderecoDoItem(m.mapa, 'Tambore', { lote: '6' }).endereco, 'SALA M');
   assert.equal(Sep.enderecoDoItem(m.mapa, 'Tambore', { lote: '7' }).endereco, '');
 });
+
+test('local fixo reenviado troca o anterior do mesmo lote e guarda as duas caixas quando o lote está em duas', () => {
+  let m = Sep.montarMapaEnderecos([{ lote: '9', endereco: 'SALA M - CX 01', local: '03', padrao: true }]);
+  m = Sep.montarMapaEnderecos([{ lote: '9', endereco: 'SALA M - CX 02', local: '03', padrao: true }, { lote: '9', endereco: 'SALA M - CX 03', local: '03', padrao: true }], m.mapa);
+  assert.equal(Sep.enderecoDoItem(m.mapa, 'Tambore', { lote: '9' }).endereco, 'SALA M - CX 02 · SALA M - CX 03');
+});
