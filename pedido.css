@@ -295,3 +295,7 @@ body.ped { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, san
 .cob-cx.ok { border-color: #16a34a; } .cob-cx.ok .cob-n, .cob-cx.ok .cob-p { color: #15803d; } .cob-cx.meio { border-color: #d97706; } .cob-cx.meio .cob-n, .cob-cx.meio .cob-p { color: #b45309; } .cob-cx.falta { border-color: #dc2626; } .cob-cx.falta .cob-n, .cob-cx.falta .cob-p { color: #b91c1c; }
 .cob-h { margin: 16px 0 8px; font-size: 17px; } .cob summary { cursor: pointer; font-weight: 800; font-size: 17px; }
 @media print { .cob { display: none !important; } }
+
+.lote-ordem { margin: 8px 0 12px; padding: 12px 14px; border: 1px solid #cfd8e6; border-radius: 10px; background: #f8fafd; } .lote-ordem-linha { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.lote-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; } .lote-chip { font: inherit; font-size: 16px; padding: 10px 14px; min-height: 44px; border-radius: 999px; border: 2px solid #9fb0cc; background: #fff; cursor: pointer; }
+.lote-chip.on { border-color: #0f3d8a; background: #e5eeff; font-weight: 700; } .lote-chip b { display: inline-block; min-width: 24px; height: 24px; line-height: 24px; text-align: center; border-radius: 50%; background: #0f3d8a; color: #fff; }

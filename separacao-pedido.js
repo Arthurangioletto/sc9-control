@@ -13,7 +13,7 @@ const OBJ_EXEC = 'separacao-execucao.json';
 const OBJ_END = 'separacao-enderecos.json';
 const COOKIE = 'sc9_sep';
 const TTL_S = 12 * 3600;
-const MAX_LOGINS = 300, MAX_EXEC = 3000, DIAS_EXEC = 20, MAX_END_LINHAS = 150000, MAX_END_POR_PRODUTO = 4, MAX_END_POR_CHAVE = 40, MAX_END_POR_LOTE = 8, MAX_LOTE_LISTA = 500, MAX_LOTE_IMPRESSAO = 80;
+const MAX_LOGINS = 300, MAX_EXEC = 3000, DIAS_EXEC = 20, MAX_END_LINHAS = 150000, MAX_END_POR_PRODUTO = 4, MAX_END_POR_CHAVE = 40, MAX_END_POR_LOTE = 8, MAX_LOTE_LISTA = 800, MAX_LOTE_IMPRESSAO = 150;
 const MAX_ITENS_MARCAR = 400;
 
 const semAcento = (s) => String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
@@ -27,12 +27,14 @@ const chaveItem = (i) => String(i.produto) + '|' + String(i.lote || '');
 const iso = () => new Date().toISOString();
 
 /* Escolhe os endereços do produto que valem para o armazém do pedido ("Cambuci", "Tambore"...). linha.l vazio = vale para todos. */
-function enderecoDoProduto(lista, armazem, max) {
+function enderecoDoProduto(lista, armazem, max, natural) {
   const arm = semAcento(armazem), tambore = /tambor/.test(arm), cambuci = /cambuci/.test(arm) || (!tambore && /^(?:01|1)?$/.test(arm));
   const casa = (l) => !l || arm.includes(l) || (/^0?1$/.test(l) && cambuci) || (/^0?3$/.test(l) && tambore) || (/tambor/.test(l) && tambore) || (/cambuci/.test(l) && cambuci);
   /* o endereço com mais saldo (q) vem primeiro; sem q mantém a ordem da planilha */
   const certos = (Array.isArray(lista) ? lista : []).filter((x) => casa(x.l)).sort((a, b) => (Number(b.q) || 0) - (Number(a.q) || 0)).map((x) => x.e);
-  return [...new Set(certos)].slice(0, max || MAX_END_POR_PRODUTO).join(' · ');
+  const unicos = [...new Set(certos)].slice(0, max || MAX_END_POR_PRODUTO);
+  if (natural) unicos.sort((a, b) => a.localeCompare(b, 'pt-BR', { numeric: true, sensitivity: 'base' })); /* A1, A2, A10: ordem natural */
+  return unicos.join(' · ');
 }
 /* Linhas de endereço vindas da planilha: { lote?, produto?, endereco, local?, qt? }. Devolve o mapa chave -> [{ l, e, q }].
    Linha com lote grava o endereço do LOTE (chave "L:<lote>") e também do produto (chave = código do produto, usada quando o lote não está na planilha). */
@@ -60,11 +62,11 @@ function semArmazem(mapa, local) {
   return out;
 }
 
-/* Endereço de um item do pedido: o do LOTE primeiro (lote em vários endereços mostra todos); sem o lote na planilha, o do produto. */
+/* Endereço de um item do pedido: SÓ o do LOTE (planilha do ADM). Lote fora da planilha = em branco (nunca cai no endereço do produto).
+   Lote em vários endereços mostra todos, em ordem natural (A1, A2, A10). */
 function enderecoDoItem(mapa, armazem, i) {
-  const lote = codigoLote(i && i.lote), doLote = lote ? enderecoDoProduto(mapa['L:' + lote], armazem, MAX_END_POR_LOTE) : '';
-  const doProduto = doLote ? '' : enderecoDoProduto(mapa[codigoProduto(i && i.produto)], armazem);
-  return { endereco: doLote || doProduto, por: doLote ? 'lote' : doProduto ? 'produto' : '' };
+  const lote = codigoLote(i && i.lote), end = lote ? enderecoDoProduto(mapa['L:' + lote], armazem, MAX_END_POR_LOTE, true) : '';
+  return { endereco: end, por: end ? 'lote' : '' };
 }
 
 function criar(d) {
@@ -239,27 +241,26 @@ function criar(d) {
           if (d.limite('sep-cob|' + q.id + '|' + ip, 10, 600e3)) return erro(429, 'Muitas consultas seguidas. Espere um pouco.');
           const dias = Math.max(1, Math.min(120, Number(u.searchParams.get('dias')) || 30)), corte = Date.now() - dias * 864e5, soPend = u.searchParams.get('pendentes') === '1';
           const indice = await d.indiceCarregar().catch(() => null), end = await d.objLoad(OBJ_END).catch(() => null), mapa = (end && end.mapa) || {};
-          const tot = { pedidos: 0, itens: 0, porLote: 0, porProduto: 0, semEndereco: 0, pedidosCompletos: 0 }, porArm = {}, falta = new Map();
+          const tot = { pedidos: 0, itens: 0, porLote: 0, semEndereco: 0, pedidosCompletos: 0 }, porArm = {}, falta = new Map();
           for (const num of Object.keys((indice && indice.pedidos) || {})) {
             const i = d.infoDoPedido(indice, num); if (!i) continue;
             const dt = Date.parse(i.liberadoEm || 0); if (!dt || dt < corte) continue;
             if (soPend && (i.separador || i.conferente || i.fimConferencia || i.nf)) continue;
-            const arm = i.armazem || '—', A = porArm[arm] || (porArm[arm] = { itens: 0, porLote: 0, porProduto: 0, semEndereco: 0 }); let todos = true;
+            const arm = i.armazem || '—', A = porArm[arm] || (porArm[arm] = { itens: 0, porLote: 0, semEndereco: 0 }); let todos = true;
             tot.pedidos++;
             for (const it of i.itens || []) {
               tot.itens++; A.itens++;
               const a = enderecoDoItem(mapa, i.armazem, it);
-              if (a.por === 'lote') { tot.porLote++; A.porLote++; } else if (a.por === 'produto') { tot.porProduto++; A.porProduto++; } else {
+              if (a.por === 'lote') { tot.porLote++; A.porLote++; } else {
                 tot.semEndereco++; A.semEndereco++; todos = false;
                 const chave = arm + '|' + codigoLote(it.lote) + '|' + it.produto, f = falta.get(chave) || { armazem: arm, lote: String(it.lote || ''), produto: String(it.produto), descricao: it.nome || '', pedidos: 0, pecas: 0 };
                 f.pedidos++; f.pecas += Number(it.qt) || 0; falta.set(chave, f);
               }
-              if (a.por === 'produto') { /* o lote não está na planilha: conta como "só pelo produto" */ const chave = 'P|' + arm + '|' + codigoLote(it.lote) + '|' + it.produto; const f = falta.get(chave) || { armazem: arm, lote: String(it.lote || ''), produto: String(it.produto), descricao: it.nome || '', pedidos: 0, pecas: 0, soProduto: true }; f.pedidos++; f.pecas += Number(it.qt) || 0; falta.set(chave, f); }
             }
             if (todos) tot.pedidosCompletos++;
           }
           const lista = [...falta.values()].sort((a, b) => b.pedidos - a.pedidos || a.produto.localeCompare(b.produto, 'pt-BR', { numeric: true }));
-          return d.sendJson(res, 200, { ok: true, dias, soPendentes: soPend, enderecosEm: (end && end.atualizadoEm) || null, baseSubida: Object.keys(mapa).length > 0, lotesNaBase: Object.keys(mapa).filter((k) => k.startsWith('L:')).length, produtosNaBase: Object.keys(mapa).filter((k) => !k.startsWith('L:')).length, total: tot, porArmazem: porArm, faltam: lista.filter((x) => !x.soProduto).slice(0, 3000), soProduto: lista.filter((x) => x.soProduto).slice(0, 3000) });
+          return d.sendJson(res, 200, { ok: true, dias, soPendentes: soPend, enderecosEm: (end && end.atualizadoEm) || null, baseSubida: Object.keys(mapa).length > 0, lotesNaBase: Object.keys(mapa).filter((k) => k.startsWith('L:')).length, produtosNaBase: Object.keys(mapa).filter((k) => !k.startsWith('L:')).length, total: tot, porArmazem: porArm, faltam: lista.slice(0, 3000) });
         }
         /* Relatório simples do SC9 carregado: pedidos e peças liberados por dia (data de liberação), por armazém. */
         if (pathname === '/api/separacao/relatorio-dias' && method === 'GET') {
