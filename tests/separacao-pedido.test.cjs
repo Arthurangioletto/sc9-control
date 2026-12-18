@@ -74,19 +74,19 @@ test('romaneio: 001234, 1234 e "PV 001234" são o mesmo pedido do Tamboré, com 
   assert.deepEqual(b.data.romaneio.itens, r.itens); assert.equal(r.execucao, null); assert.equal(typeof r.transportadora, 'string'); assert.ok(!JSON.stringify(r).includes('JOSE'), 'não leva nome de separador do SC9 sem pedido');
   const sc9 = (await S.call('/api/separacao/pedido?numero=400009', undefined, { cookie })).data.romaneio; assert.equal(sc9.separadorSC9, 'JOSE SEPARADOR');
 });
-test('administrador envia endereços; o romaneio mostra o endereço pelo código do produto e do armazém certo', async () => {
+test('administrador envia endereços; o romaneio NÃO usa o endereço do produto (só o do lote; sem lote na planilha fica em branco)', async () => {
   const { cookie } = await entrar('Maria Silva', '10.1.1.1');
   const linhas = [{ produto: 'OSS100', endereco: 'TB-01-02', local: '03' }, { produto: 'OSS100', endereco: 'CB-09-01', local: '01' }, { produto: 'OSS300', endereco: 'TB-05-07' }, { produto: 'OSS200', endereco: 'CB-02-02' }];
   const up = await S.call('/api/separacao/enderecos', { linhas, modo: 'substituir' }, { cookie: S.admin }); assert.equal(up.status, 200, up.texto); assert.equal(up.data.produtos, 3);
   const tb = (await S.call('/api/separacao/pedido?numero=001234', undefined, { cookie })).data.romaneio, cb = (await S.call('/api/separacao/pedido?numero=400001', undefined, { cookie })).data.romaneio;
-  assert.deepEqual(tb.itens.map((i) => i.produto + '=' + i.endereco), ['OSS100=TB-01-02', 'OSS300=TB-05-07']); assert.deepEqual(cb.itens.map((i) => i.produto + '=' + i.endereco), ['OSS200=CB-02-02', 'OSS100=CB-09-01'], 'ordenado pelo endereço (rota de separação)');
+  assert.deepEqual(tb.itens.map((i) => i.endereco), ['', ''], 'planilha só com produto: nenhum endereço no romaneio'); assert.deepEqual(cb.itens.map((i) => i.endereco), ['', ''], 'Cambuci idem');
   assert.equal((await S.call('/api/separacao/enderecos', { linhas: [] }, { cookie: S.admin })).status, 400);
 });
-test('endereço do LOTE tem prioridade sobre o do produto; planilha de lote ignora o código de produto dela; trocar só um armazém preserva o outro', async () => {
+test('endereço vem SÓ do lote (em ordem natural); planilha de lote ignora o código de produto dela; trocar só um armazém preserva o outro', async () => {
   const maria = (await entrar('Maria Silva', '10.1.1.1')).cookie;
   assert.equal(Sep.codigoLote('0168702'), '168702'); assert.equal(Sep.codigoLote(' 168702.0 '), '168702'); assert.equal(Sep.codigoLote('AB-12'), 'AB-12');
   const m = Sep.montarMapaEnderecos([{ lote: '168702', produto: '22288', endereco: '9A', local: '03' }, { lote: '', produto: 'OSS300', endereco: 'P-1' }, { lote: '1', endereco: '' }]);
-  assert.ok(m.mapa['L:168702'] && m.mapa['22288'], 'a linha com lote grava o endereço do lote e o do produto (reserva)'); assert.equal(m.aceitas, 2); assert.equal(m.ignoradas, 1);
+  assert.ok(m.mapa['L:168702'], 'a linha com lote grava o endereço do lote'); assert.equal(m.aceitas, 2); assert.equal(m.ignoradas, 1);
   const q = Sep.montarMapaEnderecos([{ lote: '1', produto: '77', endereco: 'A1', qt: '5' }, { lote: '2', produto: '77', endereco: 'B2', qt: 40 }, { lote: '3', produto: '77', endereco: 'A1', qt: 10 }]);
   assert.equal(Sep.enderecoDoProduto(q.mapa['77'], ''), 'B2 · A1', 'produto: o endereço com mais saldo primeiro (B2 = 40, A1 = 5 + 10)');
   // pedido 001234 (Tambore): OSS100 lote T1, OSS300 sem lote. Endereço por produto já enviado nos testes anteriores (OSS100=TB-01-02, OSS300=TB-05-07)
@@ -94,8 +94,8 @@ test('endereço do LOTE tem prioridade sobre o do produto; planilha de lote igno
   assert.equal(up.status, 200, up.texto); assert.equal(up.data.lotes, 2);
   let tb = (await S.call('/api/separacao/pedido?numero=001234', undefined, { cookie: maria })).data.romaneio;
   const oss100 = tb.itens.find((i) => i.produto === 'OSS100'), oss300 = tb.itens.find((i) => i.produto === 'OSS300');
-  assert.equal(oss100.endereco, '9A-LOTE · 6D-LOTE', 'lote com dois endereços mostra os dois e vence o produto'); assert.equal(oss100.enderecoPor, 'lote');
-  assert.equal(oss300.endereco, 'TB-05-07', 'sem lote na planilha cai para o endereço do produto'); assert.equal(oss300.enderecoPor, 'produto', 'e o romaneio avisa que veio do produto');
+  assert.equal(oss100.endereco, '6D-LOTE · 9A-LOTE', 'lote com dois endereços mostra os dois, em ordem'); assert.equal(oss100.enderecoPor, 'lote');
+  assert.equal(oss300.endereco, '', 'sem lote na planilha fica em branco (não puxa o do produto)'); assert.equal(oss300.enderecoPor, '');
   const cb = (await S.call('/api/separacao/pedido?numero=400001', undefined, { cookie: maria })).data.romaneio;
   assert.equal(cb.itens.find((i) => i.lote === 'L1').endereco, 'CAMBUCI-LOTE', 'o lote do armazém 01 vale para o Cambuci');
   assert.ok(!tb.itens.some((i) => /CAMBUCI-LOTE/.test(i.endereco)), 'e não aparece no Tamboré');
@@ -146,19 +146,19 @@ test('impressão em lote: só administrador/Saída; lista só pedidos sem separa
   assert.deepEqual(l.data.romaneios.map((r) => r.pedido).sort(), ['1234', '400001']); assert.equal(l.data.naoAchados, 1);
   assert.ok(l.data.romaneios.find((r) => r.pedido === '1234').itens.every((i) => 'endereco' in i));
   assert.equal((await S.call('/api/separacao/lote', { pedidos: [] }, { cookie: S.admin })).status, 400);
-  assert.equal((await S.call('/api/separacao/lote', { pedidos: Array.from({ length: 81 }, (_, i) => String(500000 + i)) }, { cookie: S.admin })).status, 400);
+  assert.equal((await S.call('/api/separacao/lote', { pedidos: Array.from({ length: 151 }, (_, i) => String(500000 + i)) }, { cookie: S.admin })).status, 400);
   assert.equal((await S.call('/api/separacao/pendentes?dias=3', undefined, { cookie: sep })).status, 403);
 });
-test('cobertura: cruza os itens do SC9 carregado com a base de endereços (lote, só produto, sem endereço)', async () => {
+test('cobertura: cruza os itens do SC9 carregado com a base de endereços (com endereço do lote x sem)', async () => {
   const sep = (await entrar('Maria Silva', '10.6.6.6')).cookie;
   assert.equal((await S.call('/api/separacao/cobertura', undefined, { cookie: sep })).status, 403);
   // base: só o lote T1 do Tambore tem endereço (mais o produto OSS300 do teste anterior)
   await S.call('/api/separacao/enderecos', { modo: 'substituir', linhas: [{ lote: 'T1', endereco: 'X-1', local: '03' }, { produto: 'OSS300', endereco: 'P-9', local: '03' }] }, { cookie: S.admin });
   const c = await S.call('/api/separacao/cobertura?dias=30', undefined, { cookie: S.admin }); assert.equal(c.status, 200, c.texto);
   assert.equal(c.data.baseSubida, true); assert.equal(c.data.lotesNaBase, 1);
-  assert.equal(c.data.total.itens, 5); assert.equal(c.data.total.porLote, 1, 'OSS100 lote T1'); assert.equal(c.data.total.porProduto, 1, 'OSS300 sem lote cai no produto'); assert.equal(c.data.total.semEndereco, 3);
-  assert.equal(c.data.porArmazem.Tambore.itens, 2); assert.equal(c.data.porArmazem.Cambuci.semEndereco, 3);
-  assert.ok(c.data.faltam.some((f) => f.lote === 'L1' && f.produto === 'OSS100' && f.pedidos === 2), 'o mesmo lote/produto em 2 pedidos conta 2'); assert.equal(c.data.soProduto.length, 1);
+  assert.equal(c.data.total.itens, 5); assert.equal(c.data.total.porLote, 1, 'OSS100 lote T1'); assert.equal(c.data.total.semEndereco, 4);
+  assert.equal(c.data.porArmazem.Tambore.itens, 2); assert.equal(c.data.porArmazem.Cambuci.semEndereco, 3); assert.equal(c.data.porArmazem.Tambore.semEndereco, 1);
+  assert.ok(c.data.faltam.some((f) => f.lote === 'L1' && f.produto === 'OSS100' && f.pedidos === 2), 'o mesmo lote/produto em 2 pedidos conta 2'); assert.ok(!('soProduto' in c.data));
   const p = await S.call('/api/separacao/cobertura?dias=30&pendentes=1', undefined, { cookie: S.admin }); assert.equal(p.data.total.pedidos, 2, 'sem o pedido que já tem separador no SC9');
   await S.call('/api/separacao/enderecos', { modo: 'substituir', linhas: [{ lote: 'L1', endereco: 'A-1', local: '01' }] }, { cookie: S.admin }); // deixa a base como estava para os próximos testes
 });
@@ -175,4 +175,9 @@ test('a página do romaneio sai com CSP restrito e pode ser embutida no Control 
   const r = await fetch(S.url + '/pedido.html'); assert.equal(r.status, 200); const csp = r.headers.get('content-security-policy');
   assert.match(csp, /script-src 'self'/); assert.match(csp, /frame-ancestors 'self'/); assert.doesNotMatch(csp, /unsafe-eval/);
   for (const a of ['/pedido-ui.js', '/pedido-barcode.js', '/pedido.css']) assert.equal((await fetch(S.url + a)).status, 200, a);
+});
+
+test('endereços em ordem natural (A1, A2, A10) dentro do lote e entre os itens do romaneio', () => {
+  const m = Sep.montarMapaEnderecos([{ lote: '5', endereco: 'A10', local: '03' }, { lote: '5', endereco: 'A2', local: '03' }, { lote: '5', endereco: 'A1', local: '03' }]);
+  assert.equal(Sep.enderecoDoProduto(m.mapa['L:5'], 'Tambore', 8, true), 'A1 · A2 · A10');
 });
