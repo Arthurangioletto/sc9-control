@@ -299,3 +299,28 @@ body.ped { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, san
 .lote-ordem { margin: 8px 0 12px; padding: 12px 14px; border: 1px solid #cfd8e6; border-radius: 10px; background: #f8fafd; } .lote-ordem-linha { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .lote-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; } .lote-chip { font: inherit; font-size: 16px; padding: 10px 14px; min-height: 44px; border-radius: 999px; border: 2px solid #9fb0cc; background: #fff; cursor: pointer; }
 .lote-chip.on { border-color: #0f3d8a; background: #e5eeff; font-weight: 700; } .lote-chip b { display: inline-block; min-width: 24px; height: 24px; line-height: 24px; text-align: center; border-radius: 50%; background: #0f3d8a; color: #fff; }
+
+/* Impressão mais compacta (menos folhas): tamanhos reduzidos em ~30% */
+@media print {
+  .rom-cab { padding: 2mm 5mm; }
+  .rom-num { font-size: 28pt; } .rom-cab .cli .val { font-size: 13pt; } .rom-info .val { font-size: 11pt; } .selo, .selo.retira, .selo.arm { font-size: 11pt; } .rom-prio { font-size: 11pt; padding: 1.2mm 5mm; }
+  .rom-itens col.c-tq { width: 12mm; } .rom-itens col.c-prod { width: 34mm; } .rom-itens col.c-qtd { width: 24mm; } .rom-itens col.c-lote { width: 24mm; } .rom-itens col.c-end { width: 50mm; }
+  .rom-th th { padding: 1.2mm 2.5mm; font-size: 8.5pt; } .rom-th-ped th { font-size: 9.5pt; padding: 1mm 2.5mm; }
+  .item td { padding: 1mm 2.5mm; }
+  .item .tique, .item .tique:disabled, .item .tique:checked { width: 6.5mm; height: 6.5mm; border-width: .5mm; }
+  .item .prod { font-size: 11.5pt; } .item .desc { font-size: 10pt; } .item .lote { font-size: 8.5pt; }
+  .item .qtd b { font-size: 17pt; border-width: .8mm !important; min-width: 14mm; padding: .2mm 1.5mm; }
+  .item .end { font-size: 11.5pt; } .item .end.vazio::after { font-size: 11.5pt; }
+  .rom-ass-linha td { padding: 8mm 5mm 2mm; } .rom-ass-imp div { font-size: 10pt; }
+
+  .rl-cab { gap: 6mm; padding-bottom: 2mm; margin-bottom: 2mm; }
+  .rl-par { font-size: 9.5pt !important; line-height: 1.25 !important; } .rl-rot { flex-basis: 28mm !important; } .rl-ped .rl-val { font-size: 18pt !important; }
+  .rl-meio { flex-basis: 80mm !important; } .rl-titulo { font-size: 13pt !important; } .rl-sub { font-size: 9pt !important; } .rl-barras svg { width: 72mm !important; }
+  .rl-tab th { font-size: 8.5pt !important; padding: 1mm 1.5mm !important; } .rl-rep th { font-size: 8pt !important; }
+  .rl-item td { padding: 1mm 1.5mm !important; font-size: 10pt !important; }
+  .rl-item .rl-cod { font-size: 11pt !important; } .rl-item .rl-nome { font-size: 10pt !important; line-height: 1.1; }
+  .rl-item .rl-loc { font-size: 11pt !important; line-height: 1.15; } .rl-item .rl-loc .end-chip { padding: 0 1.3mm !important; margin: 0 1mm .6mm 0 !important; }
+  .rl-item .rl-qtd b { font-size: 17pt !important; } .rl-item .rl-qtd span { font-size: 8pt !important; }
+  .caixa { width: 6.5mm !important; height: 6.5mm !important; border-width: .6mm !important; }
+  .rl-ass td { padding-top: 8mm !important; } .rl-ass-linhas { font-size: 8.5pt !important; }
+}
