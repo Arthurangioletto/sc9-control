@@ -48,7 +48,9 @@ function montarMapaEnderecos(linhas, base) {
   for (const r of Array.isArray(linhas) ? linhas : []) {
     const lote = codigoLote(r && r.lote), produto = codigoProduto(r && r.produto), e = limparNome(r && r.endereco).slice(0, 40), l = semAcento(limparNome(r && r.local)).slice(0, 20);
     const q = Math.max(0, Math.min(1e9, Number(String(r && r.qt != null ? r.qt : '').replace(',', '.')) || 0));
-    if ((!lote && !produto) || (produto && produto.length > 40) || !e) { ignoradas++; continue; }
+    const padrao = !!(r && r.padrao === true); // endereço de reserva do lote (ex.: retorno da Sterigenics = Sala M): só vale se o lote não tiver endereço próprio
+    if ((!lote && !produto) || (produto && produto.length > 40) || !e || (padrao && !lote)) { ignoradas++; continue; }
+    if (padrao) { por('D:' + lote, l, e, 0); aceitas++; continue; }
     if (lote) por('L:' + lote, l, e, q);
     if (produto) por(produto, l, e, q);
     aceitas++;
@@ -66,6 +68,7 @@ function semArmazem(mapa, local) {
    Lote em vários endereços mostra todos, em ordem natural (A1, A2, A10). */
 function enderecoDoItem(mapa, armazem, i) {
   const lote = codigoLote(i && i.lote), end = lote ? enderecoDoProduto(mapa['L:' + lote], armazem, MAX_END_POR_LOTE, true) : '';
+  if (!end && lote) { const d2 = enderecoDoProduto(mapa['D:' + lote], armazem, MAX_END_POR_LOTE, true); if (d2) return { endereco: d2, por: 'lote' }; } // lote sem endereço na planilha de endereços, mas com o local fixo (Sala M)
   return { endereco: end, por: end ? 'lote' : '' };
 }
 
@@ -211,7 +214,7 @@ function criar(d) {
             const total = Object.values(m.mapa).reduce((s, l) => s + l.length, 0);
             if (total > MAX_END_LINHAS) return { limite: true };
             await d.objSave(OBJ_END, { mapa: m.mapa, atualizadoEm: iso(), por: 'admin' });
-            return { aceitas: m.aceitas, ignoradas: m.ignoradas, produtos: Object.keys(m.mapa).filter((k) => !k.startsWith('L:')).length, lotes: Object.keys(m.mapa).filter((k) => k.startsWith('L:')).length };
+            return { aceitas: m.aceitas, ignoradas: m.ignoradas, produtos: Object.keys(m.mapa).filter((k) => !/^[LD]:/.test(k)).length, lotes: Object.keys(m.mapa).filter((k) => k.startsWith('L:')).length, lotesPadrao: Object.keys(m.mapa).filter((k) => k.startsWith('D:')).length };
           });
           if (r.limite) return erro(413, 'Muitos endereços (limite de ' + MAX_END_LINHAS + ').');
           return d.sendJson(res, 200, Object.assign({ ok: true }, r));
@@ -366,5 +369,5 @@ function criar(d) {
   }
   return api;
 }
-criar.codigoLote = codigoLote; criar.enderecoDoProduto = enderecoDoProduto; criar.montarMapaEnderecos = montarMapaEnderecos; criar.COOKIE = COOKIE;
+criar.codigoLote = codigoLote; criar.enderecoDoProduto = enderecoDoProduto; criar.montarMapaEnderecos = montarMapaEnderecos; criar.enderecoDoItem = enderecoDoItem; criar.COOKIE = COOKIE;
 module.exports = criar;

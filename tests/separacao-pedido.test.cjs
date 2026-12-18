@@ -181,3 +181,12 @@ test('endereços em ordem natural (A1, A2, A10) dentro do lote e entre os itens 
   const m = Sep.montarMapaEnderecos([{ lote: '5', endereco: 'A10', local: '03' }, { lote: '5', endereco: 'A2', local: '03' }, { lote: '5', endereco: 'A1', local: '03' }]);
   assert.equal(Sep.enderecoDoProduto(m.mapa['L:5'], 'Tambore', 8, true), 'A1 · A2 · A10');
 });
+
+test('local fixo do lote (retorno Sterigenics = SALA M): só vale quando o lote não tem endereço próprio', () => {
+  const base = Sep.montarMapaEnderecos([{ lote: '5', endereco: 'A1', local: '03' }]).mapa;
+  const m = Sep.montarMapaEnderecos([{ lote: '5', endereco: 'SALA M', local: '03', padrao: true }, { lote: '6', endereco: 'SALA M', local: '03', padrao: true }, { produto: 'X', endereco: 'SALA M', padrao: true }], base);
+  assert.equal(m.aceitas, 2); assert.equal(m.ignoradas, 1);
+  assert.equal(Sep.enderecoDoItem(m.mapa, 'Tambore', { lote: '5' }).endereco, 'A1', 'o endereço da planilha vence');
+  assert.equal(Sep.enderecoDoItem(m.mapa, 'Tambore', { lote: '6' }).endereco, 'SALA M');
+  assert.equal(Sep.enderecoDoItem(m.mapa, 'Tambore', { lote: '7' }).endereco, '');
+});
