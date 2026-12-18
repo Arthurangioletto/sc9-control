@@ -403,7 +403,7 @@
         }
       }
       if (!m) { saida.replaceChildren(h('div', { class: 'ped-erro' }, 'Não achei coluna de endereço (Local/Endereço) junto com Lote ou Produto. Esta planilha não tem endereço, então não dá para vincular o lote. Títulos esperados, por ex.: Lote, Produto, Local.')); return false; }
-      const arm = opcoes.arm, ehSter = /sterigenics/i.test(arq.name); // planilha da Sterigenics (lote + local/caixa): vale só para o lote que não tem endereço na planilha de endereços
+      const arm = opcoes.arm, ehSter = /sterigenics|complemento/i.test(arq.name); // planilha da Sterigenics (lote + local/caixa): vale só para o lote que não tem endereço na planilha de endereços
       const dados = linhas.slice(m.de).map((l) => ({ lote: m.col.lote !== undefined ? l[m.col.lote] : '', produto: m.col.produto !== undefined ? l[m.col.produto] : '', endereco: l[m.col.endereco], qt: m.col.qt !== undefined ? l[m.col.qt] : '', local: (m.col.local !== undefined && l[m.col.local]) || arm, padrao: ehSter })).filter((x) => (x.lote || (!ehSter && x.produto)) && x.endereco);
       if (!dados.length) { saida.replaceChildren(h('div', { class: 'ped-erro' }, 'Nenhuma linha com lote/produto e endereço.')); return false; }
       let aceitas = 0, ignoradas = 0, produtos = 0, lotes = 0;
@@ -413,7 +413,7 @@
         if (!r.ok) { saida.replaceChildren(h('div', { class: 'ped-erro' }, r.erro)); return false; }
         aceitas += r.dados.aceitas; ignoradas += r.dados.ignoradas; produtos = r.dados.produtos; lotes = r.dados.lotes;
       }
-      saida.replaceChildren(h('div', { class: 'ped-ok' }, ehSter ? '✓ Localização da Sterigenics: ' + new Set(dados.map((x) => x.lote)).size + ' lotes (' + aceitas + ' linhas). Vale só para o lote que não tem endereço na planilha de endereços.' : '✓ ' + lotes + ' lotes e ' + produtos + ' produtos com endereço (' + aceitas + ' linhas' + (ignoradas ? ', ' + ignoradas + ' ignoradas' : '') + ').'));
+      saida.replaceChildren(h('div', { class: 'ped-ok' }, ehSter ? '✓ Complemento de endereços (Sterigenics/complemento): ' + new Set(dados.map((x) => x.lote)).size + ' lotes (' + aceitas + ' linhas). Vale só para o lote que não tem endereço na planilha principal.' : '✓ ' + lotes + ' lotes e ' + produtos + ' produtos com endereço (' + aceitas + ' linhas' + (ignoradas ? ', ' + ignoradas + ' ignoradas' : '') + ').'));
       carregarAdmin(false); return true; /* sem redesenhar: o aviso do envio fica na tela */
     } catch (e) { saida.replaceChildren(h('div', { class: 'ped-erro' }, 'Não consegui ler o arquivo: ' + (e && e.message ? e.message : e))); return false; }
   }
@@ -426,7 +426,7 @@
     const arq = h('input', { type: 'file', multiple: true, accept: '.xlsx,.csv,.txt,.tsv', 'aria-label': 'Planilhas de endereços (pode escolher várias)', onchange: async (e) => {
       const fs = Array.from(e.target.files || []).slice(0, 6); e.target.value = ''; if (!fs.length) return;
       saida.replaceChildren(); let primeira = true;
-      fs.sort((a, b) => (/sterigenics/i.test(a.name) ? 1 : 0) - (/sterigenics/i.test(b.name) ? 1 : 0)); // a da Sterigenics por último: só completa os lotes sem endereço
+      const soComplementa = (f) => /sterigenics|complemento/i.test(f.name); fs.sort((a, b) => (soComplementa(a) ? 1 : 0) - (soComplementa(b) ? 1 : 0)); // a da Sterigenics por último: só completa os lotes sem endereço
       for (const f of fs) { // várias planilhas de uma vez: a 1ª usa o modo escolhido, as outras SOMAM (uma não apaga a outra); cada uma com o armazém do nome do arquivo ou o escolhido
         const arm = fs.length === 1 ? (/cambuci/i.test(f.name) ? '01' : /tambor/i.test(f.name) ? '03' : selArm.value) : (/cambuci/i.test(f.name) ? '01' : /tambor/i.test(f.name) ? '03' : selArm.value);
         if (fs.length === 1) selArm.value = arm;
@@ -446,7 +446,7 @@
               h('td', null, h('button', { class: 'ped-btn sec peq', onclick: async () => { await api('/api/separacao/admin', { corpo: { acao: l.ativo ? 'revogar' : 'liberar', id: l.id } }); carregarAdmin(); } }, l.ativo ? 'Bloquear' : 'Liberar')))))) : h('div', { class: 'ped-dica' }, 'Ninguém entrou ainda.')),
         h('div', { class: 'grupo' }, h('h3', null, 'Endereços dos produtos'),
           h('div', { class: 'ped-dica' }, (a.enderecos.produtos || a.enderecos.lotes) ? (a.enderecos.lotes || 0) + ' lotes e ' + (a.enderecos.produtos || 0) + ' produtos com endereço (atualizado em ' + fmtHora(a.enderecos.atualizadoEm) + ').' : 'Nenhuma planilha enviada ainda.'),
-          h('div', { class: 'ped-dica' }, 'Envie a planilha (Excel ou CSV). Pode escolher várias de uma vez: a primeira segue a opção abaixo e as outras são somadas. O romaneio mostra só o endereço do LOTE (coluna Lote x coluna Local). Lote que não estiver na planilha fica sem endereço. Escolha o armazém abaixo antes de enviar.'),
+          h('div', { class: 'ped-dica' }, 'Envie a planilha (Excel ou CSV). Pode escolher várias de uma vez: a primeira segue a opção abaixo e as outras são somadas. Arquivo com "complemento" ou "sterigenics" no nome só completa os lotes que ainda não têm endereço (a planilha principal sempre vence). O romaneio mostra só o endereço do LOTE (coluna Lote x coluna Local). Lote que não estiver na planilha fica sem endereço. Escolha o armazém abaixo antes de enviar.'),
           h('div', { class: 'linha' }, h('label', null, 'Armazém: '), selArm), h('div', { class: 'linha' }, h('label', null, 'Ao enviar: '), selModo), h('div', { class: 'linha' }, h('label', null, 'Retorno da Sterigenics (sem endereço) fica em: '), campoFixo), arq, saida)]);
   }
 
