@@ -324,3 +324,7 @@ body.ped { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, san
   .caixa { width: 6.5mm !important; height: 6.5mm !important; border-width: .6mm !important; }
   .rl-ass td { padding-top: 8mm !important; } .rl-ass-linhas { font-size: 8.5pt !important; }
 }
+
+.lote-sec { margin: 16px 0; padding: 12px 14px; border: 1px solid #cfd8e6; border-radius: 10px; } .lote-sec.ja { background: #f6f7f9; border-style: dashed; } .lote-sec-topo { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; } .lote-sec-topo h3 { margin: 0; font-size: 18px; }
+@media print { .lote-sec { display: none !important; } }
+.lote-sec-topo .esp { flex: 1; }

@@ -196,3 +196,19 @@ test('local fixo reenviado troca o anterior do mesmo lote e guarda as duas caixa
   m = Sep.montarMapaEnderecos([{ lote: '9', endereco: 'SALA M - CX 02', local: '03', padrao: true }, { lote: '9', endereco: 'SALA M - CX 03', local: '03', padrao: true }], m.mapa);
   assert.equal(Sep.enderecoDoItem(m.mapa, 'Tambore', { lote: '9' }).endereco, 'SALA M - CX 02 · SALA M - CX 03');
 });
+
+test('impressão em lote registra o que já foi impresso; lista mostra quem/quando; dá para desmarcar', async () => {
+  const sep = (await entrar('Maria Silva', '10.9.9.9')).cookie;
+  await S.call('/api/separacao/impressos', { pedidos: ['400001', '1234'] }, { cookie: S.admin }); // o teste de impressão em lote acima já marcou estes
+  let p = await S.call('/api/separacao/pendentes?dias=3', undefined, { cookie: S.admin }); assert.ok(p.data.pedidos.every((x) => x.impresso === null), 'nada impresso ainda');
+  assert.equal((await S.call('/api/separacao/lote', { pedidos: ['400001'] }, { cookie: S.admin })).status, 200);
+  p = await S.call('/api/separacao/pendentes?dias=3', undefined, { cookie: S.admin });
+  const a = p.data.pedidos.find((x) => x.pedido === '400001'), b = p.data.pedidos.find((x) => x.pedido === '1234');
+  assert.ok(a.impresso && a.impresso.em && a.impresso.por === 'Administrador'); assert.equal(b.impresso, null);
+  assert.equal((await S.call('/api/separacao/impressos', { pedidos: ['400001'] }, { cookie: sep })).status, 403);
+  assert.equal((await S.call('/api/separacao/impressos', { pedidos: [] }, { cookie: S.admin })).status, 400);
+  assert.equal((await S.call('/api/separacao/impressos', { pedidos: ['400001'] }, { cookie: S.admin })).status, 200);
+  p = await S.call('/api/separacao/pendentes?dias=3', undefined, { cookie: S.admin }); assert.equal(p.data.pedidos.find((x) => x.pedido === '400001').impresso, null);
+  await S.call('/api/separacao/lote', { pedidos: ['400001'], marcar: false }, { cookie: S.admin });
+  p = await S.call('/api/separacao/pendentes?dias=3', undefined, { cookie: S.admin }); assert.equal(p.data.pedidos.find((x) => x.pedido === '400001').impresso, null, 'marcar:false não registra');
+});
