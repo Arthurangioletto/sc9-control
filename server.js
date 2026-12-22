@@ -24,7 +24,7 @@ const COOKIE_NAME = "sc9_auth";
 const PUBLIC_DIR = __dirname; // tudo solto na raiz do projeto agora — sem pasta "public"
 // só estes dois arquivos podem ser servidos por HTTP — evita expor server.js/storage.js
 // (que não têm segredo nenhum dentro, mas não custa não servir código-fonte à toa)
-const SERVABLE = new Set(["delivery-live.js", "index.html", "bundle.js", "navigation.js", "navigation.css", "lot-filters.js", "lot-records.js", "expiry-panel.js", "operation-overview.js", "operation-flow.js", "operation-shipping.js", "operation-handoff.js", "operation-transfers.js", "inventory-presentation.js", "operation-live.js", "operation-productivity.js", "separador-dia.js", "inventory-integrity.js", "stock-position.js", "stock-import.js", "entradas-tdc.js", "entradas-tdc-ui.js", "entradas-tdc-relatorio.js"]);
+const SERVABLE = new Set(["portal-status.js", "delivery-live.js", "index.html", "bundle.js", "navigation.js", "navigation.css", "lot-filters.js", "lot-records.js", "expiry-panel.js", "operation-overview.js", "operation-flow.js", "operation-shipping.js", "operation-handoff.js", "operation-transfers.js", "inventory-presentation.js", "operation-live.js", "operation-productivity.js", "separador-dia.js", "inventory-integrity.js", "stock-position.js", "stock-import.js", "entradas-tdc.js", "entradas-tdc-ui.js", "entradas-tdc-relatorio.js"]);
 // ---- Armazenamento AUTOSSUFICIENTE (não depende do storage.js) ----
 // Arquivos próprios, separados do snapshot do SC9, pra atualizar o SC9 todo dia
 // nunca apagar nada disso:
@@ -56,6 +56,16 @@ function sharepointDelivery() {
     key = fs.readFileSync(keyFile, "utf8").trim();
   }
   return sharepointDeliveryMod = require("./sharepoint-delivery.js").createService({ config, key, load: objLoad, save: objSave });
+}
+// Painel do portal do estoque (Cambuci, filial 01): o coletor roda num computador autorizado e envia a leitura para /api/portal/ingest.
+// Sem PORTAL_INGEST_TOKEN (32+ caracteres) a integração fica desligada e nada muda no Monitor ao vivo.
+let portalIntegrationMod; // criado só quando alguém usa (como a entrega online); sem o módulo no disco, a integração fica desligada
+function portalIntegration() {
+  if (portalIntegrationMod !== undefined) return portalIntegrationMod;
+  try {
+    portalIntegrationMod = require("./portal-integration").createIntegration({ load: (k) => objLoad(k), save: (k, v) => objSave(k, v), token: process.env.PORTAL_INGEST_TOKEN || "" });
+  } catch (e) { portalIntegrationMod = null; }
+  return portalIntegrationMod;
 }
 const CONTROLE_OBJ = "controle-0201.json";
 const USUARIOS_OBJ = "usuarios-controle.json";
@@ -468,6 +478,7 @@ const LIMITES_CORPO = {
   "/api/separacao/enderecos": 4 * 1024 * 1024, // planilha de endereços do Pedido: blocos de até 5.000 linhas passam de 1 MB
   "/api/transferencia-documentos": 10 * 1024 * 1024, "/api/retem-documentos": 10 * 1024 * 1024,
   "/api/entradas-tdc/fotos": 2 * 1024 * 1024, // foto já reduzida (a rota barra > 900 KB; em base64 ≈ 1,2 MB)
+  "/api/portal/ingest": 4 * 1024 * 1024, // leitura do painel do portal (coletor local do estoque), uma por ciclo
   "/api/whatsapp/ingest": 2.5 * 1024 * 1024, // uma mensagem por chamada (até uma imagem de 1,5 MB em base64, para a leitura por IA)
   "/api/whatsapp/webhook": 512 * 1024, // webhook da Meta (WhatsApp): mensagens de texto são pequenas; a Meta pode agrupar atualizações
   "/api/vendedoras/solicitacao/anexo": 7 * 1024 * 1024, // anexo da Central: PDF até 5 MB (≈ 6,7 MB em base64); só com o link válido
@@ -1006,6 +1017,10 @@ const ETAPA_LABEL = {
 };
 
 function classificarEtapa(o, bipadoEm) {
+  if (o.portal) { // leitura do portal: etapa pelos marcos explícitos
+    if (o.portalEtapa === "aguardando_expedicao" && bipadoEm) return "aguardando_faturamento";
+    return o.portalEtapa;
+  }
   // a Entrega (ou NF confirmada, nas filiais) é a confirmação DEFINITIVA de
   // que saiu — vale mesmo sem ter passado pelo bipe do app (pedido antigo, de
   // antes dessa função existir, ou bipado por outra pessoa/sistema).
@@ -1051,7 +1066,7 @@ function montarDashboardLive(p, bipadosHoje, arm) {
   const novoTransp = () => ({ total: 0, liberadosHoje: 0, aSeparar: 0, emSeparacaoOuConferencia: 0, aguardandoFaturamento: 0, aguardandoColeta: 0, expedidoHoje: 0, atrasados: 0, pecasPendentes: 0, pecasExpedidas: 0, etapas: {} });
   for (const o of ordersCambuci) {
     totalPedidos++;
-    const bipe = bipadosHoje ? (bipadosHoje.get(o.pedido) || bipadosHoje.get(String(o.pedido).replace(/^0+(?=\d)/, "")) || null) : null;
+    const bipe = o.portalExpedidoEm || (bipadosHoje ? (bipadosHoje.get(o.pedido) || bipadosHoje.get(String(o.pedido).replace(/^0+(?=\d)/, "")) || null) : null);
     const etapa = classificarEtapa(o, bipe);
     const cod = sc5.get(String(o.pedido));
     const tr = Transportadoras.nome(cod || o.transportadora) || "Sem transportadora definida";
@@ -1088,7 +1103,7 @@ function montarDashboardLive(p, bipadosHoje, arm) {
       paradosFaturamento.push(ms);
       if (ms > SLA_FATURAR_H * 3600000) slaFatEstourado.push({ pedido: o.pedido, cliente, transportadora: tr, horasParado: r1(ms), entrouExpedicaoEm: bipe, etapa });
     }
-    if (!o.nf) semNf++;
+    if (!o.nf && !o.portalNfEm) semNf++;
     else {
       const v = valoresPorNF.get(String(o.nf));
       const valor = v ? (v.fatura ?? v.mercad) : null;
@@ -1185,7 +1200,11 @@ async function dashboardAoVivo(armIn) {
   const arm = dashArm(armIn), tb = arm === "Tambore";
   const cacheAtual = tb ? dashboardCacheTb : dashboardCache;
   if (cacheAtual && Date.now() - cacheAtual.at < 4000) return cacheAtual.data;
-  const base = await dashboardOrdersCarregar(arm);
+  const importada = await dashboardOrdersCarregar(arm);
+  // Cambuci: se o coletor do portal estiver ativo, a leitura do portal alimenta o Monitor (o resto do SC9 continua da base importada)
+  const pi = tb ? null : portalIntegration();
+  const portal = pi ? await pi.read() : null;
+  const base = portal ? pi.merge(importada, portal.snapshot) : importada;
   if (!base) return null;
   const bipadosHoje = new Map();
   try {
@@ -1199,8 +1218,22 @@ async function dashboardAoVivo(armIn) {
     }
   } catch { /* segue sem cruzar, só com o que o SC9 já mostra */ }
   const dash = montarDashboardLive(base, bipadosHoje, arm);
+  if (portal) {
+    dash.portalIntegration = portal.status;
+    if (portal.snapshot) {
+      dash.atualizadoEm = portal.snapshot.lidoEm;
+      dash.portalTempos = portal.snapshot.tempos;
+      dash.portalHistorico = portal.snapshot.historico;
+      dash.portalTransportadoras = portal.snapshot.transportadoras;
+      // faturamento e produtos continuam pertencendo à base importada completa
+      const financeiro = importada ? montarDashboardLive(importada, bipadosHoje, arm) : null;
+      dash.valorFaturadoHoje = financeiro ? financeiro.valorFaturadoHoje : null;
+      dash.valorFaturadoTotal = financeiro ? financeiro.valorFaturadoTotal : null;
+    }
+  }
   try {
-    const dias = await dashboardHistAtualizar(dash, arm);
+    // leitura do portal desatualizada não mexe no histórico do dia
+    const dias = portal && portal.snapshot && portal.status.stale ? await dashboardHistCarregar(arm) : await dashboardHistAtualizar(dash, arm);
     dash.historico = dias;
     dash.ontem = dias[diaAnterior(diaSP(), 1)] || null;
     // mesma coisa, mas em lista ordenada por data — pronta pra virar gráfico
@@ -2048,6 +2081,26 @@ async function handleApi(req, res, pathname) {
 
   if (pathname === "/api/health" && method === "GET") {
     return sendJson(res, 200, { ok: true, time: new Date().toISOString() }); // público: só "está no ar" (sem detalhes de infraestrutura)
+  }
+
+  // Coletor do portal do estoque: entra só com a chave (PORTAL_INGEST_TOKEN), sem sessão de usuário
+  if (pathname === "/api/portal/ingest" && method === "POST") {
+    const pi = portalIntegration();
+    if (!pi || !pi.authorized(req)) return sendJson(res, 401, { error: "coletor não autorizado" });
+    if (String(req.headers["content-type"] || "").split(";")[0].trim().toLowerCase() !== "application/json" || req.headers["content-encoding"]) return sendJson(res, 415, { error: "envie JSON sem compressão" });
+    try {
+      const body = await readJsonBody(req);
+      if (!body) return sendJson(res, 400, { error: "JSON inválido" });
+      const result = await pi.receive(body);
+      dashboardCache = null;
+      return sendJson(res, 200, result);
+    } catch (error) { console.error("Falha ao receber coleta do portal:", error.message); return sendJson(res, 400, { error: "Painel inválido, local incorreto ou leitura fora de ordem" }); }
+  }
+  if (pathname === "/api/portal/status" && method === "GET") {
+    const sess = await exigir(req, res, ["admin", "operador"], "geral"); if (!sess) return;
+    res.setHeader("Cache-Control", "no-store");
+    const pi = portalIntegration();
+    return sendJson(res, 200, pi ? (await pi.read()).status : { configured: false, connected: false, stale: true });
   }
 
   if (pathname === "/api/entrega-online" && method === "GET") {
