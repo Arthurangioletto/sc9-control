@@ -5893,8 +5893,25 @@ function cabecalhosDeSeguranca(req, res) {
 
 // diagnóstico de memória: se a memória passar de 330 MB, registra (a cada 10 s) quais rotas estavam em andamento — sem dado de usuário
 const memEmVoo = new Set(), memRecentes = [];
+// perfilador leve de alocações (amostragem): quando a memória passa do limite, registra UMA vez quais funções seguram mais memória
+let memPerfil = null, memPerfilFeito = false;
+try {
+  const insp = require("node:inspector"); memPerfil = new insp.Session(); memPerfil.connect();
+  memPerfil.post("HeapProfiler.enable"); memPerfil.post("HeapProfiler.startSampling", { samplingInterval: 131072 });
+} catch { memPerfil = null; }
+function memPerfilRelatar() {
+  if (!memPerfil || memPerfilFeito) return; memPerfilFeito = true;
+  memPerfil.post("HeapProfiler.getSamplingHeapProfile", (err, r) => {
+    if (err || !r) return;
+    const acc = new Map();
+    (function walk(n) { const f = n.callFrame || {}; const k = `${f.functionName || "(anon)"} ${String(f.url || "").split("/").slice(-2).join("/")}:${f.lineNumber}`; acc.set(k, (acc.get(k) || 0) + (n.selfSize || 0)); for (const c of n.children || []) walk(c); })(r.profile.head);
+    const top = [...acc.entries()].sort((x, y) => y[1] - x[1]).slice(0, 12).map(([k, v]) => `${Math.round(v / 1048576)}MB ${k}`);
+    console.warn("[mem-perfil] " + top.join(" || "));
+  });
+}
 setInterval(() => {
   const m = process.memoryUsage();
+  if (m.rss > 330 * 1048576) memPerfilRelatar();
   if (m.rss > 330 * 1048576) console.warn(`[mem] rss=${Math.round(m.rss / 1048576)}MB heap=${Math.round(m.heapUsed / 1048576)}MB ext=${Math.round(m.external / 1048576)}MB buf=${Math.round(m.arrayBuffers / 1048576)}MB emVoo=${[...memEmVoo].slice(0, 8).join(",") || "-"} recentes=${memRecentes.join(" | ")}`);
 }, 10000).unref();
 const server = http.createServer((req, res) => {
