@@ -425,3 +425,43 @@ test('pedido com zeros à esquerda (Tamboré): vale sem a palavra pedido e sai s
   assert.deepEqual(ped('001234'), ['1234']); assert.deepEqual(ped('cadê o 001234?'), ['1234']); assert.deepEqual(ped('prioridade 0012345 e 001300'), ['12345', '1300']);
   assert.deepEqual(ped('telefone 01234567'), []); assert.deepEqual(ped('nota 001234'), []); assert.deepEqual(ped('2 caixas 00123 un'), []);
 });
+
+test('melhoria semanal 2026-12-22: cumprimento esticado, espelhado e sem falso agradecimento', () => {
+  const tipo = (t) => B.tipoSemPedido(t);
+  // pontuação solta não conta como palavra: "Olá, Bom Dia! Tudo bem ?" é só um oi
+  assert.equal(tipo('Olá, Bom Dia! Tudo bem ?'), 'saudacao');
+  assert.equal(tipo('Ola bom dia !! Tudo bem'), 'saudacao');
+  // letras esticadas ("Oieee", "Bom diaaa", "Bom diia")
+  for (const t of ['Oieee', 'Bom diaaa', 'Bom diia', 'Boa tardeee', 'Boa noiteee']) assert.equal(tipo(t), 'saudacao', t);
+  // mensagem longa com "blz"/"obrigado" no meio é conversa, não agradecimento
+  assert.equal(tipo('Blz pq vai de taubate ( interior) ate ai'), 'sem_pedido');
+  assert.equal(tipo('Boa tarde, hoje não compareci, estava mal, passei no medico e estou de atestado hoje e amanha blz'), 'sem_pedido');
+  assert.equal(tipo('Ok muito obrigada'), 'agradecimento');
+  assert.equal(tipo('Agradeço Feliz natal para vcs e seus familiares'), 'agradecimento');
+  assert.equal(tipo('blz'), 'ciente');
+  assert.equal(tipo('ok blz valeu'), 'agradecimento');
+});
+
+test('melhoria semanal 2026-12-22: o bot devolve o mesmo cumprimento que ela usou', () => {
+  const tarde = new Date('2026-12-21T15:00:00Z'); // 12h em Brasília: já é "tarde" pelo relógio
+  assert.equal(B.saudacaoDaMensagem('Bom dia meninos', tarde), 'Bom dia');
+  assert.equal(B.saudacaoDaMensagem('Boa tardeee, tudo bem?', tarde), 'Boa tarde');
+  assert.equal(B.saudacaoDaMensagem('Boa noite', tarde), 'Boa noite');
+  assert.equal(B.saudacaoDaMensagem('Oi', tarde), 'Boa tarde', 'só "oi": vale o horário');
+  assert.equal(B.saudacaoDaMensagem('pedido 123456', tarde), '');
+});
+
+test('melhoria semanal 2026-12-22: lista "código - 1 unidade" é produto (estoque), não pedido', () => {
+  const t = '34619 - 1 unidade 34617 - 1 unidade 34509 - 1 unidade 34016 - 1 unidade';
+  assert.deepEqual(B.extrairPedidos(t).pedidos, []);
+  assert.ok(B.detectarIntencoes(t).includes('estoque'));
+  assert.ok(B.detectarIntencoes('30769 - 1 unidade').includes('estoque'));
+  assert.deepEqual(B.extrairPedidos('pedido 371557 - 1 unidade').pedidos, ['371557'], 'com a palavra "pedido" continua pedido');
+  assert.deepEqual(B.extrairPedidos('371557 - pode separar?').pedidos, ['371557']);
+});
+
+test('melhoria semanal 2026-12-22: "[telefone]" mascarado não vira pedido de falar com humano', () => {
+  assert.deepEqual(B.detectarIntencoes('[telefone] - 3 unidades'), []);
+  assert.ok(B.detectarIntencoes('me passa o telefone de vocês').includes('humano'));
+  assert.ok(B.detectarIntencoes('quero falar com a equipe').includes('humano'));
+});
