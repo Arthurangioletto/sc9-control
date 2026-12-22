@@ -22,6 +22,7 @@
     if (o.corpo !== undefined) { o.method = 'POST'; o.headers['Content-Type'] = 'application/json'; o.body = JSON.stringify(o.corpo); delete o.corpo; }
     let r, j = {};
     try { r = await fetch(caminho, o); j = await r.json().catch(() => ({})); } catch (e) { return { ok: false, status: 0, erro: 'Sem conexão com o servidor. Confira a internet e tente de novo.' }; }
+    if (r.status === 401 && est.sessao && !/\/(entrar|sessao)/.test(caminho)) { est.sessao = null; est.rom = null; setTimeout(() => telaEntrar(), 0); } // sessão venceu: volta para a tela do nome
     return { ok: r.ok, status: r.status, dados: j, erro: r.ok ? '' : (j && j.error) || 'Erro ' + r.status };
   }
   const fmtHora = (iso) => { try { return new Date(iso).toLocaleString('pt-BR', Object.assign({ day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }, BR)); } catch { return ''; } };
@@ -57,7 +58,17 @@
       s.admin ? null : h('button', { class: 'ped-btn', onclick: async () => { await api('/api/separacao/sair', { corpo: {} }); est.sessao = null; est.rom = null; telaEntrar(); } }, 'Sair'));
   }
 
+  /* Refaz a tela inteira, mas devolve o foco, o texto já digitado nos campos e a rolagem de onde estavam. */
   function desenhar() {
+    const a = document.activeElement, chave = (e) => (e && (e.id ? '#' + e.id : e.getAttribute && e.getAttribute('aria-label') ? '[aria-label="' + e.getAttribute('aria-label').replace(/"/g, '\\"') + '"]' : '')) || '';
+    const foco = a && a !== document.body && raiz.contains(a) ? chave(a) : '', y = window.scrollY, digitado = [];
+    for (const e of raiz.querySelectorAll('input[type=text],input[type=search],textarea')) { const k = chave(e); if (k && e.value) digitado.push([k, e.value]); }
+    desenharTela();
+    for (const [k, v] of digitado) { let e = null; try { e = raiz.querySelector(k); } catch { /* seletor inválido: ignora */ } if (e && !e.value && !e.readOnly) e.value = v; }
+    if (foco) { let e = null; try { e = raiz.querySelector(foco); } catch { /* ignora */ } if (e && typeof e.focus === 'function') { e.focus({ preventScroll: true }); if (e.setSelectionRange && /^(text|search)$/.test(e.type || '')) { try { const n = e.value.length; e.setSelectionRange(n, n); } catch { /* sem seleção */ } } } }
+    if (!(est.erro && est.rom) && Math.abs(window.scrollY - y) > 2) window.scrollTo(0, y);
+  }
+  function desenharTela() {
     if (est.tela === 'lote') return desenharLote();
     if (est.tela === 'lista') return desenharLista();
     const campo = h('input', { class: 'ped-campo', id: 'numero', type: 'text', inputmode: 'numeric', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', maxlength: 24, placeholder: 'Número do pedido', 'aria-label': 'Número do pedido', value: est.numero });
@@ -69,7 +80,7 @@
       est.erro ? h('div', { class: 'ped-erro', role: 'alert' }, est.erro) : null, est.aviso ? h('div', { class: 'ped-aviso' }, est.aviso) : null);
     const pag = h('div', { class: 'ped-pag' }, cartaoBusca, est.rom ? romaneio(est.rom) : null, est.sessao && est.sessao.gestor ? blocoBloqueios() : null, est.sessao && est.sessao.gestor ? blocoRelatorio() : null, est.sessao && est.sessao.gestor ? blocoCobertura() : null, est.sessao && est.sessao.admin ? painelAdmin() : null);
     raiz.replaceChildren(dentroDoControle ? h('span') : topo(), pag);
-    if (!est.rom) campo.focus();
+    if (!est.rom) { campo.focus(); campo.select(); }
     if (est.erro && est.rom) window.scrollTo(0, 0); // erro fica no topo: leva a tela até ele
   }
 
@@ -99,26 +110,27 @@
           onclick: () => salvar(r.pedido, false, '') }, 'Liberar impressão'))));
       if (estado.dados && !registros.length) lista.append(h('p', { class: 'ped-dica' }, consulta ? 'Nenhum bloqueio encontrado.' : 'Nenhum pedido com impressão bloqueada.'));
     }
+    estado.mostrar = mostrar; // se a tela for refeita no meio de uma consulta, a resposta atualiza o bloco que está na tela
     async function carregar() {
       if (estado.carregando || estado.salvando) return;
-      estado.carregando = true; estado.erro = ''; mostrar();
+      estado.carregando = true; estado.erro = ''; (estado.mostrar || mostrar)();
       const r = await api('/api/separacao/bloqueios');
       estado.carregando = false;
       if (r.ok && Array.isArray(r.dados.bloqueios)) estado.dados = r.dados.bloqueios;
       else estado.erro = r.erro || 'Não foi possível consultar os bloqueios.';
-      mostrar();
+      (estado.mostrar || mostrar)();
     }
     async function salvar(pedido, bloqueado, observacao) {
       if (estado.salvando || estado.carregando) return;
       if (!/^\d{4,10}$/.test(numeroCanonico(pedido))) {
         estado.erro = 'Digite um número de pedido com 4 a 10 dígitos, sem contar os zeros à esquerda.';
-        mostrar();
+        (estado.mostrar || mostrar)();
         return;
       }
-      estado.salvando = true; estado.erro = ''; mostrar();
+      estado.salvando = true; estado.erro = ''; (estado.mostrar || mostrar)();
       const r = await api('/api/separacao/bloqueios', { corpo: { numero: pedido, bloqueado, motivo: observacao } });
       estado.salvando = false;
-      if (!r.ok) { estado.erro = r.erro; mostrar(); return; }
+      if (!r.ok) { estado.erro = r.erro; (estado.mostrar || mostrar)(); return; }
       if (bloqueado) { numero.value = ''; motivo.value = ''; }
       if (Array.isArray(r.dados.bloqueios)) estado.dados = r.dados.bloqueios;
       else await carregar();
@@ -129,7 +141,7 @@
           desenhar();
         } else await buscar(est.numero);
       }
-      mostrar();
+      (estado.mostrar || mostrar)();
     }
     filtro.addEventListener('input', mostrar);
     corpo.append(h('form', { class: 'linha', onsubmit: (e) => { e.preventDefault(); salvar(numero.value, true, motivo.value); } }, numero, motivo, bloquear),
@@ -304,20 +316,25 @@
     return lista.slice().sort((a, b) => rank(a) - rank(b) || (L.ordem === 'transportadora' && rank(a) === 9999 ? String(a.transportadora).localeCompare(String(b.transportadora), 'pt-BR', { numeric: true }) : 0) || numDoPedido(a) - numDoPedido(b));
   }
   const visiveisLote = () => { const L = est.lote; return ordenarLote(((L.dados && L.dados.pedidos) || []).filter((p) => (!L.arm || p.armazem === L.arm) && (!L.tr || p.transportadora === L.tr) && (L.iniciados || !p.emSeparacao))); };
-  async function imprimirLote(todos) {
-    const L = est.lote, vis = visiveisLote(); if (todos) for (const p of vis) if (!p.impresso) L.sel.add(p.pedido); // "imprimir todos" só pega os que ainda não foram impressos
-    const nums = vis.filter((p) => (todos ? !p.impresso : true) && L.sel.has(p.pedido)).map((p) => p.pedido); if (!nums.length) return;
+  async function imprimirLote(modo) { // 'todos' = todos os não impressos; 'nao' = só os selecionados da lista dos não impressos; 'ja' = reimprimir os selecionados da lista dos já impressos
+    const L = est.lote, vis = visiveisLote(); if (modo === true || modo === 'todos') for (const p of vis) if (!p.impresso) L.sel.add(p.pedido);
+    const nums = vis.filter((p) => (modo === 'ja' ? Boolean(p.impresso) : !p.impresso) && L.sel.has(p.pedido)).map((p) => p.pedido); if (!nums.length) return;
     return imprimirPedidos(L, 'lote', nums);
   }
   /* Gera e imprime os romaneios dos pedidos em nums (na ordem dada). Usada pela tela de lote e pela de lista; L é o estado da tela. */
-  async function imprimirPedidos(L, tela, nums) {
+  async function imprimirPedidos(L, tela, nums) { // garante que a tela nunca fica presa em "Preparando…"
+    try { return await imprimirPedidosInterno(L, tela, nums); }
+    catch (e) { L.erro = 'Não foi possível preparar a impressão. Confira a internet e tente de novo.'; }
+    finally { if (L.imprimindo) { L.imprimindo = false; desenhar(); } }
+  }
+  async function imprimirPedidosInterno(L, tela, nums) {
     L.imprimindo = true; L.erro = ''; desenhar();
     const achados = new Map(), bloqueados = new Set(); let faltou = 0;
     for (let i = 0; i < nums.length; i += 100) { // pedaços de 100 para não pesar; a ordem escolhida é mantida
       const r = await api('/api/separacao/lote', { corpo: { pedidos: nums.slice(i, i + 100), marcar: false } });
       if (!r.ok) { L.imprimindo = false; L.erro = r.erro; return desenhar(); }
       for (const n of r.dados.bloqueados || []) bloqueados.add(String(n));
-      for (const x of r.dados.romaneios) achados.set(x.pedido, x); faltou += r.dados.naoAchados || 0;
+      if (!Array.isArray(r.dados.romaneios)) throw new Error('resposta inesperada'); for (const x of r.dados.romaneios) achados.set(x.pedido, x); faltou += r.dados.naoAchados || 0;
     }
     if (est.tela !== tela || est[tela] !== L) { L.imprimindo = false; return; }
     const situacao = achados.size
@@ -362,7 +379,7 @@
         sel('Ordem', L.ordem, [['numero', 'Sequencial pelo número do pedido'], ['liberacao', 'Por data de liberação (mais antigos primeiro)'], ['transportadora', 'Por transportadora (eu escolho a ordem)']], (v) => { L.ordem = v; desenhar(); })),
       L.ordem === 'transportadora' ? h('div', null,
         h('p', { class: 'ped-dica' }, 'Toque nas transportadoras na ordem em que quer imprimir (1º, 2º, 3º…). Dentro de cada uma os pedidos saem em sequência. As que você não marcar saem no fim.'),
-        h('div', { class: 'lote-chips' }, transps.map((t) => { const k = L.tOrdem.indexOf(t); return h('button', { class: 'lote-chip' + (k >= 0 ? ' on' : ''), onclick: () => { if (k >= 0) L.tOrdem.splice(k, 1); else L.tOrdem.push(t); desenhar(); } }, k >= 0 ? h('b', null, String(k + 1)) : null, ' ' + (t || 'sem transportadora') + ' (' + ((L.dados.pedidos || []).filter((p) => p.transportadora === t).length) + ')'); })),
+        h('div', { class: 'lote-chips' }, transps.map((t) => { const k = L.tOrdem.indexOf(t); return h('button', { class: 'lote-chip' + (k >= 0 ? ' on' : ''), 'aria-pressed': k >= 0 ? 'true' : 'false', onclick: () => { if (k >= 0) L.tOrdem.splice(k, 1); else L.tOrdem.push(t); desenhar(); } }, k >= 0 ? h('b', null, String(k + 1)) : null, ' ' + (t || 'sem transportadora') + ' (' + ((L.dados.pedidos || []).filter((p) => p.transportadora === t).length) + ')'); })),
         h('div', { class: 'lote-chips' }, h('button', { class: 'ped-btn sec', onclick: () => { L.tOrdem = []; desenhar(); } }, 'Limpar ordem'),
           h('button', { class: 'ped-btn sec', disabled: !L.tOrdem.length, onclick: () => { for (const p of (L.dados.pedidos || [])) { if (L.tOrdem.includes(p.transportadora)) L.sel.add(p.pedido); else L.sel.delete(p.pedido); } desenhar(); } }, 'Selecionar só as escolhidas'))) : null);
     const naoImp = vis.filter((p) => !p.impresso), jaImp = vis.filter((p) => p.impresso), nSelNao = naoImp.filter((p) => L.sel.has(p.pedido)).length, nSelJa = jaImp.filter((p) => L.sel.has(p.pedido)).length;
@@ -387,11 +404,11 @@
         h('button', { class: 'ped-btn verde', disabled: !naoImp.length || L.imprimindo, onclick: () => imprimirLote(true) }, L.imprimindo ? 'Preparando…' : '🖨 Imprimir TODOS os não impressos (' + naoImp.length + ')')),
       naoImp.length ? tabela(naoImp) : h('p', { class: 'ped-dica' }, 'Nada pendente: tudo o que está na lista já foi impresso.'),
       h('div', { class: 'lote-rodape' }, h('span', { class: 'rom-prog' }, nSelNao + ' selecionado(s)'), h('span', { class: 'esp' }),
-        h('button', { class: 'ped-btn sec', disabled: !nSelNao || L.imprimindo, onclick: () => imprimirLote(false) }, '🖨 Imprimir só os ' + (nSelNao || '') + ' selecionado(s)')));
+        h('button', { class: 'ped-btn sec', disabled: !nSelNao || L.imprimindo, onclick: () => imprimirLote('nao') }, '🖨 Imprimir só os ' + (nSelNao || '') + ' selecionado(s)')));
     const secJa = h('div', { class: 'lote-sec ja' },
       h('div', { class: 'lote-sec-topo' }, h('h3', null, 'Já impressos (' + jaImp.length + ')'), h('span', { class: 'esp' }),
         h('button', { class: 'ped-btn sec', disabled: !nSelJa, onclick: () => desmarcarImpressos() }, 'Marcar como não impresso'),
-        h('button', { class: 'ped-btn', disabled: !nSelJa || L.imprimindo, onclick: () => imprimirLote(false) }, '🖨 Reimprimir ' + (nSelJa || '') + ' selecionado(s)')),
+        h('button', { class: 'ped-btn', disabled: !nSelJa || L.imprimindo, onclick: () => imprimirLote('ja') }, '🖨 Reimprimir ' + (nSelJa || '') + ' selecionado(s)')),
       h('p', { class: 'ped-dica' }, 'Estes já saíram na impressora e não entram no "Imprimir TODOS". Para imprimir de novo, marque e use "Reimprimir".'),
       jaImp.length ? tabela(jaImp, (p) => fmtHora(p.impresso.em) + (p.impresso.por ? ' · ' + p.impresso.por : '')) : null);
     const corpo = h('div', { class: 'ped-cartao' },
@@ -469,8 +486,9 @@
     const n = so(valor).replace(/^0+/, '');
     est.numero = String(valor || '').trim(); est.erro = ''; est.aviso = '';
     if (n.length < 4) { est.erro = 'Digite o número do pedido (pelo menos 4 números).'; est.rom = null; return desenhar(); }
-    est.buscando = true; desenhar();
+    const meu = est.seqBusca = (est.seqBusca || 0) + 1; est.buscando = true; desenhar();
     const r = await api('/api/separacao/pedido?numero=' + encodeURIComponent(n));
+    if (meu !== est.seqBusca) return; // chegou uma resposta de busca mais antiga: descarta
     est.buscando = false;
     if (r.status === 401) { est.sessao = null; return telaEntrar(); }
     if (!r.ok) { est.rom = null; est.erro = r.erro; return desenhar(); }
@@ -536,7 +554,7 @@
     if (!window.ExcelJS) await new Promise((ok, no) => { const s = document.createElement('script'); s.src = '/vendor-exceljs.js'; s.onload = ok; s.onerror = () => no(new Error('A biblioteca do Excel não carregou.')); document.head.append(s); });
     const wb = new window.ExcelJS.Workbook(); await wb.xlsx.load(await arq.arrayBuffer());
     const ws = wb.worksheets[0]; if (!ws) return [];
-    const out = []; ws.eachRow({ includeEmpty: false }, (row) => { const v = row.values.slice(1).map((c) => (c && typeof c === 'object' ? (c.result != null ? c.result : c.text != null ? c.text : '') : c == null ? '' : c)); out.push(v.map((x) => String(x).trim())); });
+    const out = []; ws.eachRow({ includeEmpty: false }, (row) => { const v = row.values.slice(1).map((c) => (c && typeof c === 'object' ? (c.richText ? c.richText.map((t) => t.text).join('') : c.result != null ? c.result : c.text != null ? c.text : '') : c == null ? '' : c)); out.push(v.map((x) => String(x).trim())); });
     return out;
   }
   async function enviarEnderecos(arq, saida, opcoes) {
@@ -564,6 +582,7 @@
       if (!m) { saida.replaceChildren(h('div', { class: 'ped-erro' }, 'Não achei coluna de endereço (Local/Endereço) junto com Lote ou Produto. Esta planilha não tem endereço, então não dá para vincular o lote. Títulos esperados, por ex.: Lote, Produto, Local.')); return false; }
       const arm = opcoes.arm, ehSter = /sterigenics|complemento/i.test(arq.name); // planilha da Sterigenics (lote + local/caixa): vale só para o lote que não tem endereço na planilha de endereços
       const dados = linhas.slice(m.de).map((l) => ({ lote: m.col.lote !== undefined ? l[m.col.lote] : '', produto: m.col.produto !== undefined ? l[m.col.produto] : '', endereco: l[m.col.endereco], qt: m.col.qt !== undefined ? l[m.col.qt] : '', local: (m.col.local !== undefined && l[m.col.local]) || arm, padrao: ehSter })).filter((x) => (x.lote || (!ehSter && x.produto)) && x.endereco);
+      const semDados = Math.max(0, linhas.slice(m.de).filter((l) => l.some((x) => String(x).trim())).length - dados.length);
       if (!dados.length) { saida.replaceChildren(h('div', { class: 'ped-erro' }, 'Nenhuma linha com lote/produto e endereço.')); return false; }
       let aceitas = 0, ignoradas = 0, produtos = 0, lotes = 0;
       for (let i = 0; i < dados.length; i += 5000) {
@@ -572,7 +591,7 @@
         if (!r.ok) { saida.replaceChildren(h('div', { class: 'ped-erro' }, r.erro)); return false; }
         aceitas += r.dados.aceitas; ignoradas += r.dados.ignoradas; produtos = r.dados.produtos; lotes = r.dados.lotes;
       }
-      saida.replaceChildren(h('div', { class: 'ped-ok' }, ehSter ? '✓ Complemento de endereços (Sterigenics/complemento): ' + new Set(dados.map((x) => x.lote)).size + ' lotes (' + aceitas + ' linhas). Vale só para o lote que não tem endereço na planilha principal.' : '✓ ' + lotes + ' lotes e ' + produtos + ' produtos com endereço (' + aceitas + ' linhas' + (ignoradas ? ', ' + ignoradas + ' ignoradas' : '') + ').'));
+      saida.replaceChildren(h('div', { class: 'ped-ok' }, ehSter ? '✓ Complemento de endereços (Sterigenics/complemento): ' + new Set(dados.map((x) => x.lote)).size + ' lotes (' + aceitas + ' linhas). Vale só para o lote que não tem endereço na planilha principal.' : '✓ ' + lotes + ' lotes e ' + produtos + ' produtos com endereço (' + aceitas + ' linhas' + (ignoradas ? ', ' + ignoradas + ' ignoradas' : '') + ').' + (semDados ? ' ⚠ ' + semDados + ' linha(s) da planilha sem lote ou sem endereço ficaram de fora.' : '')));
       carregarAdmin(false); return true; /* sem redesenhar: o aviso do envio fica na tela */
     } catch (e) { saida.replaceChildren(h('div', { class: 'ped-erro' }, 'Não consegui ler o arquivo: ' + (e && e.message ? e.message : e))); return false; }
   }
@@ -620,5 +639,6 @@
     const p = new URL(location.href).searchParams.get('p');
     if (p) buscar(p);
   }
+  window.PedidoUI = { focar() { const c = document.getElementById('numero'); if (c && !est.tela) { c.focus({ preventScroll: true }); c.select(); } } }; // o Control chama ao voltar para a aba: o próximo bipe cai no campo
   iniciar();
 })();
