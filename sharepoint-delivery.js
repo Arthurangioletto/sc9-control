@@ -1,5 +1,6 @@
 const crypto = require('node:crypto');
 const { parseDelivery } = require('./experiments/sharepoint-local/delivery.cjs');
+const { lerPedidosDaEntrega } = require('./entrega-leve.js');
 const VAULT = 'entrega-online-conexao.json', SNAPSHOT = 'entrega-online-posicao.json';
 const scopes = ['https://graph.microsoft.com/Files.Read'];
 const fail = message => Object.assign(new Error(message), { publicMessage: message });
@@ -122,12 +123,13 @@ function createService({ config, key, load, save, fetch: request = global.fetch,
         }
         const data = await bytes(content);
         stage = 'parse';
-        const workbook = await (parseWorkbook || loadDeliveryWorkbook)(data);
-        const parsed = parseDelivery(workbook, settings.sheet);
+        // leitura leve (só a coluna de pedidos, em fluxo): o ExcelJS carregava todas as abas célula a célula (+176 MB por leitura num xlsx de 2,6 MB).
+        // parseWorkbook (injeção de teste) continua usando o caminho completo.
+        const parsed = parseWorkbook ? parseDelivery(await parseWorkbook(data), settings.sheet) : await lerPedidosDaEntrega(data, settings.sheet);
         const success = new Date(now()).toISOString();
         const next = { context, warehouse: 'Cambuci', etag: metadata.eTag,
           version: crypto.createHash('sha256').update(context + metadata.eTag).digest('hex'),
-          pedidos: [...parsed.orders.keys()], lastSuccess: success, modifiedAt: metadata.lastModifiedDateTime };
+          pedidos: parsed.pedidos || [...parsed.orders.keys()], lastSuccess: success, modifiedAt: metadata.lastModifiedDateTime };
         stage = 'save';
         await save(SNAPSHOT, next);
         cached = next; lastSuccess = success; lastError = '';

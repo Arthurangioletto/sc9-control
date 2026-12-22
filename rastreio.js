@@ -25,7 +25,22 @@
   }
   const numeroDaNota = (x) => { const d = String(x == null ? '' : x).trim().replace(/\.0+$/, '').replace(/\D/g, '').replace(/^0+/, ''); return d.length >= 3 && d.length <= 12 ? d : ''; };
 
-  const mapa = (v) => (!v ? new Map() : v instanceof Map ? v : Array.isArray(v) ? new Map(v) : new Map(Object.entries(v)));
+  // Listas da base (sc5PorPedido, faturamento, entregaInfo: milhares de pares) viravam um Map NOVO a cada consulta de cada pedido; agora um Map por lista (a base é um objeto compartilhado e só leitura)
+  const mapasPorLista = new WeakMap();
+  const mapa = (v) => {
+    if (!v) return new Map(); if (v instanceof Map) return v;
+    if (typeof v !== 'object') return new Map(Object.entries(v));
+    let m = mapasPorLista.get(v); if (!m) { m = Array.isArray(v) ? new Map(v) : new Map(Object.entries(v)); mapasPorLista.set(v, m); }
+    return m;
+  };
+  // linhas do SC9 por pedido normalizado (uma varredura por base carregada, em vez de uma por consulta)
+  const linhasPorBase = new WeakMap();
+  function linhasDoPedido(snapshot, pedido) {
+    const orders = snapshot.orders; if (!Array.isArray(orders)) return [];
+    let c = linhasPorBase.get(orders);
+    if (!c) { c = new Map(); for (const o of orders) { if (!o) continue; const k = normalizarPedido(o.pedido); if (!k) continue; const l = c.get(k); if (l) l.push(o); else c.set(k, [o]); } linhasPorBase.set(orders, c); }
+    return c.get(pedido) || [];
+  }
   const iso = (v) => {
     if (!v) return '';
     const d = v instanceof Date ? v : new Date(v);
@@ -105,7 +120,7 @@
     const pedido = normalizarPedido(pedidoDigitado);
     const atualizadoEm = snapshot ? iso(snapshot.savedAt) : '';
     if (!pedido || !snapshot) return { achado: false, pedido: pedido || '', atualizadoEm };
-    const linhas = (snapshot.orders || []).filter((o) => o && normalizarPedido(o.pedido) === pedido);
+    const linhas = linhasDoPedido(snapshot, pedido);
     if (!linhas.length) { const bq = bloqueioDoPedido(snapshot, pedido); return bq ? { achado: false, pedido, atualizadoEm, bloqueio: Object.assign(bq, { parcial: false }) } : { achado: false, pedido, atualizadoEm }; }
 
     const v = juntarLinhas(linhas);

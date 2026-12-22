@@ -52,7 +52,7 @@
     ];
     return h('section',{className:'sc9-live-overview','aria-label':'Resumo do Monitor ao vivo'},
       h('div',{className:'sc9-live-heading'},h('div',null,h('h2',null,'Operação do '+(data.armazem==='Tambore'?'Tamboré':'Cambuci')),h('p',null,'Hoje, ',new Date(now).toLocaleDateString('pt-BR',{timeZone:'America/Sao_Paulo'}),' · os filtros das outras telas não se aplicam a este monitor.'),h('span',{className:'sc9-live-status is-'+state.tone,role:error?'alert':'status'},state.label)),actions(busy,onRefresh,onTV)),
-      h('div',{className:'sc9-live-source'},h('span',null,'Base SC9 salva em: ',date(data.savedAt)),h('span',null,'Consulta calculada em: ',date(data.atualizadoEm)),h('span',null,'Consulta automática a cada 6 segundos enquanto a tela está visível. Isso não importa um novo SC9.')),
+      h('div',{className:'sc9-live-source'},h('span',null,'Base SC9 salva em: ',date(data.savedAt)),h('span',null,'Consulta calculada em: ',date(data.atualizadoEm)),h('span',null,'Consulta automática a cada 30 segundos enquanto a tela está visível. Isso não importa um novo SC9.')),
       error&&h('p',{className:'sc9-live-error'},error,' Os números abaixo são da última consulta recebida; uma nova tentativa será feita automaticamente.'),
       h('div',{className:'sc9-live-metrics'},metrics.map(([label,value,help])=>h('div',{className:'sc9-live-metric',key:label},h('span',null,label),h('strong',null,number(value)),h('p',null,help)))),
       h('p',{className:'sc9-live-help'},'Indicadores com critérios diferentes; não devem ser somados. ',h('a',{href:'#sc9-live-priorities'},'Consultar prioridades ↓')));
