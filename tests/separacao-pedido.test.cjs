@@ -312,3 +312,14 @@ test('consulta por lista: junta repetidos (uma linha por item), acha no SC9 mesm
   assert.ok(['separado', 'conferido', 'faturado'].includes(D.pedidos.find((x) => x.pedido === '400009').sc9), 'pedido já separado no SC9 também aparece');
   assert.equal(D.pedidos.find((x) => x.pedido === '1234').codigoBarras, '001234');
 });
+
+test('lote com mais de 15 dígitos não perde precisão; zeros à esquerda e .0 continuam saindo', () => {
+  const m = Sep.montarMapaEnderecos([{ lote: '12345678901234567890', endereco: 'A1', local: '03' }, { lote: '12345678901234567891', endereco: 'B2', local: '03' }, { lote: '0168702.0', endereco: 'C3', local: '03' }]).mapa;
+  assert.equal(Sep.enderecoDoItem(m, 'Tambore', { lote: '12345678901234567890' }).endereco, 'A1');
+  assert.equal(Sep.enderecoDoItem(m, 'Tambore', { lote: '12345678901234567891' }).endereco, 'B2');
+  assert.equal(Sep.enderecoDoItem(m, 'Tambore', { lote: '168702' }).endereco, 'C3');
+});
+test('relatório por dia recusa data impossível com 400 (não 500)', async () => {
+  assert.equal((await S.call('/api/separacao/relatorio-dias?de=2026-13-45', undefined, { cookie: S.admin })).status, 400);
+  assert.equal((await S.call('/api/separacao/relatorio-dias?de=2026-02-31', undefined, { cookie: S.admin })).status, 400);
+});

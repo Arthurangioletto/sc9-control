@@ -465,6 +465,7 @@ const LIMITES_CORPO = {
   "/api/entradas-tdc/notas": 8 * 1024 * 1024, "/api/entradas-tdc/fichas": 8 * 1024 * 1024,
   // Transferência e Retém: o documento grava a base e os registros juntos; acima de ~1.200 itens passava de 1 MB e o servidor recusava (413) sem salvar
   "/api/gaveta/carga": MAX_BODY_BYTES, // cargas SB8/ZZ2/SB1 da Gaveta (milhares de linhas; já passava de 1 MB com ~15 mil)
+  "/api/separacao/enderecos": 4 * 1024 * 1024, // planilha de endereços do Pedido: blocos de até 5.000 linhas passam de 1 MB
   "/api/transferencia-documentos": 10 * 1024 * 1024, "/api/retem-documentos": 10 * 1024 * 1024,
   "/api/entradas-tdc/fotos": 2 * 1024 * 1024, // foto já reduzida (a rota barra > 900 KB; em base64 ≈ 1,2 MB)
   "/api/whatsapp/ingest": 2.5 * 1024 * 1024, // uma mensagem por chamada (até uma imagem de 1,5 MB em base64, para a leitura por IA)
