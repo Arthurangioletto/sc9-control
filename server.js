@@ -1179,17 +1179,61 @@ function montarDashboardLive(p, bipadosHoje, arm) {
 }
 function r1(ms) { return Math.round(ms / 3600000 * 10) / 10; }
 
-let dashboardCache = null, dashboardCacheTb = null; // Cambuci / Tamboré (cada armazém tem o seu)
+let dashboardCache = null; // cache legado de dashboardCarregar
+// BEGIN MONITOR CACHE
+// Cache curto por armazém; chamadas concorrentes compartilham uma promessa.
+// Invalidação impede que um cálculo anterior à nova coleta volte ao cache.
+function createMonitorCache({ ttlMs = 15000, now = Date.now } = {}) {
+  const states = new Map();
+  function state(key) {
+    if (!states.has(key)) states.set(key, { generation: 0, value: undefined, at: 0, pending: null });
+    return states.get(key);
+  }
+  function invalidate(key) {
+    const s = state(key);
+    s.generation++;
+    s.value = undefined;
+    s.at = 0;
+  }
+  async function get(key, compute) {
+    const s = state(key);
+    if (s.value !== undefined && now() - s.at < ttlMs) return s.value;
+    if (s.pending) {
+      const { generation, promise } = s.pending;
+      // Não iniciar outro cálculo pesado enquanto um anterior roda.
+      if (generation !== s.generation) {
+        await promise.catch(() => {});
+        return get(key, compute);
+      }
+      return promise;
+    }
+    const generation = s.generation;
+    const promise = Promise.resolve().then(compute).then(value => {
+      if (s.generation === generation) { s.value = value; s.at = now(); }
+      return value;
+    }).finally(() => {
+      if (s.pending?.promise === promise) s.pending = null;
+    });
+    s.pending = { generation, promise };
+    return promise; // a leitura já iniciada pode terminar, mas nunca repovoa o cache invalidado.
+  }
+  return { get, invalidate };
+}
+// END MONITOR CACHE
+const liveMonitorCache = createMonitorCache();
+function invalidarMonitor(arm) { liveMonitorCache.invalidate(dashArm(arm)); }
 let dashboardOrdersCache = null, dashboardOrdersCacheTb = null;
+const dashboardOrdersGeneration = { Cambuci: 0, Tambore: 0 };
 async function dashboardOrdersCarregar(arm) {
-  const tb = dashArm(arm) === "Tambore";
+  const local = dashArm(arm), tb = local === "Tambore";
+  const generation = dashboardOrdersGeneration[local];
   const c = tb ? dashboardOrdersCacheTb : dashboardOrdersCache;
   // a base só muda no /api/save (que zera este cache); reler e reparsear o JSON grande a cada 5 s por poll enchia a memória (OOM no plano de 512 MB)
   if (c && Date.now() - c.at < SNAPSHOT_TTL_MS) return c.data;
   let novo;
   try { novo = { at: Date.now(), data: await objLoad(DASH_ARMAZENS[dashArm(arm)].orders) }; }
   catch (e) { if (c) return c.data; throw e; }
-  if (tb) dashboardOrdersCacheTb = novo; else dashboardOrdersCache = novo;
+  if (generation === dashboardOrdersGeneration[local]) { if (tb) dashboardOrdersCacheTb = novo; else dashboardOrdersCache = novo; }
   return novo.data;
 }
 // Monta o dashboard NA HORA, cruzando o último SC9 salvo com os bipes de HOJE
@@ -1198,9 +1242,10 @@ async function dashboardOrdersCarregar(arm) {
 // bipe novo aparece pra todo mundo em, no máximo, esses poucos segundos —
 // sem precisar subir um SC9 de novo.
 async function dashboardAoVivo(armIn) {
-  const arm = dashArm(armIn), tb = arm === "Tambore";
-  const cacheAtual = tb ? dashboardCacheTb : dashboardCache;
-  if (cacheAtual && Date.now() - cacheAtual.at < 4000) return cacheAtual.data;
+  const arm = dashArm(armIn);
+  return liveMonitorCache.get(arm, () => calcularDashboardAoVivo(arm));
+}
+async function calcularDashboardAoVivo(arm) {
   const importada = await dashboardOrdersCarregar(arm);
   // Cambuci: se o coletor do portal estiver ativo, a leitura do portal alimenta o Monitor (o resto do SC9 continua da base importada)
   const pi = portalIntegration(); // Cambuci (01/01) e Tamboré (03/01): cada um com a sua leitura do portal
@@ -1242,7 +1287,6 @@ async function dashboardAoVivo(armIn) {
     dash.tendenciaDiaria = Object.entries(dias).sort(([a], [b]) => a.localeCompare(b))
       .map(([dia, v]) => ({ dia, pedidos: v.pedidosHoje || 0, pecas: v.pecasHoje || 0 }));
   } catch (e) { console.error("Erro ao atualizar o histórico do dashboard:", e); dash.historico = {}; dash.ontem = null; dash.tendenciaDiaria = []; }
-  if (tb) dashboardCacheTb = { at: Date.now(), data: dash }; else dashboardCache = { at: Date.now(), data: dash };
   return dash;
 }
 let indiceCache = null, indiceEtag = null;
@@ -1315,6 +1359,7 @@ async function saidaGravar(dia, novo) {
   novo.versao = (novo.versao || 0) + 1;
   await objSave(saidaObj(dia), novo);
   saidaCache.set(dia, novo);
+  // O cache curto do monitor expira em até 15 s; não recalcular a cada bipe.
   // marca no ÍNDICE COMPARTILHADO (arquivo pequeno) se esse dia ainda tem
   // pendente — é essa marca que deixa a reconciliação pular um dia inteiro
   // SEM BAIXAR NADA do Supabase, em vez de precisar abrir o dia só pra
@@ -1422,6 +1467,7 @@ async function saidaApagar(diasPedidos) {
       pedidos += (await saidaCarregar(dia)).entries.length;
       await objDelete(saidaObj(dia));
       saidaCache.delete(dia);
+      invalidarMonitor("Cambuci"); invalidarMonitor("Tambore");
     }
     const restantes = idx.dias.filter((d) => !diasPedidos.includes(d));
     const exportados = { ...idx.exportados };
@@ -2093,7 +2139,7 @@ async function handleApi(req, res, pathname) {
       const body = await readJsonBody(req);
       if (!body) return sendJson(res, 400, { error: "JSON inválido" });
       const result = await pi.receive(body);
-      if (result && result.local === "Tambore") dashboardCacheTb = null; else dashboardCache = null;
+      invalidarMonitor(result && result.local === "Tambore" ? "Tambore" : "Cambuci");
       return sendJson(res, 200, result);
     } catch (error) { console.error("Falha ao receber coleta do portal:", error.message); return sendJson(res, 400, { error: "Painel inválido, local incorreto ou leitura fora de ordem" }); }
   }
@@ -2512,7 +2558,7 @@ async function handleApi(req, res, pathname) {
         const valoresPorNFSlim = (payload.valores || []).filter(([k]) => nfsRelevantes.has(String(k)));
         const faturamentoPorNFSlim = (payload.faturamento || []).filter(([k]) => nfsRelevantes.has(String(k)));
         await objSave(DASH_ARMAZENS[arm].orders, { savedAt: payload.savedAt, sc5PorPedido: payload.sc5PorPedido || [], orders: ordersCambuci, topItens, valoresPorNF: valoresPorNFSlim, faturamentoPorNF: faturamentoPorNFSlim });
-        if (arm === "Tambore") { dashboardOrdersCacheTb = null; dashboardCacheTb = null; } else { dashboardOrdersCache = null; dashboardCache = null; } // força reler/recalcular com a base nova
+        dashboardOrdersGeneration[arm]++; if (arm === "Tambore") dashboardOrdersCacheTb = null; else dashboardOrdersCache = null; invalidarMonitor(arm); // força reler/recalcular com a base nova
         await dashboardRegistrarSincronizacao(arm);
       };
         await gravarDashArmazem("Cambuci");
@@ -5589,7 +5635,7 @@ async function handleApi(req, res, pathname) {
     try {
       const armDash = dashArm(new URL(req.url, "http://x").searchParams.get("armazem"));
       const d = await dashboardAoVivo(armDash);
-      const base = d || { totalPedidos: 0, emProcesso: 0, liberadosHoje: 0, pendenciasAntigas: 0, concluidosHoje: 0, valorFaturadoHoje: null, valorFaturadoTotal: null, armazem: armDash, topItens: [], porEtapa: {}, etapaOrdem: ETAPA_ORDEM, etapaLabel: ETAPA_LABEL, porTransp: [], porHora: {}, porHoraPecas: {}, porHoraLiberados: {}, porHoraExpedidos: {}, porTurno: {}, rankingEtapas: [], sla: null, historico: {}, tendenciaDiaria: [], ontem: null, savedAt: null };
+      const base = d ? { ...d } : { totalPedidos: 0, emProcesso: 0, liberadosHoje: 0, pendenciasAntigas: 0, concluidosHoje: 0, valorFaturadoHoje: null, valorFaturadoTotal: null, armazem: armDash, topItens: [], porEtapa: {}, etapaOrdem: ETAPA_ORDEM, etapaLabel: ETAPA_LABEL, porTransp: [], porHora: {}, porHoraPecas: {}, porHoraLiberados: {}, porHoraExpedidos: {}, porTurno: {}, rankingEtapas: [], sla: null, historico: {}, tendenciaDiaria: [], ontem: null, savedAt: null };
       // meta mensal de faturamento — geral, somando todos os armazéns (não é
       // por armazém). Só vale pro mês corrente; se o mês virou, a meta antiga
       // não se aplica mais (fica null até alguém definir a do mês novo).
@@ -5623,7 +5669,7 @@ async function handleApi(req, res, pathname) {
       // não "hoje" fixo, pelo mesmo motivo do cálculo do valor (ver /api/save).
       const geralAtual = await valorGeralCarregar();
       const registro = await metaFaturamentoSalvar(valor, sess.usuario || "admin", geralAtual ? geralAtual.mes : mesSP());
-      dashboardCache = null; // já reflete a meta nova na próxima consulta
+      invalidarMonitor("Cambuci"); invalidarMonitor("Tambore"); // reflete a meta nova na próxima consulta
       return sendJson(res, 200, { ok: true, meta: registro });
     } catch (e) { return sendJson(res, 500, erroPublico(e, "erro ao salvar a meta")); }
   }
