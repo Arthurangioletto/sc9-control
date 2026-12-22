@@ -335,3 +335,8 @@ body.ped { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, san
 .lista-area { width: 100%; box-sizing: border-box; font-family: ui-monospace, Menlo, Consolas, monospace; min-height: 9em; resize: vertical; }
 .lista-resumo p { margin: 6px 0; } .lote-tab tr.bloq { background: #fdeaea; }
 @media print { .lista-area, .lista-resumo { display: none !important; } }
+
+/* revisão: selects não estouram o cartão no celular; lote não quebra na impressão; contraste do 'sem endereço' */
+.ped-sel { max-width: 100%; }
+@media print { .item .lote, .rl-item .rl-lote { word-break: normal !important; overflow-wrap: normal !important; white-space: nowrap !important; } }
+.item .end.vazio { color: #6b778a; }

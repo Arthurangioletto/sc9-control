@@ -88,7 +88,7 @@
   function irParaAba(f, aba) { try { const w = f.ifr.contentWindow, a = w && (w.DistribuicaoUI || w.ErrosUI); if (a && a.irPara) a.irPara(aba); } catch (e) { /* ainda carregando */ } }
   function focarFrame(id) {
     const f = est.frames.get(id); if (!f || est.ativo !== id) return;
-    try { const w = f.ifr.contentWindow; if (!w) return; w.focus(); const a = w.ErrosUI || w.DistribuicaoUI; if (a && a.focar) a.focar(); } catch (e) { /* ainda carregando */ }
+    try { const w = f.ifr.contentWindow; if (!w) return; w.focus(); const a = w.ErrosUI || w.DistribuicaoUI || w.PedidoUI; if (a && a.focar) a.focar(); } catch (e) { /* ainda carregando */ }
   }
   function ajustarAltura() {
     for (const f of est.frames.values()) {
