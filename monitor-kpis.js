@@ -113,7 +113,93 @@ ${p.pendentes != null ? `<span class="pend" title="${p.pendPecas != null ? esc(n
     if (!itens.length) return '<p class="sc9k-alertas ok">Nenhum pedido acima do prazo.</p>';
     return `<p class="sc9k-alertas"><span class="t">Atenção, acima do prazo:</span> ${itens.map(([n, t]) => `<span class="a"><b>${num(n)}</b> ${esc(t)}</span>`).join('')}<a href="#" data-sc9k="prioridades">Ver prioridades</a></p>`;
   }
-  // estado: { dados, erro, carregando, agora }
+
+  // ---- Logística (por transportadora e por turno) e Análise (gráficos) ----
+  // Horário de corte por transportadora: mesma tabela que o Monitor já usa no navegador (Brasil e Retira 02/03/04 às 13h; São Paulo às 16h, sexta 15h).
+  const CORTES = { 'brasil': { h: 13, m: 0 }, 'retira 02': { h: 13, m: 0 }, 'retira 03': { h: 13, m: 0 }, 'retira 04': { h: 13, m: 0 }, 'sao paulo': { h: 16, m: 0, sexta: { h: 15, m: 0 } } };
+  const fmtPartesSP = new Intl.DateTimeFormat('en-US', { timeZone: TZ, weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const dur = (min) => (min >= 60 ? Math.floor(min / 60) + ' h ' + String(min % 60).padStart(2, '0') + ' min' : min + ' min');
+  const hm = (c) => String(c.h).padStart(2, '0') + ':' + String(c.m).padStart(2, '0');
+  // próximo corte da transportadora, no relógio de São Paulo
+  function proximoCorte(nome, agoraMs) {
+    const c0 = CORTES[semAcento(nome)];
+    if (!c0) return { tipo: 'sem' };
+    const p = {}; for (const x of fmtPartesSP.formatToParts(new Date(agoraMs))) p[x.type] = x.value;
+    const c = p.weekday === 'Fri' && c0.sexta ? c0.sexta : c0, agoraMin = +p.hour * 60 + +p.minute, corteMin = c.h * 60 + c.m;
+    if (p.weekday === 'Sat' || p.weekday === 'Sun') return { tipo: 'proximo', texto: 'segunda ' + hm(CORTES[semAcento(nome)]) };
+    if (agoraMin < corteMin) return { tipo: 'hoje', faltamMin: corteMin - agoraMin, hm: hm(c) };
+    return { tipo: 'encerrado', hm: hm(c) };
+  }
+  const TURNOS = [{ id: 'manha', nome: 'Manhã', faixa: '6h às 14h', horas: [6, 7, 8, 9, 10, 11, 12, 13] }, { id: 'tarde', nome: 'Tarde', faixa: '14h às 22h', horas: [14, 15, 16, 17, 18, 19, 20, 21] }, { id: 'noite', nome: 'Noite', faixa: '22h às 6h', horas: [22, 23, 0, 1, 2, 3, 4, 5] }];
+  // resultado de hoje por turno (peças e pedidos de cada etapa), a partir do por-hora que o servidor já manda
+  function porTurno(k) {
+    return TURNOS.map((t) => {
+      const r = { id: t.id, nome: t.nome, faixa: t.faixa, atual: t.horas.includes(k.horaAtual) };
+      for (const m of ['separadas', 'conferidas', 'expedidas']) {
+        let pc = 0, pd = 0; for (const h of t.horas) { pc += (k.porHora[m] && k.porHora[m][h]) || 0; pd += (k.porHoraPedidos && k.porHoraPedidos[m] && k.porHoraPedidos[m][h]) || 0; }
+        r[m] = { pecas: pc, pedidos: pd };
+      }
+      return r;
+    });
+  }
+  const tempoTxt = (ms) => { const min = Math.round(ms / 60000); if (min < 60) return min + ' min'; const h = Math.floor(min / 60); return h >= 24 ? Math.floor(h / 24) + ' d ' + (h % 24) + ' h' : h + ' h ' + String(min % 60).padStart(2, '0') + ' min'; };
+  const ETAPAS_COR = { aSeparar: ['A separar', '#9B4B08'], emSeparacaoOuConferencia: ['Em separação / conferência', '#123B7A'], aguardandoFaturamento: ['Conferido, aguardando expedição / faturar', '#6D3FC4'], aguardandoColeta: ['Faturado, pronto para coleta', '#0A7A67'] };
+  const secao = (id, titulo, resumo, padrao, ab, corpo) => { const aberta = ab && ab[id] !== undefined ? ab[id] : padrao; return `<details class="sc9k-sec" data-sec="${id}"${aberta ? ' open' : ''}><summary><span class="t">${esc(titulo)}</span><span class="r">${esc(resumo)}</span></summary><div class="c">${corpo}</div></details>`; };
+
+  function logisticaHtml(d, agora, ab) {
+    const k = d.kpis, linhas = (d.porTransp || []).filter((t) => t.pendentes > 0 || t.expedidoHoje > 0);
+    const tot = linhas.reduce((a, t) => ({ ab: a.ab + t.pendentes, pr: a.pr + t.aguardandoColeta, ex: a.ex + t.expedidoHoje, pc: a.pc + t.pecasPendentes }), { ab: 0, pr: 0, ex: 0, pc: 0 });
+    const resumo = linhas.length ? `${num(tot.ab)} pedidos abertos · ${num(tot.pr)} prontos para coleta · ${num(tot.ex)} expedidos hoje` : 'sem pedidos por transportadora';
+    let tabela;
+    if (!linhas.length) tabela = '<p class="sc9k-vazio">Nenhum pedido aberto nem expedido hoje por transportadora neste armazém.</p>';
+    else {
+      const visiveis = linhas.slice(0, 12);
+      const corte = (t) => {
+        const c = proximoCorte(t.nome, agora), ainda = t.aSeparar + t.emSeparacaoOuConferencia;
+        if (c.tipo === 'sem') return '<span class="sc9k-corte sem">sem horário cadastrado</span>';
+        if (c.tipo === 'hoje') return `<span class="sc9k-corte${c.faltamMin <= 90 && ainda > 0 ? ' urge' : ''}"><span><b>${c.hm}</b> · faltam ${dur(c.faltamMin)}</span>${ainda > 0 ? `<small>${num(ainda)} ainda na separação/conferência</small>` : ''}</span>`;
+        if (c.tipo === 'encerrado') return `<span class="sc9k-corte enc">encerrou às ${c.hm}</span>`;
+        return `<span class="sc9k-corte">${esc(c.texto)}</span>`;
+      };
+      const linha = (t) => `<tr><th scope="row">${esc(t.nome)}</th><td data-l="Abertos"><b>${num(t.pendentes)}</b></td><td data-l="A separar">${num(t.aSeparar)}</td><td data-l="Em separação / conferência">${num(t.emSeparacaoOuConferencia)}</td><td data-l="Aguardando expedição / faturar">${num(t.aguardandoFaturamento)}</td><td data-l="Prontos p/ coleta" class="pr">${num(t.aguardandoColeta)}</td><td data-l="Expedidos hoje" class="ex">${num(t.expedidoHoje)}</td><td data-l="Peças pendentes">${num(t.pecasPendentes)}</td><td data-l="Atrasados">${t.atrasados > 0 ? `<span class="atr">${num(t.atrasados)}</span>` : '0'}</td><td data-l="Próximo corte">${corte(t)}</td></tr>`;
+      tabela = `<div class="sc9k-tab"><table><caption class="sr">Resultado por transportadora, hoje</caption><thead><tr><th scope="col">Transportadora</th><th scope="col">Abertos</th><th scope="col">A separar</th><th scope="col">Sep./conf.</th><th scope="col">Aguard. exp./faturar</th><th scope="col">Prontos p/ coleta</th><th scope="col">Expedidos hoje</th><th scope="col">Peças pendentes</th><th scope="col">Atrasados</th><th scope="col">Próximo corte</th></tr></thead><tbody>${visiveis.map(linha).join('')}</tbody><tfoot><tr><th scope="row">Total${linhas.length > 12 ? ' (inclui ' + (linhas.length - 12) + ' não listadas)' : ''}</th><td data-l="Abertos"><b>${num(tot.ab)}</b></td><td></td><td></td><td></td><td data-l="Prontos p/ coleta" class="pr">${num(tot.pr)}</td><td data-l="Expedidos hoje" class="ex">${num(tot.ex)}</td><td data-l="Peças pendentes">${num(tot.pc)}</td><td></td><td></td></tr></tfoot></table></div>`;
+    }
+    const turnos = porTurno(k).map((t) => `<div class="sc9k-turno${t.atual ? ' atual' : ''}"><h4>${t.nome} <small>${t.faixa}${t.atual ? ' · agora' : ''}</small></h4>${['separadas', 'conferidas', 'expedidas'].map((m, i) => `<p><span>${CARDS[i].titulo}</span><b>${num(t[m].pecas)}</b> peças <small>${num(t[m].pedidos)} ${t[m].pedidos === 1 ? 'pedido' : 'pedidos'}</small></p>`).join('')}</div>`).join('');
+    return secao('logistica', 'Logística', resumo, true, ab, `${tabela}<h3 class="sc9k-sub">Resultado por turno, hoje</h3><div class="sc9k-turnos">${turnos}</div><p class="sc9k-rodape">Abertos = pedidos ainda não expedidos, de qualquer dia. Prontos para coleta = nota fiscal emitida, falta a transportadora retirar. Horários de corte conforme o cadastro do Monitor; transportadora sem horário aparece como "sem horário cadastrado".</p>`);
+  }
+
+  // ---- gráficos em SVG/CSS próprios ----
+  function linhaSvg(hoje, ontem, cor, hAtual) {
+    const W = 320, H = 132, L = 34, R = 8, T = 10, B = 20, { ini, fim } = janela(hoje, ontem, hAtual), n = fim - ini;
+    let max = 1; for (let h = ini; h <= fim; h++) max = Math.max(max, hoje[h] || 0, (ontem && ontem[h]) || 0);
+    const passo = max <= 10 ? 10 : Math.pow(10, Math.floor(Math.log10(max))), topo = Math.ceil(max / passo) * passo;
+    const x = (h) => L + ((h - ini) / Math.max(1, n)) * (W - L - R), y = (v) => T + (1 - v / topo) * (H - T - B);
+    const pts = (a, ate) => { const o = []; for (let h = ini; h <= ate; h++) o.push(x(h).toFixed(1) + ',' + y(a[h] || 0).toFixed(1)); return o.join(' '); };
+    const ate = Math.min(hAtual, fim);
+    let grade = ''; for (const f of [0, 0.5, 1]) { const v = topo * f; grade += `<line x1="${L}" x2="${W - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" class="g"/><text x="${L - 5}" y="${(y(v) + 3).toFixed(1)}" text-anchor="end">${num(v)}</text>`; }
+    let eixo = ''; for (let h = ini; h <= fim; h++) if (h % 6 === 0) eixo += `<text x="${x(h).toFixed(1)}" y="${H - 5}" text-anchor="middle">${String(h).padStart(2, '0')}h</text>`;
+    const area = `${x(ini).toFixed(1)},${y(0).toFixed(1)} ${pts(hoje, ate)} ${x(ate).toFixed(1)},${y(0).toFixed(1)}`;
+    return `<svg viewBox="0 0 ${W} ${H}" class="sc9k-svg" aria-hidden="true" focusable="false">${grade}${eixo}${ontem ? `<polyline points="${pts(ontem, fim)}" fill="none" stroke="#9aa5c4" stroke-width="1.6" stroke-dasharray="4 3" stroke-linejoin="round"/>` : ''}<polygon points="${area}" fill="${cor}" opacity=".12"/><polyline points="${pts(hoje, ate)}" fill="none" stroke="${cor}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${x(ate).toFixed(1)}" cy="${y(hoje[ate] || 0).toFixed(1)}" r="3.8" fill="${cor}" stroke="#fff" stroke-width="1.5"/></svg>`;
+  }
+  function analiseHtml(d, ab) {
+    const k = d.kpis;
+    const mult = CARDS.map((c) => {
+      const h = k.porHora[c.id], o = k.ontemPorHora && k.ontemPorHora[c.id];
+      const pico = h.reduce((a, v, i) => (v > h[a] ? i : a), 0);
+      const aria = `${c.titulo}: peças por hora, hoje contra ontem. ${h[pico] > 0 ? 'Maior volume de hoje às ' + String(pico).padStart(2, '0') + 'h, com ' + num(h[pico]) + ' peças.' : 'Ainda sem registros hoje.'}`;
+      return `<figure class="sc9k-fig" style="--k:${c.cor}"><figcaption><b>${c.titulo}</b> <span>peças por hora</span></figcaption><div role="img" aria-label="${esc(aria)}">${linhaSvg(h, o, c.cor, k.horaAtual)}</div></figure>`;
+    }).join('');
+    const leg = '<p class="sc9k-leg"><span><i class="l"></i>hoje</span><span><i class="l t"></i>ontem</span></p>';
+    const passos = passosFunil(k.funil), maxF = passos && passos[0].valor || 1;
+    const funil = passos ? `<div class="sc9k-bloco"><h3>Funil de pedidos</h3>${passos.map((p) => `<div class="sc9k-fl"><span class="n">${esc(p.titulo)}</span><span class="b"><i style="width:${Math.max(p.valor > 0 ? 2 : 0, Math.round((p.valor / maxF) * 100))}%;background:${p.id === 'liberadas' ? '#7b86a8' : CARDS.find((c) => c.id === p.id).cor}"></i></span><span class="v"><b>${num(p.valor)}</b> pedidos${p.pecas != null ? ` · ${num(p.pecas)} peças` : ''}${p.id === 'liberadas' ? '' : ` · ${p.pct}%`}</span></div>`).join('')}<p class="sc9k-rodape">Pedidos no fluxo: fila de qualquer dia mais expedidos hoje.</p></div>` : '';
+    const transp = (d.porTransp || []).filter((t) => t.pendentes > 0).slice().sort((a, b) => b.pendentes - a.pendentes).slice(0, 8), maxT = transp.length ? transp[0].pendentes : 1;
+    const rank = `<div class="sc9k-bloco"><h3>Ranking de transportadoras <small>pedidos abertos</small></h3>${transp.length ? transp.map((t) => `<div class="sc9k-rk"><span class="n" title="${esc(t.nome)}">${esc(t.nome)}</span><span class="b" role="img" aria-label="${esc(t.nome + ': ' + t.pendentes + ' pedidos abertos')}" style="width:${Math.max(3, Math.round((t.pendentes / maxT) * 100))}%">${Object.entries(ETAPAS_COR).map(([c, [, cor]]) => (t[c] > 0 ? `<i style="flex:${t[c]};background:${cor}"></i>` : '')).join('')}</span><span class="v"><b>${num(t.pendentes)}</b></span></div>`).join('') + `<p class="sc9k-leg2">${Object.values(ETAPAS_COR).map(([n, cor]) => `<span><i style="background:${cor}"></i>${esc(n)}</span>`).join('')}</p>` : '<p class="sc9k-vazio">Sem pedidos abertos.</p>'}</div>`;
+    const lim = { a_separar: d.sla && d.sla.separarHoras, a_conferir: d.sla && d.sla.conferirHoras, aguardando_expedicao: d.sla && d.sla.expedicaoHoras, aguardando_faturamento: d.sla && d.sla.faturarHoras };
+    const et = (d.rankingEtapas || []).slice().sort((a, b) => b.medioMs - a.medioMs), maxE = et.length ? et[0].medioMs : 1;
+    const tempo = `<div class="sc9k-bloco"><h3>Tempo de espera por etapa <small>mediana</small></h3>${et.length ? et.map((e) => { const L2 = lim[e.etapa], acima = L2 && e.medioMs > L2 * 3600000; return `<div class="sc9k-tp"><span class="n">${esc(e.label || e.etapa)}</span><span class="b" role="img" aria-label="${esc((e.label || e.etapa) + ': ' + tempoTxt(e.medioMs))}"><i class="${acima ? 'acima' : ''}" style="width:${Math.max(2, Math.round((e.medioMs / maxE) * 100))}%"></i></span><span class="v"><b>${tempoTxt(e.medioMs)}</b>${L2 ? `<small>limite ${L2} h</small>` : ''}</span></div>`; }).join('') + '<p class="sc9k-rodape">Mediana do tempo desde o último marco, incluindo pedidos de outros dias; não mede tempo de execução. Barra âmbar = acima do limite da etapa.</p>' : '<p class="sc9k-vazio">Sem pedidos esperando em nenhuma etapa.</p>'}</div>`;
+    return secao('analise', 'Análise', 'peças por hora hoje x ontem, funil, transportadoras e tempo por etapa', false, ab, `<div class="sc9k-mult">${mult}</div>${leg}<div class="sc9k-tres">${funil}${rank}${tempo}</div>`);
+  }
+  // estado: { dados, erro, carregando, agora, abertas }
   function render(estado) {
     const d = estado.dados, agora = estado.agora || Date.now();
     if (!d && estado.erro) return `<section class="sc9k erro" role="alert"><div class="sc9k-msg"><strong>Não foi possível carregar os resultados de hoje.</strong><p>${esc(estado.erro)}</p><button type="button" class="sc9k-btn" data-sc9k="tentar">Tentar de novo</button></div></section>`;
@@ -128,6 +214,8 @@ ${f.aviso ? `<p class="sc9k-aviso" role="status">${esc(f.aviso)}</p>` : ''}
 <div class="sc9k-cards">${CARDS.map((c) => cartao(c, d.kpis, d)).join('')}</div>
 ${funilHtml(d.kpis)}
 ${alertasHtml(d)}
+${logisticaHtml(d, agora, estado.abertas)}
+${analiseHtml(d, estado.abertas)}
 </section>`;
   }
 
@@ -213,13 +301,49 @@ ${alertasHtml(d)}
 .sc9k.tv.escuro .sc9k-tile:nth-child(1) .l{color:#f0a25a}.sc9k.tv.escuro .sc9k-tile:nth-child(2) .l{color:#8db4f5}.sc9k.tv.escuro .sc9k-tile:nth-child(3) .l{color:#3fd1b3}
 .sc9k.tv.escuro .sc9k-chip{background:#1b2145;color:#cfd5f3}.sc9k.tv.escuro .sc9k-chip.up{color:#5fe0c4;background:#0e3a35}.sc9k.tv.escuro .sc9k-chip.down{color:#ff9a8c;background:#46201d}
 @media (max-width:1100px){.sc9k-tv-cards{grid-template-columns:1fr}.sc9k-tile .v strong{font-size:56px}}
+
+.sc9k .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.sc9k-sec{margin-top:12px;background:var(--pn);border:1px solid var(--bd2);border-radius:14px}
+.sc9k-sec>summary{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 14px;padding:13px 18px;cursor:pointer;list-style:none;min-height:44px}.sc9k-sec>summary::-webkit-details-marker{display:none}
+.sc9k-sec>summary::before{content:"\\25B8";color:var(--dim);font-size:15px;transition:transform .15s;margin-right:-4px}.sc9k-sec[open]>summary::before{transform:rotate(90deg)}
+.sc9k-sec .t{font-size:16px;font-weight:800}.sc9k-sec .r{font-size:13px;color:var(--mut)}.sc9k-sec>summary:focus-visible{outline:2px solid var(--ac);outline-offset:-2px;border-radius:14px}
+.sc9k-sec .c{padding:2px 18px 16px;border-top:1px solid var(--bd)}
+.sc9k-sub{font-size:14px;font-weight:700;margin:16px 0 8px}
+.sc9k-tab{overflow-x:auto;margin-top:12px}.sc9k-tab table{width:100%;border-collapse:collapse;font-size:13.5px;font-variant-numeric:tabular-nums}
+.sc9k-tab th,.sc9k-tab td{padding:9px 8px;text-align:right;border-bottom:1px solid var(--bd);white-space:nowrap}.sc9k-tab thead th{font-size:12px;font-weight:700;color:var(--mut);vertical-align:bottom;white-space:normal}
+.sc9k-tab th:first-child,.sc9k-tab td:last-child,.sc9k-tab thead th:last-child{text-align:left}.sc9k-tab tbody th{font-weight:700}.sc9k-tab td b{font-weight:800}
+.sc9k-tab .pr{color:#066a5a;font-weight:700}.sc9k-tab .ex{color:#066a5a;font-weight:700}.sc9k-tab .atr{display:inline-block;min-width:24px;text-align:center;border-radius:999px;padding:1px 8px;background:#fbe9e6;color:#a3271a;font-weight:800}
+.sc9k-tab tfoot th,.sc9k-tab tfoot td{border-bottom:0;border-top:2px solid var(--bd2);font-weight:800}
+.sc9k-corte{display:inline-flex;flex-direction:column;gap:1px;white-space:normal;font-size:13px}.sc9k-corte small{font-size:11.5px;color:var(--dim)}.sc9k-corte.sem,.sc9k-corte.enc{color:var(--dim)}.sc9k-corte.urge{color:#8a4207;font-weight:700}.sc9k-corte.urge small{color:#8a4207}
+.sc9k-turnos{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.sc9k-turno{background:var(--pn2);border-radius:10px;padding:10px 14px;border:1px solid transparent}.sc9k-turno.atual{border-color:var(--ac);background:#fff}
+.sc9k-turno h4{margin:0 0 6px;font-size:14px;font-weight:800}.sc9k-turno h4 small{font-weight:600;color:var(--dim);font-size:12px}
+.sc9k-turno p{display:flex;align-items:baseline;gap:6px;font-size:13px;color:var(--mut);padding:2px 0}.sc9k-turno p span{flex:0 0 76px;font-weight:600}.sc9k-turno p b{color:var(--ink);font-size:16px;font-variant-numeric:tabular-nums}.sc9k-turno p small{margin-left:auto;font-size:12px;color:var(--dim)}
+.sc9k-rodape{margin-top:10px;font-size:12px;color:var(--dim);line-height:1.5}.sc9k-vazio{padding:14px 2px;font-size:13px;color:var(--mut)}
+.sc9k-mult{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:12px}
+.sc9k-fig{margin:0;min-width:0}.sc9k-fig figcaption{font-size:13px;margin-bottom:2px}.sc9k-fig figcaption b{color:var(--k);text-transform:uppercase;letter-spacing:.03em}.sc9k-fig figcaption span{color:var(--dim);font-size:12px;margin-left:4px}
+.sc9k-svg{display:block;width:100%;height:auto}.sc9k-svg text{font-size:10px;fill:#5c6788;font-family:inherit}.sc9k-svg .g{stroke:#e5e9f3;stroke-width:1}
+.sc9k-leg{display:flex;gap:16px;font-size:12px;color:var(--mut);margin-top:2px}.sc9k-leg span{display:inline-flex;align-items:center;gap:6px}.sc9k-leg .l{display:inline-block;width:22px;height:0;border-top:2.4px solid var(--ink)}.sc9k-leg .l.t{border-top:2px dashed #9aa5c4}
+.sc9k-tres{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin-top:16px}
+.sc9k-bloco{min-width:0}.sc9k-bloco h3{font-size:14px;font-weight:700;margin-bottom:10px}.sc9k-bloco h3 small{font-weight:500;color:var(--dim);font-size:12px;margin-left:4px}
+.sc9k-fl,.sc9k-rk,.sc9k-tp{display:grid;gap:2px 10px;align-items:center;margin-bottom:9px}
+.sc9k-fl{grid-template-columns:84px minmax(0,1fr)}.sc9k-fl .v{grid-column:1 / -1;font-size:12.5px;color:var(--mut)}.sc9k-fl .v b{color:var(--ink);font-size:14px}.sc9k-fl .n,.sc9k-rk .n,.sc9k-tp .n{font-size:13px;font-weight:600;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sc9k-tp .n{white-space:normal}
+.sc9k-fl .b,.sc9k-tp .b{height:14px;border-radius:7px;background:var(--pn2);overflow:hidden;display:block}.sc9k-fl .b i,.sc9k-tp .b i{display:block;height:100%;border-radius:7px}
+.sc9k-rk{grid-template-columns:96px minmax(0,1fr) 44px}.sc9k-rk .b{display:flex;height:14px;border-radius:7px;overflow:hidden;gap:1px;background:var(--pn2)}.sc9k-rk .b i{display:block;height:100%;min-width:2px}.sc9k-rk .v{text-align:right;font-size:13px}.sc9k-rk .v b{font-variant-numeric:tabular-nums}
+.sc9k-leg2{display:flex;flex-wrap:wrap;gap:3px 12px;font-size:11.5px;color:var(--dim);margin-top:4px}.sc9k-leg2 span{display:inline-flex;align-items:center;gap:5px}.sc9k-leg2 i{width:9px;height:9px;border-radius:2px;display:inline-block}
+.sc9k-tp{grid-template-columns:minmax(0,1fr) auto;margin-bottom:11px}.sc9k-tp .b{grid-column:1 / -1;order:3}.sc9k-tp .b i{background:#123b7a}.sc9k-tp .b i.acima{background:#c9690d}.sc9k-tp .v{text-align:right;font-size:13px}.sc9k-tp .v b{font-size:14px;font-variant-numeric:tabular-nums}.sc9k-tp .v small{margin-left:6px;color:var(--dim);font-size:11.5px}
+@media (max-width:1100px){.sc9k-mult,.sc9k-tres{grid-template-columns:1fr}.sc9k-turnos{grid-template-columns:1fr}}
+@media (max-width:700px){.sc9k-tab table,.sc9k-tab tbody,.sc9k-tab tfoot,.sc9k-tab tr,.sc9k-tab th,.sc9k-tab td{display:block}.sc9k-tab thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.sc9k-tab tr{display:grid;grid-template-columns:1fr 1fr;gap:2px 12px;padding:10px 0;border-bottom:1px solid var(--bd2)}.sc9k-tab tbody th,.sc9k-tab tfoot th{grid-column:1 / -1;text-align:left;font-size:15px;border:0;padding:2px 0}
+.sc9k-tab td{border:0;padding:2px 0;text-align:right;display:flex;justify-content:space-between;gap:8px;white-space:normal;font-size:13px}.sc9k-tab td[data-l]::before{content:attr(data-l);color:var(--dim);font-weight:500;text-align:left}.sc9k-tab td:empty{display:none}.sc9k-tab td:last-child{grid-column:1 / -1;text-align:right}
+.sc9k-tab tfoot tr{border-bottom:0}.sc9k-sec>summary{padding:12px 14px}.sc9k-sec .c{padding:2px 14px 14px}.sc9k-fl{grid-template-columns:72px minmax(0,1fr)}.sc9k-rk{grid-template-columns:84px minmax(0,1fr) 36px}}
 @keyframes sc9k-sk{to{background-position:-200% 0}}
 @media (prefers-reduced-motion:reduce){.sc9k-card.sk i{animation:none}.sc9k *{transition:none!important}}
 @media (min-width:1700px){.sc9k-big strong{font-size:72px}.sc9k-card h3{font-size:17px}.sc9k-cols{height:64px}.sc9k-ontem,.sc9k-ped{font-size:15px}.sc9k-passo strong{font-size:34px}}
 @media (max-width:1100px){.sc9k-cards{grid-template-columns:1fr}.sc9k-card{padding-bottom:12px}.sc9k-funil ol{grid-template-columns:repeat(2,minmax(0,1fr))}.sc9k-passo:not(:last-child)::after{display:none}}
 @media (max-width:520px){.sc9k-big strong{font-size:46px}.sc9k-card{padding:14px 14px 12px}.sc9k-cols{height:46px}.sc9k-topo h2{font-size:15px}.sc9k-funil{padding:12px 12px 14px}.sc9k-funil ol{gap:8px}.sc9k-passo{padding:9px 10px}.sc9k-passo strong{font-size:24px}.sc9k-alertas a{margin-left:0;flex:1 0 100%}}`;
 
-  const api = { delta, janela, passosFunil, fonte, render, renderTV, CSS, num };
+  const api = { delta, janela, passosFunil, fonte, render, renderTV, proximoCorte, porTurno, tempoTxt, linhaSvg, CSS, num };
   if (typeof module === 'object' && module.exports) module.exports = api;
   root.SC9MonitorKpis = api;
   if (typeof document === 'undefined' || !root.document || root.__SC9_KPIS_MANUAL) return;
@@ -227,7 +351,7 @@ ${alertasHtml(d)}
   // ---------------- navegador ----------------
   const SEL = '[role="tablist"][aria-label="Armazém do Monitor ao vivo"]';
   const cache = { Cambuci: null, Tambore: null }; // última resposta por armazém: trocar de aba mostra o último valor na hora
-  const estado = { erro: '', nome: '' };
+  const estado = { erro: '', nome: '', abertas: (() => { try { return JSON.parse(root.localStorage.getItem('sc9k_secoes') || '{}') || {}; } catch (_) { return {}; } })() };
   let strip = null, tv = null, raf = 0, ultimaMs = 0, timer = 0, vistoDesde = 0;
   const style = document.createElement('style'); style.id = 'sc9-kpis-css'; style.textContent = CSS; document.head.appendChild(style);
 
@@ -239,12 +363,16 @@ ${alertasHtml(d)}
     const tl = document.querySelector(SEL);
     if (!tl) { vistoDesde = 0; if (strip) { strip.remove(); strip = null; } if (tv) { tv.remove(); tv = null; } return; }
     if (!vistoDesde) vistoDesde = Date.now();
-    if (!strip) { strip = document.createElement('div'); strip.id = 'sc9-monitor-kpis'; strip.addEventListener('click', aoClicar); }
+    if (!strip) { strip = document.createElement('div'); strip.id = 'sc9-monitor-kpis'; strip.addEventListener('click', aoClicar); strip.addEventListener('toggle', aoAlternar, true); }
     if (strip.previousElementSibling !== tl) tl.after(strip);
     const arm = armazemAtivo(tl), dados = cache[arm];
     // armazém trocado e ainda sem resposta dele: esqueleto; resposta de outro armazém nunca aparece
-    const html = render({ dados: dados && dados.armazem === arm ? dados : null, erro: estado.erro && estado.arm === arm ? estado.erro : '', agora: Date.now() });
-    if (strip.__html !== html) { strip.innerHTML = html; strip.__html = html; }
+    const html = render({ dados: dados && dados.armazem === arm ? dados : null, erro: estado.erro && estado.arm === arm ? estado.erro : '', agora: Date.now(), abertas: estado.abertas });
+    if (strip.__html !== html) {
+      const foco = document.activeElement && strip.contains(document.activeElement) && document.activeElement.parentElement && document.activeElement.parentElement.dataset ? document.activeElement.parentElement.dataset.sec : '';
+      strip.innerHTML = html; strip.__html = html;
+      if (foco) { const s = strip.querySelector('[data-sec="' + foco + '"] > summary'); if (s) s.focus(); } // o poll não tira o foco de quem navega pelo teclado
+    }
     desenharTV(arm, dados);
   }
   // Modo TV (tela cheia do bundle): a faixa compacta entra logo abaixo do cabeçalho do painel de TV
@@ -258,6 +386,12 @@ ${alertasHtml(d)}
     if (tv.__html !== html) { tv.innerHTML = html; tv.__html = html; }
   }
   const agendar = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; desenhar(); }); };
+  function aoAlternar(ev) { // lembra recolhido/aberto (também entre visitas)
+    const d = ev.target; if (!d || !d.dataset || !d.dataset.sec) return;
+    estado.abertas[d.dataset.sec] = d.open;
+    try { root.localStorage.setItem('sc9k_secoes', JSON.stringify(estado.abertas)); } catch (_) { /* sem armazenamento: vale só nesta visita */ }
+    strip.__html = null; // o HTML guardado deixou de refletir o estado aberto/fechado
+  }
   function aoClicar(ev) {
     const a = ev.target.closest('[data-sc9k]'); if (!a) return;
     ev.preventDefault();

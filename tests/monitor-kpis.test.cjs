@@ -280,6 +280,58 @@ test("render escapa texto e a variante de TV usa o mesmo dado", () => {
   assert.match(tv, /sc9k tv escuro/); assert.match(tv, /1\.100/); assert.match(tv, /<b>100<\/b> liberadas/);
 });
 
+// ---------- Logística e Análise ----------
+const transp = (nome, o) => ({ nome, total: 100, liberadosHoje: 10, aSeparar: 0, emSeparacaoOuConferencia: 0, aguardandoFaturamento: 0, aguardandoColeta: 0, expedidoHoje: 0, atrasados: 0, pecasPendentes: 0, pecasExpedidas: 0, etapas: {}, pendentes: 0, ...o });
+const dadosCompletos = () => dadosModelo({
+  porTransp: [
+    transp("Brasil", { aSeparar: 10, emSeparacaoOuConferencia: 5, aguardandoFaturamento: 20, aguardandoColeta: 8, expedidoHoje: 30, atrasados: 3, pecasPendentes: 900, pendentes: 43 }),
+    transp("São Paulo", { aSeparar: 1, aguardandoColeta: 2, expedidoHoje: 4, pecasPendentes: 50, pendentes: 3 }),
+    transp("Retira 01", { aguardandoFaturamento: 7, pecasPendentes: 120, pendentes: 7 }),
+    transp("Parada", { pendentes: 0, expedidoHoje: 0 }),
+  ],
+  porTurno: {}, rankingEtapas: [{ etapa: "a_separar", label: "A separar", medioMs: 7 * 3600000, pedidos: 10 }, { etapa: "a_conferir", label: "A conferir", medioMs: 54 * 60000, pedidos: 4 }],
+  sla: { separarHoras: 4, conferirHoras: 2, expedicaoHoras: 1, faturarHoras: 3, separarEstourado: 5, conferirEstourado: 0, expedicaoEstourado: 2, faturarEstourado: 0 },
+});
+test("próximo corte em horário de SP: antes, depois, sexta de São Paulo, fim de semana, sem cadastro", () => {
+  const pc = Front.proximoCorte;
+  const seg1030 = Date.parse("2026-12-21T13:30:00Z"); // segunda 10h30 em SP
+  assert.deepEqual(pc("Brasil", seg1030), { tipo: "hoje", faltamMin: 150, hm: "13:00" });
+  assert.deepEqual(pc("Retira 02", Date.parse("2026-12-21T16:00:00Z")), { tipo: "encerrado", hm: "13:00" });
+  assert.equal(pc("São Paulo", Date.parse("2026-12-21T18:00:00Z")).hm, "16:00");
+  const sex1430 = Date.parse("2026-12-25T17:30:00Z");
+  assert.deepEqual(pc("São Paulo", sex1430), { tipo: "hoje", faltamMin: 30, hm: "15:00" }, "na sexta o corte de São Paulo é 15h");
+  assert.equal(pc("São Paulo", Date.parse("2026-12-26T15:00:00Z")).texto, "segunda 16:00");
+  assert.deepEqual(pc("TCS", seg1030), { tipo: "sem" });
+  // 02:30Z de terça ainda é segunda à noite em SP (e não terça): depois do corte
+  assert.equal(pc("Brasil", Date.parse("2026-12-22T02:30:00Z")).tipo, "encerrado");
+});
+test("resultado por turno soma as horas certas (noite = 22h às 6h, atravessa a meia-noite)", () => {
+  const k = kpisModelo(); k.porHora.separadas = new Array(24).fill(0); k.porHoraPedidos = { separadas: new Array(24).fill(0), conferidas: new Array(24).fill(0), expedidas: new Array(24).fill(0) };
+  k.porHora.separadas[0] = 5; k.porHora.separadas[5] = 7; k.porHora.separadas[6] = 11; k.porHora.separadas[13] = 13; k.porHora.separadas[14] = 17; k.porHora.separadas[23] = 19; k.porHoraPedidos.separadas[0] = 1; k.porHoraPedidos.separadas[14] = 2;
+  const t = Front.porTurno({ ...k, horaAtual: 15 });
+  assert.deepEqual(t.map((x) => x.separadas.pecas), [11 + 13, 17, 5 + 7 + 19]);
+  assert.deepEqual(t.map((x) => x.separadas.pedidos), [0, 2, 1]);
+  assert.deepEqual(t.map((x) => x.atual), [false, true, false]);
+});
+test("render: Logística por transportadora (sem as paradas), totais e corte; Análise com gráficos próprios", () => {
+  const agora = Date.parse("2026-12-21T13:30:00Z"); // segunda 10h30 em SP
+  const h = Front.render({ dados: dadosCompletos(), agora });
+  assert.match(h, /<details class="sc9k-sec" data-sec="logistica" open>/); assert.match(h, /<details class="sc9k-sec" data-sec="analise">/, "Análise começa recolhida");
+  assert.match(h, /53 pedidos abertos · 10 prontos para coleta · 34 expedidos hoje/);
+  assert.match(h, /<th scope="row">Brasil<\/th>[\s\S]*<b>43<\/b>/); assert.ok(!/<th scope="row">Parada<\/th>/.test(h), "transportadora sem nada aberto nem expedido hoje fica de fora");
+  assert.match(h, /<span><b>13:00<\/b> · faltam 2 h 30 min<\/span><small>15 ainda na separação\/conferência<\/small>/);
+  assert.match(h, /sem horário cadastrado/); assert.match(h, /<span class="atr">3<\/span>/);
+  assert.match(h, /Resultado por turno, hoje/);
+  assert.match(h, /<svg viewBox="0 0 320 132"/); assert.equal((h.match(/class="sc9k-svg"/g) || []).length, 3);
+  assert.match(h, /Funil de pedidos/); assert.match(h, /Ranking de transportadoras/); assert.match(h, /Tempo de espera por etapa/);
+  assert.match(h, /<b>7 h 00 min<\/b><small>limite 4 h<\/small>/); assert.match(h, /class="acima"/, "7 h acima do limite de 4 h; 54 min abaixo de 2 h");
+  assert.equal((h.match(/class="acima"/g) || []).length, 1);
+  const fechada = Front.render({ dados: dadosCompletos(), agora, abertas: { logistica: false, analise: true } });
+  assert.match(fechada, /data-sec="logistica">/); assert.match(fechada, /data-sec="analise" open>/);
+  // sem nenhuma transportadora: mensagem, sem tabela
+  assert.match(Front.render({ dados: dadosModelo({ porTransp: [] }), agora }), /Nenhum pedido aberto nem expedido hoje por transportadora/);
+});
+
 // ---------- navegador (DOM de mentira) ----------
 function navegador({ oculto = false } = {}) {
   const timers = [], tl = { querySelector: () => ({ textContent: "Cambuci" }), after(n) { tl.depois = n; n.previousElementSibling = tl; } };

@@ -46,7 +46,15 @@ const mod = (o = {}) => {
   const ped = (p) => Math.round(p / 27);
   const base = {
     armazem: "Cambuci", savedAt: "2026-12-22T17:10:00Z", atualizadoEm: new Date(agora - 14000).toISOString(),
-    sla: { separarEstourado: 12, conferirEstourado: 4, expedicaoEstourado: 9, faturarEstourado: 0 }, atrasados: 0,
+    sla: { separarHoras: 4, conferirHoras: 2, expedicaoHoras: 1, faturarHoras: 3, separarEstourado: 12, conferirEstourado: 4, expedicaoEstourado: 9, faturarEstourado: 0 }, atrasados: 0,
+    porTransp: [
+      { nome: "Brasil", pendentes: 118, aSeparar: 14, emSeparacaoOuConferencia: 30, aguardandoFaturamento: 52, aguardandoColeta: 22, expedidoHoje: 61, atrasados: 4, pecasPendentes: 3410 },
+      { nome: "Retira 02", pendentes: 74, aSeparar: 9, emSeparacaoOuConferencia: 18, aguardandoFaturamento: 31, aguardandoColeta: 16, expedidoHoje: 38, atrasados: 0, pecasPendentes: 2102 },
+      { nome: "São Paulo", pendentes: 57, aSeparar: 8, emSeparacaoOuConferencia: 10, aguardandoFaturamento: 25, aguardandoColeta: 14, expedidoHoje: 29, atrasados: 1, pecasPendentes: 1630 },
+      { nome: "TCS", pendentes: 41, aSeparar: 5, emSeparacaoOuConferencia: 8, aguardandoFaturamento: 20, aguardandoColeta: 8, expedidoHoje: 27, atrasados: 0, pecasPendentes: 1190 },
+      { nome: "Retira 01", pendentes: 22, aSeparar: 2, emSeparacaoOuConferencia: 5, aguardandoFaturamento: 10, aguardandoColeta: 5, expedidoHoje: 30, atrasados: 0, pecasPendentes: 640 },
+    ],
+    rankingEtapas: [{ etapa: "aguardando_expedicao", label: "Conferido, aguardando ir p/ expedição", medioMs: 95 * 60000, pedidos: 96 }, { etapa: "a_separar", label: "A separar", medioMs: 3.1 * 3600000, pedidos: 79 }, { etapa: "a_conferir", label: "A conferir", medioMs: 48 * 60000, pedidos: 52 }],
     portalIntegration: { configured: true, connected: true, stale: false, lidoEm: new Date(agora - 14000).toISOString() },
     kpis: {
       dia: "2026-12-22", ontemDia: "2026-12-21", agora, horaAtual: 15,
@@ -54,7 +62,7 @@ const mod = (o = {}) => {
       separadas: { pecas: sum(sH, 24), pedidos: ped(sum(sH, 24)), ontemAteAgora: { pecas: ate(sO), pedidos: ped(ate(sO)) }, ontemTotal: { pecas: sum(sO, 24), pedidos: ped(sum(sO, 24)) } },
       conferidas: { pecas: sum(cH, 24), pedidos: ped(sum(cH, 24)), ontemAteAgora: { pecas: ate(cO), pedidos: ped(ate(cO)) }, ontemTotal: { pecas: sum(cO, 24), pedidos: ped(sum(cO, 24)) } },
       expedidas: { pecas: sum(eH, 24), pedidos: ped(sum(eH, 24)), ontemAteAgora: { pecas: ate(eO), pedidos: ped(ate(eO)) }, ontemTotal: { pecas: sum(eO, 24), pedidos: ped(sum(eO, 24)) } },
-      porHora: { separadas: sH, conferidas: cH, expedidas: eH }, ontemPorHora: { separadas: sO, conferidas: cO, expedidas: eO },
+      porHora: { separadas: sH, conferidas: cH, expedidas: eH }, porHoraPedidos: { separadas: sH.map(ped), conferidas: cH.map(ped), expedidas: eH.map(ped) }, ontemPorHora: { separadas: sO, conferidas: cO, expedidas: eO },
       funil: { liberadas: 412, aSeparar: 38, emSeparacao: 41, aConferir: 52, aguardandoExpedicao: 96, expedidas: 185, pecas: { liberadas: 11480, aSeparar: 1010, emSeparacao: 1180, aConferir: 1530, aguardandoExpedicao: 2690, expedidas: 5070 } },
     },
   };
@@ -76,7 +84,7 @@ const C = {
 const alvo = document.getElementById("alvo");
 const st = document.createElement("style"); st.textContent = K.CSS; document.head.appendChild(st);
 function ir(nome, arm) {
-  const c = C[nome]() , est = { dados: c.dados, erro: c.erro || "", agora: c.agora || agora };
+  const c = C[nome]() , est = { dados: c.dados, erro: c.erro || "", agora: c.agora || agora, abertas: { logistica: true, analise: true } };
   if (arm || c.arm) { const a = arm || c.arm; if (est.dados && nome !== "tambore") est.dados.armazem = a; document.querySelectorAll("#abas button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.a === a))); } else document.querySelectorAll("#abas button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.a === "Cambuci")));
   if (c.tv) alvo.innerHTML = '<div class="tvbox' + (c.escuro ? " escuro" : "") + '"><div class="tvhead"><h2>OPERAÇÃO EM TEMPO REAL</h2><div style="font:700 30px monospace;' + (c.escuro ? "color:#f5f7ff" : "") + '">15:42</div></div>' + K.renderTV(est, !!c.escuro) + "</div>";
   else alvo.innerHTML = K.render(est);
