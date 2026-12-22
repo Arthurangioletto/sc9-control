@@ -94,6 +94,9 @@ const usingSupabase = Boolean(SB_URL && SB_KEY);
 // Antes era relido por inteiro a cada 30 s enquanto alguém consultasse (≈120 downloads de MBs por hora).
 const SNAPSHOT_TTL_MS = Number(process.env.SNAPSHOT_TTL_MS) || 5 * 60 * 1000;
 let snapshotCache = null, snapshotRead = null, snapshotGeneration = 0, snapshotEtag = null;
+// Bytes (gzip) do snapshot EXATAMENTE como estão no armazenamento, ligados ao objeto já lido: o GET /api/load os entrega direto, sem refazer JSON.stringify (dezenas de MB) + sha256 + gzip
+const snapshotGzPor = new WeakMap();
+const objUltimoCorpo = new Map(); // só latest.json: corpo (gzip) da última gravação
 const saveSnapshot = async data => comFila('snapshot-sc9', async () => {
   // Arquiva os meses da carga anterior ANTES de latest.json ser substituído.
   // Falha na preservação interrompe a troca da base, em vez de perder histórico.
@@ -102,6 +105,8 @@ const saveSnapshot = async data => comFila('snapshot-sc9', async () => {
   if (anterior) await historicoGeral.guardar(anterior);
   await historicoGeral.guardar(data);
   const info = await objSave("latest.json", data);
+  const corpoGravado = objUltimoCorpo.get("latest.json"); objUltimoCorpo.delete("latest.json");
+  if (corpoGravado && OBJ_CACHE_ON) snapshotGzPor.set(data, corpoGravado);
   snapshotGeneration++;
   snapshotEtag = null; // o ETag do que acabou de ser gravado só é conhecido na próxima leitura completa
   snapshotCache = OBJ_CACHE_ON ? { data, at: Date.now() } : null;
@@ -115,7 +120,7 @@ const loadSnapshot = async () => {
     snapshotRead = objLoadCondicional("latest.json", etag, Boolean(snapshotCache)).then(r => {
       if (generation === snapshotGeneration) {
         if (r.igual && snapshotCache) { snapshotCache.at = Date.now(); if (r.etag && !snapshotEtag) snapshotEtag = r.etag; }
-        else { snapshotCache = { data: internarSnapshot(r.dado), at: Date.now() }; snapshotEtag = r.etag || null; }
+        else { snapshotCache = { data: internarSnapshot(r.dado), at: Date.now() }; snapshotEtag = r.etag || null; if (r.corpo) snapshotGzPor.set(snapshotCache.data, r.corpo); }
       }
       return snapshotCache && generation === snapshotGeneration ? snapshotCache.data : r.dado;
     }).finally(() => { snapshotRead = null; });
@@ -255,6 +260,23 @@ async function objBaixar(name, antigo) {
   if (res.status === 404 || code === "404") { st.lidos++; if (OBJ_CACHE_ON && objGenDe(name) === gen) objCachePor(name, null, null); return { texto: null }; }
   throw new Error(`Supabase Storage (leitura de ${name}) falhou (${res.status}): ${txt}`);
 }
+// Texto JSON do objeto (cópia compartilhada, conferida a cada OBJ_CACHE_TTL_MS) SEM parsear: { texto, versao } — versao muda quando o conteúdo muda (gravação aqui ou mudança por fora).
+// Objeto sem cópia de texto (grande, fora de OBJ_CACHE, local) devolve { texto: undefined }: use objLoad.
+async function objTexto(name) {
+  if (!(SB_URL && SB_KEY) || !OBJ_CACHE_ON) return { texto: undefined, versao: "" };
+  let c = objCache.get(name);
+  if (!(c && Date.now() - c.at < OBJ_CACHE_TTL_MS)) {
+    const chave = objGrande.has(name) ? null : name + "|" + objGenDe(name) + "|" + (c ? "v" : "n");
+    let p = chave && objEmVoo.get(chave);
+    if (!p) { p = objBaixar(name, c || null); if (chave) { p = p.finally(() => objEmVoo.delete(chave)); objEmVoo.set(chave, p); p.catch(() => {}); } }
+    const r = await p;
+    if (r.dado !== undefined) return { texto: undefined, versao: "" };
+    c = objCache.get(name);
+    return { texto: r.texto, versao: objGenDe(name) + "|" + (c && c.etag || "") + "|" + (r.texto ? r.texto.length : -1) };
+  }
+  objStat(name).acertos++;
+  return { texto: c.texto, versao: objGenDe(name) + "|" + (c.etag || "") + "|" + (c.texto ? c.texto.length : -1) };
+}
 async function objLoad(name, { fresh = false } = {}) {
   if (SB_URL && SB_KEY) {
     const c = OBJ_CACHE_ON ? objCache.get(name) : null;
@@ -287,7 +309,7 @@ async function objLoadCondicional(name, etag, temCopia = false) {
     // nem parseia de novo (era +100-200 MB de pico a cada 5 min depois de cada /api/save) e passa a conhecer o ETag
     if (temCopia && !etag && objGenDe(name) === gen && objUltimaGravacao.get(name) === crypto.createHash("sha256").update(b).digest("hex")) return { igual: true, etag: res.headers.get("etag") };
     const ehGzip = b.length > 2 && b[0] === 0x1f && b[1] === 0x8b;
-    return { dado: JSON.parse((ehGzip ? await gunzipAsync(b) : b).toString("utf8")), etag: objGenDe(name) === gen ? res.headers.get("etag") : null };
+    return { dado: JSON.parse((ehGzip ? await gunzipAsync(b) : b).toString("utf8")), etag: objGenDe(name) === gen ? res.headers.get("etag") : null, corpo: ehGzip ? b : null };
   }
   const txt = await res.text().catch(() => "");
   let code = ""; try { code = String(JSON.parse(txt).statusCode || ""); } catch { /* corpo não é JSON */ }
@@ -367,6 +389,7 @@ async function objSave(name, obj) {
     if (objSemTexto(name) || texto === null) objCacheSoltar(name); else objCachePor(name, texto, null); // write-through: quem ler agora já recebe o que foi gravado, sem ir ao Supabase
     if (objLeituraNomes.has(name) && texto !== null) objLeituraGravado(name, texto);
     if (name === "latest.json" || name === INDICE_OBJ) objUltimaGravacao.set(name, crypto.createHash("sha256").update(body).digest("hex")); else objUltimaGravacao.delete(name);
+    if (name === "latest.json") objUltimoCorpo.set(name, body);
     return;
   }
   fs.mkdirSync(LOCAL_DIR, { recursive: true });
@@ -675,6 +698,27 @@ function sendJson(res, status, obj) {
   res.end(body);
 }
 
+// Resposta JSON PRONTA (já comprimida) guardada por chave e "versão" do dado de origem: quem consulta o mesmo dado de dez em dez segundos
+// não refaz JSON.parse + JSON.stringify + gzip a cada pedido. versao === "" (sem cópia em memória) = não guarda. No máximo RESP_CACHE_MAX respostas.
+const respCache = new Map(); const RESP_CACHE_MAX = 24;
+async function sendJsonPronto(res, status, chave, versao, montar) {
+  enxugarCabecalhosJson(res);
+  const e0 = versao ? respCache.get(chave) : null;
+  if (e0 && e0.versao === versao) return enviarPronto(res, status, e0, null);
+  const body = Buffer.from(JSON.stringify(await montar()), "utf8");
+  const gz = body.length >= GZIP_MIN_BYTES ? await gzipAsync(body, { level: 6 }).catch(() => null) : null;
+  const e = { versao, gz, body: gz ? null : body };
+  if (versao) { respCache.delete(chave); respCache.set(chave, e); for (const k of respCache.keys()) { if (respCache.size <= RESP_CACHE_MAX) break; respCache.delete(k); } }
+  return enviarPronto(res, status, e, body);
+}
+function enviarPronto(res, status, e, cru) {
+  if (res.writableEnded || res.destroyed) return;
+  const cab = { "Content-Type": "application/json; charset=utf-8", "Vary": "Accept-Encoding" };
+  if (e.gz && aceitaGzip(res.req)) { res.writeHead(status, { ...cab, "Content-Encoding": "gzip", "Content-Length": e.gz.length }); return res.end(e.gz); }
+  const b = cru || e.body || (e.gz ? zlib.gunzipSync(e.gz) : Buffer.alloc(0));
+  res.writeHead(status, { ...cab, "Content-Length": b.length }); res.end(b);
+}
+
 // Cache by immutable snapshot identity; a successful save replaces the object.
 // Guarda só o ETag e a versão COMPACTADA (gzip, ~10x menor): o JSON inteiro (dezenas de MB no SC9 grande) era mantido na memória
 // enquanto o snapshot existisse — só para responder um GET que o administrador faz de vez em quando.
@@ -684,6 +728,8 @@ async function sendCachedSnapshot(req, res, dados) {
   let promessa = snapshotHttpCache.get(dados);
   if (!promessa) {
     promessa = (async () => {
+      const guardado = snapshotGzPor.get(dados); // já temos os bytes gzip do armazenamento: nada de stringify/gzip de novo
+      if (guardado && guardado.length > 2 && guardado[0] === 0x1f && guardado[1] === 0x8b) return { etag: 'W/"' + crypto.createHash('sha256').update(guardado).digest('hex') + '"', gz: guardado, pequeno: null };
       const body = Buffer.from(JSON.stringify(dados), 'utf8');
       const etag = 'W/"' + crypto.createHash('sha256').update(body).digest('hex') + '"';
       const gz = body.length >= GZIP_MIN_BYTES ? await gzipAsync(body, { level: 6 }).catch(() => null) : null;
@@ -2227,7 +2273,7 @@ const separacao = () => separacaoMod || (separacaoMod = require("./separacao-ped
 let distribuicaoMod = null;
 const distribuicao = () => distribuicaoMod || (distribuicaoMod = require("./distribuicao-servidor.js")({
   alterarPerfilQualidade: (a) => acessosQualidade().alterarPerfil(a),
-  exigir, sendJson, erroPublico, loadSnapshot, objLoad, objSave, objLoadParaGravar, comFila, readJsonBody, limite: limiteVendedoras, carregarUsuarios, alterarUsuarios, diaSP,
+  exigir, sendJson, erroPublico, loadSnapshot, objLoad, objLoadLeitura, objSave, objLoadParaGravar, comFila, readJsonBody, limite: limiteVendedoras, carregarUsuarios, alterarUsuarios, diaSP,
   nomeTransportadora: (cod) => { try { return require("./consolidado.js").nomeTransportadora(cod); } catch { return TRANSP_NOMES[String(cod)] || String(cod); } },
   // primeira saída para a expedição registrada do pedido (últimos dias), só para o histórico de UM pedido consultado
   saidaDoPedido: async (ped) => {
@@ -2593,7 +2639,7 @@ async function handleApi(req, res, pathname) {
   // ---- gestão de acessos (só administrador) ----
   if (pathname === "/api/usuarios" && method === "GET") {
     if (!(await exigir(req, res, ["admin"]))) return;
-    try { return sendJson(res, 200, { usuarios: (await carregarUsuarios(true)).map(usuarioPublico) }); }
+    try { return sendJson(res, 200, { usuarios: (await carregarUsuarios(false)).map(usuarioPublico) }); } // cópia de até 10 s (a gravação atualiza na hora): sem reler/parsear o arquivo a cada consulta
     catch (e) { return sendJson(res, 500, erroPublico(e, "erro interno")); }
   }
   if (pathname === "/api/usuarios" && method === "POST") {
@@ -4066,9 +4112,9 @@ async function handleApi(req, res, pathname) {
   if (pathname === "/api/controle" && method === "GET") {
     if (!(await exigir(req, res, ["admin", "operador"], "controle0201"))) return;
     try {
-      const data = await loadControle();
       res.setHeader("Cache-Control", "no-store");
-      return sendJson(res, 200, { entries: (data && Array.isArray(data.entries)) ? data.entries : [], savedAt: data ? data.savedAt || null : null });
+      const t = await objTexto(CONTROLE_OBJ); // sem JSON.parse/stringify/gzip a cada consulta: a resposta pronta vale enquanto o arquivo não muda
+      return await sendJsonPronto(res, 200, "controle", t.texto === undefined ? "" : t.versao, async () => { const data = t.texto === undefined ? await loadControle() : t.texto === null ? null : JSON.parse(t.texto); return { entries: (data && Array.isArray(data.entries)) ? data.entries : [], savedAt: data ? data.savedAt || null : null }; });
     } catch (e) {
       console.error("Erro ao carregar controle:", e);
       return sendJson(res, 500, erroPublico(e, "erro ao carregar controle"));
@@ -5728,10 +5774,13 @@ async function handleApi(req, res, pathname) {
   if (pathname === "/api/indicador-i09" && method === "GET") {
     if (!(await exigir(req, res, ["admin", "operador"], "geral"))) return;
     try {
-      const [base, config] = await Promise.all([objLoad(I09_OBJ), objLoad(I09_CFG_OBJ)]);
-      const b = base && base.v === 2 ? base : { v: 2, meses: {} };
-      const c = Object.assign(i09CfgPadrao(), config && config.v === 2 ? config : {});
-      return sendJson(res, 200, { base: b, config: c });
+      const [t1, t2] = await Promise.all([objTexto(I09_OBJ), objTexto(I09_CFG_OBJ)]);
+      return await sendJsonPronto(res, 200, "i09", t1.texto === undefined || t2.texto === undefined ? "" : t1.versao + "#" + t2.versao, async () => {
+        const [base, config] = await Promise.all([t1.texto === undefined ? objLoad(I09_OBJ) : t1.texto === null ? null : JSON.parse(t1.texto), t2.texto === undefined ? objLoad(I09_CFG_OBJ) : t2.texto === null ? null : JSON.parse(t2.texto)]);
+        const b = base && base.v === 2 ? base : { v: 2, meses: {} };
+        const c = Object.assign(i09CfgPadrao(), config && config.v === 2 ? config : {});
+        return { base: b, config: c };
+      });
     } catch (e) { return sendJson(res, 500, erroPublico(e, "erro ao carregar o indicador I 09")); }
   }
   if (pathname === "/api/indicador-i09" && method === "POST") {
@@ -5893,27 +5942,26 @@ function cabecalhosDeSeguranca(req, res) {
 
 // diagnóstico de memória: se a memória passar de 330 MB, registra (a cada 10 s) quais rotas estavam em andamento — sem dado de usuário
 const memEmVoo = new Set(), memRecentes = [];
-// perfilador leve de alocações (amostragem): quando a memória passa do limite, registra UMA vez quais funções seguram mais memória
-let memPerfil = null, memPerfilFeito = false;
-try {
-  const insp = require("node:inspector"); memPerfil = new insp.Session(); memPerfil.connect();
-  memPerfil.post("HeapProfiler.enable"); memPerfil.post("HeapProfiler.startSampling", { samplingInterval: 131072 });
-} catch { memPerfil = null; }
-function memPerfilRelatar() {
-  if (!memPerfil || memPerfilFeito) return; memPerfilFeito = true;
-  memPerfil.post("HeapProfiler.getSamplingHeapProfile", (err, r) => {
-    if (err || !r) return;
-    const acc = new Map();
-    (function walk(n) { const f = n.callFrame || {}; const k = `${f.functionName || "(anon)"} ${String(f.url || "").split("/").slice(-2).join("/")}:${f.lineNumber}`; acc.set(k, (acc.get(k) || 0) + (n.selfSize || 0)); for (const c of n.children || []) walk(c); })(r.profile.head);
-    const top = [...acc.entries()].sort((x, y) => y[1] - x[1]).slice(0, 12).map(([k, v]) => `${Math.round(v / 1048576)}MB ${k}`);
-    console.warn("[mem-perfil] " + top.join(" || "));
-  });
-}
 setInterval(() => {
   const m = process.memoryUsage();
-  if (m.rss > 330 * 1048576) memPerfilRelatar();
   if (m.rss > 330 * 1048576) console.warn(`[mem] rss=${Math.round(m.rss / 1048576)}MB heap=${Math.round(m.heapUsed / 1048576)}MB ext=${Math.round(m.external / 1048576)}MB buf=${Math.round(m.arrayBuffers / 1048576)}MB emVoo=${[...memEmVoo].slice(0, 8).join(",") || "-"} recentes=${memRecentes.join(" | ")}`);
 }, 10000).unref();
+// Rotas de consulta "pesadas" (cada uma parseia/monta/comprime dezenas de KB a MB): no máximo VAGAS_PESADAS ao mesmo tempo; as outras esperam (até 20 s).
+// Depois de um reinício todas as telas recarregam ~14 chamadas juntas; com ~0,1 vCPU, rodar todas ao mesmo tempo só acumula buffers/objetos vivos (RSS) e deixa TODAS lentas.
+const ROTAS_PESADAS = new Set(["/api/despacho/finalizados", "/api/erros/eu", "/api/indicador-i09", "/api/controle", "/api/usuarios", "/api/entrega-online", "/api/load", "/api/pedidos-fixados", "/api/portal/status"]);
+const VAGAS_PESADAS = Math.max(1, Number(process.env.VAGAS_PESADAS) || 2), FILA_PESADAS_MAX = 80, ESPERA_PESADAS_MS = 20000;
+const vagasPesadas = { ativas: 0, fila: [] };
+function vagaPesada(res) {
+  return new Promise((ok) => {
+    const entrar = () => { vagasPesadas.ativas++; let solta = false; const soltar = () => { if (solta) return; solta = true; vagasPesadas.ativas--; chamarProxima(); }; res.once("close", soltar); res.once("finish", () => setImmediate(soltar)); ok(true); };
+    if (vagasPesadas.ativas < VAGAS_PESADAS) return entrar();
+    if (vagasPesadas.fila.length >= FILA_PESADAS_MAX) return ok(false);
+    const item = { entrar, res, t: setTimeout(() => { const i = vagasPesadas.fila.indexOf(item); if (i >= 0) vagasPesadas.fila.splice(i, 1); ok(false); }, ESPERA_PESADAS_MS) };
+    res.once("close", () => { const i = vagasPesadas.fila.indexOf(item); if (i >= 0) { vagasPesadas.fila.splice(i, 1); clearTimeout(item.t); } });
+    vagasPesadas.fila.push(item);
+  });
+}
+function chamarProxima() { while (vagasPesadas.ativas < VAGAS_PESADAS && vagasPesadas.fila.length) { const it = vagasPesadas.fila.shift(); clearTimeout(it.t); if (it.res.destroyed) continue; it.entrar(); } }
 const server = http.createServer((req, res) => {
   cabecalhosDeSeguranca(req, res);
   let url;
@@ -5924,10 +5972,12 @@ const server = http.createServer((req, res) => {
   }
   if (url.pathname.startsWith("/api/") || url.pathname === "/auth/callback") {
     memEmVoo.add(url.pathname); const t0 = Date.now(); res.on("close", () => { memEmVoo.delete(url.pathname); memRecentes.push(`${req.method} ${url.pathname} ${res.statusCode} ${Date.now() - t0}ms`); if (memRecentes.length > 14) memRecentes.shift(); });
-    handleApi(req, res, url.pathname === "/auth/callback" ? "/api/entrega-online/callback" : url.pathname).catch((e) => {
+    const rodar = () => handleApi(req, res, url.pathname === "/auth/callback" ? "/api/entrega-online/callback" : url.pathname).catch((e) => {
       console.error("Erro inesperado:", e);
       sendJson(res, 500, { error: "erro interno" });
     });
+    if (req.method === "GET" && ROTAS_PESADAS.has(url.pathname)) vagaPesada(res).then((ok) => { if (ok) rodar(); else { res.setHeader("Retry-After", "3"); sendJson(res, 503, { error: "servidor ocupado, tente de novo em instantes" }); } });
+    else rodar();
     return;
   }
   if (url.pathname.startsWith("/videos/")) { require("./videos-servidor.js").servirVideo(req, res, url.pathname, PUBLIC_DIR); return; }

@@ -59,13 +59,15 @@ module.exports = function criar(d) {
   /* ---------- estado do dia ---------- */
   const arquivoDoDia = (dia) => S.nomeDoArquivo(dia);
   async function estadoDoDia(dia) { return S.normalizarDia(await d.objLoad(arquivoDoDia(dia)).catch((e) => { throw e; }), dia); }
+  // SÓ LEITURA (polls do Despacho/Andamento): cópia compartilhada já parseada (uma por versão do arquivo) em vez de JSON.parse do texto inteiro a cada consulta. Quem for alterar usa estadoDoDia/objLoadParaGravar.
+  async function estadoLeitura(dia) { return d.objLoadLeitura ? S.normalizarDia(await d.objLoadLeitura(arquivoDoDia(dia)), dia) : estadoDoDia(dia); }
 
   /* Dias anteriores (carry-over): dias passados quase não mudam, então ficam 5 min em memória (o Andamento já confere o ETag a cada 5 min). */
   const cacheAnteriores = new Map();
   async function estadoAnterior(dia) {
     const c = cacheAnteriores.get(dia);
     if (c && Date.now() - c.at < 5 * 60 * 1000) return c.estado;
-    const estado = await estadoDoDia(dia);
+    const estado = await estadoLeitura(dia);
     cacheAnteriores.set(dia, { at: Date.now(), estado });
     return estado;
   }
@@ -105,19 +107,26 @@ module.exports = function criar(d) {
   }
 
   /* Vínculos de hoje + os dos 7 dias anteriores que NÃO foram redistribuídos hoje (o do dia mais recente vale), marcados com deDia. Nada é gravado nem apagado. */
+  let memoVinculos = null; // último resultado SEM futuros: o aviso do Despacho refaz a mesma união (milhares de cópias de vínculos) a cada consulta de cada tela
   async function vinculosComAnteriores(dia, estadoHoje, opcoes) {
-    const hojeE = estadoHoje || await estadoDoDia(dia), merged = Object.assign({}, hojeE.vinculos), versoes = [];
+    const hojeE = estadoHoje || await estadoLeitura(dia), versoes = [];
     // O que já está programado para um dia FUTURO não entra nesta conta: nem como pedido do dia, nem como pendência de dias anteriores (o pedido reprogramado sai do dia de hoje).
     // O aviso do Despacho não usa essa exclusão: quando o pedido FINALIZA, o Despacho sempre é avisado.
     const futuros = opcoes && opcoes.futuros ? await estadosFuturos(dia) : [], programados = new Set();
     for (const f of futuros) { for (const [ped, v] of Object.entries(f.vinculos)) if (v && v.sep) programados.add(ped); if (Object.keys(f.vinculos).length) versoes.push('f' + f.dia + ':' + f.versao); }
+    const anteriores = [];
     for (let i = 1; i <= DIAS_CARRY; i++) {
       const e = await estadoAnterior(somaDias(dia, -i));
       if (!Object.keys(e.vinculos).length) continue;
-      versoes.push(e.dia + ':' + e.versao);
-      for (const [ped, v] of Object.entries(e.vinculos)) if (v && v.sep && !Object.prototype.hasOwnProperty.call(merged, ped) && !programados.has(ped)) merged[ped] = Object.assign({}, v, { deDia: e.dia });
+      versoes.push(e.dia + ':' + e.versao); anteriores.push(e);
     }
-    return { vinculos: merged, hoje: hojeE, assinatura: versoes.join(','), programados };
+    const assinatura = versoes.join(',');
+    const chaveMemo = !futuros.length && !(opcoes && opcoes.futuros) ? dia + '|' + hojeE.versao + '|' + Object.keys(hojeE.vinculos).length + '|' + assinatura : null;
+    if (chaveMemo && memoVinculos && memoVinculos.chave === chaveMemo && memoVinculos.origem === hojeE.vinculos) return { vinculos: memoVinculos.vinculos, hoje: hojeE, assinatura, programados: memoVinculos.programados };
+    const merged = Object.assign({}, hojeE.vinculos);
+    for (const e of anteriores) for (const [ped, v] of Object.entries(e.vinculos)) if (v && v.sep && !Object.prototype.hasOwnProperty.call(merged, ped) && !programados.has(ped)) merged[ped] = Object.assign({}, v, { deDia: e.dia });
+    if (chaveMemo) memoVinculos = { chave: chaveMemo, origem: hojeE.vinculos, vinculos: merged, programados };
+    return { vinculos: merged, hoje: hojeE, assinatura, programados };
   }
 
   /* ---------- "visto" dos pedidos finalizados (arquivo por dia, só acrescenta) ---------- */
@@ -523,12 +532,13 @@ module.exports = function criar(d) {
    * "Marcar como visto" só acrescenta (arquivo distribuicao-vistos-AAAA-MM-DD.json); o que já foi visto não volta. */
   const ROTAS_DESPACHO = new Set(['/api/despacho/finalizados', '/api/despacho/finalizados/visto']);
   const MAX_LISTA_DESPACHO = 200;
+  const memoFinalizados = new Map(); // chave -> Promise do resultado
   async function montarFinalizados(admin) {
     const snap = await d.loadSnapshot().catch(() => null), dia = hoje();
     const ant = await vinculosComAnteriores(dia), v = await vistos(dia);
     const sig = typeof d.saidaAssinatura === 'function' ? await Promise.resolve(d.saidaAssinatura()).catch(() => '') : '';
-    const chave = ['fin', admin ? 'a' : 'd', dia, ant.hoje.versao, ant.assinatura, baseEmDe(snap), sig, v.n].join('|');
-    const calcular = async () => {
+    const chave = ['fin', admin ? 'a' : 'd', dia, ant.hoje.versao, ant.assinatura, baseEmDe(snap), sig, v.n, Object.keys(ant.vinculos).length].join('|');
+    const calcularReal = async () => {
       if (!snap) return { itens: [], total: 0, semBase: true, baseEm: '', admin };
       const saidas = typeof d.saidasDosPedidos === 'function' ? await Promise.resolve(d.saidasDosPedidos(Object.keys(ant.vinculos))).catch(() => new Map()) : new Map();
       const todos = C.finalizados(ant.vinculos, snap, { saidas, vistos: v.set, nomeTransportadora: d.nomeTransportadora });
@@ -539,6 +549,8 @@ module.exports = function criar(d) {
       });
       return { itens, total: todos.length, semBase: false, baseEm: baseEmDe(snap), admin, _todos: todos.map((f) => ({ pedido: f.pedido, dia: f.distribuidoDia, prontoEm: f.prontoEm })) };
     };
+    // várias telas (e vários bipes) pedem a MESMA chave: calcula uma vez e todas dividem o resultado (só leitura)
+    const calcular = () => { let p = memoFinalizados.get(chave); if (!p) { p = calcularReal(); memoFinalizados.set(chave, p); p.catch(() => memoFinalizados.delete(chave)); for (const k of memoFinalizados.keys()) { if (memoFinalizados.size <= 4) break; if (k !== chave) memoFinalizados.delete(k); } } return p; };
     return { chave, calcular, dia };
   }
   async function tratarDespacho(req, res, pathname, method) {
@@ -551,7 +563,7 @@ module.exports = function criar(d) {
     try {
       if (pathname === '/api/despacho/finalizados' && method === 'GET') {
         const m = await montarFinalizados(admin);
-        return comEtag(req, res, m.chave, async () => { const r = await m.calcular(); delete r._todos; return r; });
+        return comEtag(req, res, m.chave, async () => { const { _todos, ...r } = await m.calcular(); return r; });
       }
       if (pathname === '/api/despacho/finalizados/visto' && method === 'POST') {
         res.setHeader('Cache-Control', 'no-store');
@@ -573,7 +585,7 @@ module.exports = function criar(d) {
           });
           cacheVistos.delete(dia);
         }
-        const m1 = await montarFinalizados(admin), r1 = await m1.calcular(); delete r1._todos;
+        const m1 = await montarFinalizados(admin), { _todos: _t1, ...r1 } = await m1.calcular();
         d.sendJson(res, 200, Object.assign({ ok: true, marcados: quer.length }, r1)); return true;
       }
       d.sendJson(res, 405, { error: 'método não permitido' }); return true;
