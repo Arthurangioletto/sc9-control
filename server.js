@@ -63,7 +63,7 @@ let portalIntegrationMod; // criado só quando alguém usa (como a entrega onlin
 function portalIntegration() {
   if (portalIntegrationMod !== undefined) return portalIntegrationMod;
   try {
-    portalIntegrationMod = require("./portal-integration").createIntegration({ load: (k) => objLoad(k), save: (k, v) => objSave(k, v), token: process.env.PORTAL_INGEST_TOKEN || "" });
+    portalIntegrationMod = require("./portal-integration").createIntegration({ load: (k) => objLoadLeitura(k), save: (k, v) => objSave(k, v), token: process.env.PORTAL_INGEST_TOKEN || "" });
   } catch (e) { portalIntegrationMod = null; }
   return portalIntegrationMod;
 }
@@ -111,10 +111,10 @@ const loadSnapshot = async () => {
   if (snapshotCache && Date.now() - snapshotCache.at < SNAPSHOT_TTL_MS) return snapshotCache.data;
   if (!snapshotRead) {
     const generation = snapshotGeneration, etag = snapshotCache && snapshotEtag;
-    snapshotRead = objLoadCondicional("latest.json", etag).then(r => {
+    snapshotRead = objLoadCondicional("latest.json", etag, Boolean(snapshotCache)).then(r => {
       if (generation === snapshotGeneration) {
-        if (r.igual && snapshotCache) snapshotCache.at = Date.now();
-        else { snapshotCache = { data: r.dado, at: Date.now() }; snapshotEtag = r.etag || null; }
+        if (r.igual && snapshotCache) { snapshotCache.at = Date.now(); if (r.etag && !snapshotEtag) snapshotEtag = r.etag; }
+        else { snapshotCache = { data: internarSnapshot(r.dado), at: Date.now() }; snapshotEtag = r.etag || null; }
       }
       return snapshotCache && generation === snapshotGeneration ? snapshotCache.data : r.dado;
     }).finally(() => { snapshotRead = null; });
@@ -135,6 +135,55 @@ async function empacotarObj(obj, texto) {
   const raw = Buffer.from(texto !== undefined ? texto : JSON.stringify(obj), "utf8");
   if (!SB_GZIP || raw.length < 1024) return raw;
   try { const gz = await gzipAsync(raw, { level: 6 }); return gz.length < raw.length ? gz : raw; } catch { return raw; }
+}
+// Objeto GRANDE (SC9: dezenas de MB): JSON.stringify do objeto inteiro + Buffer + gzip deixavam 3 cópias (~200 MB) vivas ao mesmo tempo no pico do
+// /api/save. Aqui cada propriedade que é uma lista grande é serializada em lotes direto para o gzip (o texto inteiro nunca existe); o resultado
+// é byte a byte o JSON.stringify(obj) comprimido. Devolve { gz, texto } — texto só se o objeto for pequeno o bastante para a cópia em memória.
+const LISTA_GRANDE = 2000, LOTE_LISTA = 1000;
+const ehMapaSimples = (v) => v !== null && typeof v === "object" && !Array.isArray(v) && typeof v.toJSON !== "function" && Object.getPrototypeOf(v) === Object.prototype;
+const ehGrande = (v) => (Array.isArray(v) && v.length >= LISTA_GRANDE) || (ehMapaSimples(v) && Object.keys(v).length >= LISTA_GRANDE);
+const temListaGrande = (obj) => ehMapaSimples(obj) && Object.keys(obj).some((k) => ehGrande(obj[k]));
+async function empacotarObjEmPartes(obj) {
+  const gz = zlib.createGzip({ level: 6 }), saida = [];
+  gz.on("data", (c) => saida.push(c));
+  const fim = new Promise((ok, falha) => { gz.on("end", ok); gz.on("error", falha); });
+  fim.catch(() => {});
+  let chars = 0, texto = [], guardaTexto = true;
+  const escrever = async (str) => {
+    chars += str.length;
+    if (guardaTexto) { if (chars <= OBJ_CACHE_MAX_OBJ) texto.push(str); else { guardaTexto = false; texto = null; } }
+    if (!gz.write(str)) await new Promise((r) => gz.once("drain", r));
+  };
+  await escrever("{");
+  let primeiro = true;
+  for (const k of Object.keys(obj)) {
+    const v = obj[k];
+    if (v === undefined || typeof v === "function" || typeof v === "symbol") continue; // igual ao JSON.stringify: propriedade omitida
+    await escrever((primeiro ? "" : ",") + JSON.stringify(k) + ":"); primeiro = false;
+    if (ehMapaSimples(v) && ehGrande(v)) { // mapa grande (ex.: índice de pedidos): propriedade por propriedade, em lotes
+      const chaves = Object.keys(v);
+      await escrever("{"); let abriu = false;
+      for (let i = 0; i < chaves.length; i += LOTE_LISTA) {
+        const partes = [];
+        for (let j = i; j < Math.min(chaves.length, i + LOTE_LISTA); j++) { const t = JSON.stringify(v[chaves[j]]); if (t !== undefined) partes.push(JSON.stringify(chaves[j]) + ":" + t); }
+        if (partes.length) { await escrever((abriu ? "," : "") + partes.join(",")); abriu = true; }
+        await new Promise((r) => setImmediate(r));
+      }
+      await escrever("}");
+    } else if (Array.isArray(v) && v.length >= LISTA_GRANDE) {
+      await escrever("[");
+      for (let i = 0; i < v.length; i += LOTE_LISTA) {
+        const partes = [];
+        for (let j = i; j < Math.min(v.length, i + LOTE_LISTA); j++) { const t = JSON.stringify(v[j]); partes.push(t === undefined ? "null" : t); }
+        await escrever((i ? "," : "") + partes.join(","));
+        await new Promise((r) => setImmediate(r)); // deixa as outras requisições andarem entre um lote e outro
+      }
+      await escrever("]");
+    } else await escrever(JSON.stringify(v));
+  }
+  await escrever("}");
+  gz.end(); await fim;
+  return { gz: Buffer.concat(saida), texto: texto ? texto.join("") : null };
 }
 async function desempacotarObj(buf) {
   const b = Buffer.isBuffer(buf) ? buf : Buffer.from(buf);
@@ -170,7 +219,9 @@ function objCachePor(name, texto, etag) {
   objCache.set(name, { texto, etag: etag || null, at: Date.now() });
   objCacheBytes += texto ? texto.length : 0;
 }
-const objCacheLimpar = () => { objCache.clear(); objCacheBytes = 0; }; // só para testes
+const objCacheLimpar = () => { objCache.clear(); objCacheBytes = 0; objLeituraCache.clear(); }; // só para testes
+// Objetos que já têm cópia PARSEADA própria em memória (um dia da Saída): não guardam também o texto em objCache.
+const objSemTexto = (name) => name.startsWith("saida-pv-");
 // Baixa do Supabase e devolve { texto } (cópia compartilhável) ou { dado } (objeto grande, já lido, sem cópia). Sempre com cacheNonce
 // (ignora o cache de borda do Supabase, como o "fresh" fazia) e, se já temos a versão antiga, com If-None-Match: 304 = nada a baixar.
 async function objBaixar(name, antigo) {
@@ -189,6 +240,7 @@ async function objBaixar(name, antigo) {
     const ehGzip = b.length > 2 && b[0] === 0x1f && b[1] === 0x8b;
     const texto = (ehGzip ? await gunzipAsync(b) : b).toString("utf8");
     const dado = JSON.parse(texto); // JSON quebrado sobe como erro (nunca vira cópia)
+    if (OBJ_CACHE_ON && objSemTexto(name)) return { dado }; // quem lê já guarda o objeto parseado (saidaCache): guardar o texto também dobrava a memória
     if (!OBJ_CACHE_ON || texto.length > OBJ_CACHE_MAX_OBJ) { objGrande.add(name); return { dado }; }
     objGrande.delete(name);
     if (objGenDe(name) === gen) objCachePor(name, texto, res.headers.get("etag")); // houve gravação no meio: a cópia dessa leitura já nasceu velha
@@ -220,7 +272,7 @@ async function objLoad(name, { fresh = false } = {}) {
 }
 
 // Para objetos grandes com cópia própria já parseada (snapshot, índice): confere com If-None-Match; { igual: true } = nada baixado.
-async function objLoadCondicional(name, etag) {
+async function objLoadCondicional(name, etag, temCopia = false) {
   if (!(SB_URL && SB_KEY) || !OBJ_CACHE_ON) return { dado: await objLoad(name, { fresh: true }) };
   const headers = { Authorization: `Bearer ${SB_KEY}`, apikey: SB_KEY };
   if (etag) headers["If-None-Match"] = etag;
@@ -230,6 +282,9 @@ async function objLoadCondicional(name, etag) {
   if (res.ok) {
     const b = Buffer.from(await res.arrayBuffer());
     st.lidos++; st.bytesLidos += b.length;
+    // o que veio é EXATAMENTE o que este servidor gravou por último (mesmos bytes): a cópia em memória já é esse conteúdo — não descompacta
+    // nem parseia de novo (era +100-200 MB de pico a cada 5 min depois de cada /api/save) e passa a conhecer o ETag
+    if (temCopia && !etag && objGenDe(name) === gen && objUltimaGravacao.get(name) === crypto.createHash("sha256").update(b).digest("hex")) return { igual: true, etag: res.headers.get("etag") };
     const ehGzip = b.length > 2 && b[0] === 0x1f && b[1] === 0x8b;
     return { dado: JSON.parse((ehGzip ? await gunzipAsync(b) : b).toString("utf8")), etag: objGenDe(name) === gen ? res.headers.get("etag") : null };
   }
@@ -237,6 +292,44 @@ async function objLoadCondicional(name, etag) {
   let code = ""; try { code = String(JSON.parse(txt).statusCode || ""); } catch { /* corpo não é JSON */ }
   if (res.status === 404 || code === "404") { st.lidos++; return { dado: null, etag: null }; }
   throw new Error(`Supabase Storage (leitura de ${name}) falhou (${res.status}): ${txt}`);
+}
+
+// Leitura COMPARTILHADA e SOMENTE-LEITURA de objetos grandes lidos o tempo todo (polling): guarda o objeto já PARSEADO (um só, em vez de
+// guardar o texto e refazer JSON.parse a cada leitura) e, passado o TTL, confere com If-None-Match (304 = nada baixado, nada parseado).
+// Quem usa NÃO pode alterar o que recebe (as cópias de objLoad são de quem leu; esta é de todos). Funciona também para objetos acima de
+// OBJ_CACHE_MAX_OBJ, que objLoad relê inteiros do Supabase a CADA chamada. Gravação (objSave/objDelete) invalida; objetos registrados em
+// objLeituraNomes já ficam prontos na memória depois de gravados (sem baixar de novo o que o próprio servidor acabou de gravar).
+const objLeituraNomes = new Set();
+const objUltimaGravacao = new Map(); // só dos objetos grandes com cópia própria (snapshot do SC9, índice de pedidos): nome -> sha256 dos bytes gravados
+const objLeituraCache = new Map(); // nome -> { data, texto (gravado e ainda não parseado), etag, at, gen, gravado }
+const objLeituraEmVoo = new Map();
+function objLeituraGravado(name, texto) {
+  if (!OBJ_CACHE_ON) return;
+  objLeituraCache.set(name, { data: undefined, texto, etag: null, at: Date.now(), gen: objGenDe(name), gravado: true });
+}
+async function objLoadLeitura(name) {
+  if (!(SB_URL && SB_KEY) || !OBJ_CACHE_ON) return objLoad(name);
+  const gen = objGenDe(name);
+  let c = objLeituraCache.get(name);
+  if (c && c.gen !== gen) { objLeituraCache.delete(name); c = null; }
+  // gravado por este servidor (única instância): vale até a próxima gravação; baixado: confere a cada TTL
+  if (c && (c.gravado || Date.now() - c.at < OBJ_CACHE_TTL_MS)) {
+    if (c.data === undefined) { c.data = JSON.parse(c.texto); c.texto = null; }
+    objStat(name).acertos++;
+    return c.data;
+  }
+  const chave = name + "|" + gen;
+  let p = objLeituraEmVoo.get(chave);
+  if (!p) {
+    p = (async () => {
+      const r = await objLoadCondicional(name, c && c.etag ? c.etag : null);
+      if (r.igual && c) { c.at = Date.now(); return c.data; }
+      if (objGenDe(name) === gen) objLeituraCache.set(name, { data: r.dado, texto: null, etag: r.etag || null, at: Date.now(), gen, gravado: false });
+      return r.dado;
+    })().finally(() => objLeituraEmVoo.delete(chave));
+    objLeituraEmVoo.set(chave, p); p.catch(() => {});
+  }
+  return p;
 }
 
 // Leitura de quem vai GRAVAR em seguida: se a leitura falhar (queda do Supabase, JSON quebrado) o erro sobe e nada é gravado.
@@ -251,8 +344,9 @@ async function objLoadParaGravar(name) {
 }
 async function objSave(name, obj) {
   if (SB_URL && SB_KEY) {
-    const texto = JSON.stringify(obj);
-    const body = await empacotarObj(obj, texto);
+    let texto, body;
+    if (SB_GZIP && temListaGrande(obj)) ({ gz: body, texto } = await empacotarObjEmPartes(obj)); // texto = null quando é grande demais para ter cópia
+    else { texto = JSON.stringify(obj); body = await empacotarObj(obj, texto); }
     objGen.set(name, objGenDe(name) + 1); // a partir daqui leituras já em andamento não podem virar cópia
     let res;
     try {
@@ -269,7 +363,9 @@ async function objSave(name, obj) {
     }
     const st = objStat(name); st.gravados++; st.bytesGravados += body.length;
     objGen.set(name, objGenDe(name) + 1);
-    objCachePor(name, texto, null); // write-through: quem ler agora já recebe o que foi gravado, sem ir ao Supabase
+    if (objSemTexto(name) || texto === null) objCacheSoltar(name); else objCachePor(name, texto, null); // write-through: quem ler agora já recebe o que foi gravado, sem ir ao Supabase
+    if (objLeituraNomes.has(name) && texto !== null) objLeituraGravado(name, texto);
+    if (name === "latest.json" || name === INDICE_OBJ) objUltimaGravacao.set(name, crypto.createHash("sha256").update(body).digest("hex")); else objUltimaGravacao.delete(name);
     return;
   }
   fs.mkdirSync(LOCAL_DIR, { recursive: true });
@@ -277,6 +373,27 @@ async function objSave(name, obj) {
 }
 const loadControle = () => objLoad(CONTROLE_OBJ);
 const saveControle = (o) => objSave(CONTROLE_OBJ, o);
+
+// Coleta de lixo COMPLETA sob demanda: só nos pontos do /api/save em que acabaram de ficar soltos dezenas de MB (corpo descompactado, texto, cópias
+// intermediárias). Sem isso o RSS fica no pico até o V8 resolver coletar. O Render não liga --expose-gc: ligamos em tempo de execução (e, se não der, não faz nada).
+let gcCompleto = global.gc || null;
+try { if (!gcCompleto) { require("v8").setFlagsFromString("--expose-gc"); gcCompleto = require("vm").runInNewContext("gc"); } } catch { gcCompleto = null; }
+const liberarMemoria = () => { try { if (gcCompleto) gcCompleto(); } catch { /* sem gc: segue */ } };
+
+// O JSON.parse cria uma cópia de cada texto repetido (armazém, datas de separação/conferência, separador, produto...): num SC9 grande são
+// centenas de milhares de cópias idênticas. Troca por UMA instância de cada (mesmos valores, só menos memória: ~30% do snapshot em memória).
+function internarSnapshot(snap) {
+  if (!snap || typeof snap !== "object") return snap;
+  const pool = new Map();
+  for (const lista of [snap.items, snap.orders]) {
+    if (!Array.isArray(lista)) continue;
+    for (const o of lista) {
+      if (!o || typeof o !== "object") continue;
+      for (const k in o) { const v = o[k]; if (typeof v === "string" && v.length <= 40) { const c = pool.get(v); if (c === undefined) pool.set(v, v); else o[k] = c; } }
+    }
+  }
+  return snap;
+}
 
 const MAX_BODY_BYTES = 20 * 1024 * 1024; // 20MB — dá folga pro JSON de um mês inteiro de pedidos
 
@@ -505,11 +622,12 @@ function readJsonBody(req) {
     req.on("end", () => {
       if (estourou) return;
       if (!chunks.length) return resolve(null);
-      const buf = Buffer.concat(chunks);
+      let buf = Buffer.concat(chunks); chunks.length = 0;
       const ehGzip = (req.headers["content-encoding"] || "").toLowerCase().includes("gzip");
       let texto;
       try { texto = ehGzip ? zlib.gunzipSync(buf, { maxOutputLength: limite * 8 }).toString("utf8") : buf.toString("utf8"); }
       catch (e) { return reject(new Error(e && e.code === "ERR_BUFFER_TOO_LARGE" ? "corpo da requisição excede o limite (descomprimido)" : "não consegui descomprimir o corpo da requisição")); }
+      buf = null;
       try { resolve(JSON.parse(texto)); } catch { reject(new Error("JSON inválido no corpo da requisição")); }
     });
     req.on("error", reject);
@@ -557,25 +675,30 @@ function sendJson(res, status, obj) {
 }
 
 // Cache by immutable snapshot identity; a successful save replaces the object.
+// Guarda só o ETag e a versão COMPACTADA (gzip, ~10x menor): o JSON inteiro (dezenas de MB no SC9 grande) era mantido na memória
+// enquanto o snapshot existisse — só para responder um GET que o administrador faz de vez em quando.
 const snapshotHttpCache = new WeakMap();
 async function sendCachedSnapshot(req, res, dados) {
   enxugarCabecalhosJson(res);
-  let cached = snapshotHttpCache.get(dados);
-  if (!cached) {
-    const body = Buffer.from(JSON.stringify(dados), 'utf8');
-    cached = { body, etag: 'W/"' + crypto.createHash('sha256').update(body).digest('hex') + '"', gzip: null };
-    snapshotHttpCache.set(dados, cached);
+  let promessa = snapshotHttpCache.get(dados);
+  if (!promessa) {
+    promessa = (async () => {
+      const body = Buffer.from(JSON.stringify(dados), 'utf8');
+      const etag = 'W/"' + crypto.createHash('sha256').update(body).digest('hex') + '"';
+      const gz = body.length >= GZIP_MIN_BYTES ? await gzipAsync(body, { level: 6 }).catch(() => null) : null;
+      return { etag, gz, pequeno: gz ? null : body };
+    })();
+    snapshotHttpCache.set(dados, promessa);
+    promessa.catch(() => snapshotHttpCache.delete(dados));
   }
+  const cached = await promessa;
   const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'private, no-cache', 'Vary': 'Accept-Encoding', ETag: cached.etag };
   if (String(req.headers['if-none-match'] || '').split(',').map(s => s.trim()).some(tag => tag === cached.etag || tag === '*')) {
     res.writeHead(304, headers);return res.end();
   }
-  let body = cached.body;
-  if (body.length >= GZIP_MIN_BYTES && aceitaGzip(req)) {
-    if (!cached.gzip) cached.gzip = gzipAsync(body, { level: 6 }).catch(() => null);
-    const compressed = await cached.gzip;
-    if (compressed) { body = compressed; headers['Content-Encoding'] = 'gzip'; }
-  }
+  let body = cached.pequeno;
+  if (cached.gz && aceitaGzip(req)) { body = cached.gz; headers['Content-Encoding'] = 'gzip'; }
+  else if (!body) body = Buffer.from(JSON.stringify(dados), 'utf8'); // cliente sem gzip (raro): refaz na hora, sem guardar
   if (res.writableEnded || res.destroyed) return;
   res.writeHead(200, { ...headers, 'Content-Length': body.length });
   res.end(body);
@@ -751,6 +874,8 @@ const DASHBOARD_HIST_OBJ = "dashboard-historico.json"; // {dias: {"AAAA-MM-DD": 
 const DASHBOARD_ORDERS_TAMBORE_OBJ = "dashboard-orders-tambore.json"; // idem, só do Tamboré (Monitor ao vivo separado)
 const DASHBOARD_HIST_TAMBORE_OBJ = "dashboard-historico-tambore.json";
 const DASH_ARMAZENS = { Cambuci: { orders: DASHBOARD_ORDERS_OBJ, hist: DASHBOARD_HIST_OBJ }, Tambore: { orders: DASHBOARD_ORDERS_TAMBORE_OBJ, hist: DASHBOARD_HIST_TAMBORE_OBJ } };
+// lidos o tempo todo pelo Monitor ao vivo / pedidos fixados e só consultados (nunca alterados por quem lê): ver objLoadLeitura
+for (const n of [DASHBOARD_ORDERS_OBJ, DASHBOARD_ORDERS_TAMBORE_OBJ, "atraso-saidas.json", "pedidos-fixados.json", "portal-estoque.json", "portal-estoque-tambore.json"]) objLeituraNomes.add(n);
 const dashArm = (a) => (a === "Tambore" ? "Tambore" : "Cambuci");
 const armSemAcento = (a) => String(a || "").normalize("NFD").replace(/[\u0300-\u036f]/g, ""); // "Tamboré" e "Tambore" são o mesmo armazém
 const META_FATURAMENTO_OBJ = "meta-faturamento.json"; // {valor, mes: "AAAA-MM", atualizadoEm, atualizadoPor}
@@ -902,19 +1027,25 @@ async function dashboardHistCarregar(arm) {
 // novo. NÃO mexe no contador de sincronizações (isso é outra coisa, ver
 // dashboardRegistrarSincronizacao).
 async function dashboardHistAtualizar(dash, arm) {
-  const dias = await dashboardHistCarregar(arm);
-  const hoje = diaSP();
-  const antes = dias[hoje], atualizacoes = (antes && antes.atualizacoes) || 0;
-  dias[hoje] = { pedidosHoje: dash.pedidosHoje, pecasHoje: dash.pecasHoje, pecasExpedidasHoje: dash.pecasExpedidasHoje, atualizacoes, ultimaEm: dash.atualizadoEm };
-  const chaves = Object.keys(dias).sort();
-  const podou = chaves.length > 14;
-  for (const k of chaves.slice(0, Math.max(0, chaves.length - 14))) delete dias[k];
-  // só grava quando algum número do dia mudou (ou a cada 5 min, para "ultimaEm" não ficar velha): antes cada consulta ao painel
-  // (a cada 4-6 s, por tela aberta) regravava o arquivo inteiro só para atualizar a hora
-  const igual = antes && antes.pedidosHoje === dash.pedidosHoje && antes.pecasHoje === dash.pecasHoje && antes.pecasExpedidasHoje === dash.pecasExpedidasHoje;
-  if (igual && !podou && antes.ultimaEm && Date.parse(dash.atualizadoEm) - Date.parse(antes.ultimaEm) < 5 * 60 * 1000) { dias[hoje] = antes; return dias; }
-  await objSave(DASH_ARMAZENS[dashArm(arm)].hist, { dias });
-  return dias;
+  const calcular = (dias) => {
+    const hoje = diaSP();
+    const antes = dias[hoje], atualizacoes = (antes && antes.atualizacoes) || 0;
+    dias[hoje] = { pedidosHoje: dash.pedidosHoje, pecasHoje: dash.pecasHoje, pecasExpedidasHoje: dash.pecasExpedidasHoje, atualizacoes, ultimaEm: dash.atualizadoEm };
+    const chaves = Object.keys(dias).sort();
+    const podou = chaves.length > 14;
+    for (const k of chaves.slice(0, Math.max(0, chaves.length - 14))) delete dias[k];
+    // só grava quando algum número do dia mudou (ou a cada 5 min, para "ultimaEm" não ficar velha): antes cada consulta ao painel
+    // (a cada 4-6 s, por tela aberta) regravava o arquivo inteiro só para atualizar a hora
+    const igual = antes && antes.pedidosHoje === dash.pedidosHoje && antes.pecasHoje === dash.pecasHoje && antes.pecasExpedidasHoje === dash.pecasExpedidasHoje;
+    if (igual && !podou && antes.ultimaEm && Date.parse(dash.atualizadoEm) - Date.parse(antes.ultimaEm) < 5 * 60 * 1000) { dias[hoje] = antes; return { dias, gravar: false }; }
+    return { dias, gravar: true };
+  };
+  // 1ª passada na cópia em memória (sem ir ao Supabase): na maioria das consultas nada mudou e não há o que gravar. Só quem VAI gravar confere no armazenamento.
+  const lido = await objLoad(DASH_ARMAZENS[dashArm(arm)].hist).catch(() => null);
+  if (lido && lido.dias) { const r = calcular({ ...lido.dias }); if (!r.gravar) return r.dias; }
+  const r = calcular(await dashboardHistCarregar(arm));
+  if (r.gravar) await objSave(DASH_ARMAZENS[dashArm(arm)].hist, { dias: r.dias });
+  return r.dias;
 }
 // Essa sim conta "quantas vezes sincronizamos o SC9 hoje" — chamada só no
 // /api/save, nunca no recálculo automático do dashboard.
@@ -1037,6 +1168,24 @@ function classificarEtapa(o, bipadoEm) {
   return "aguardando_faturamento"; // bipado, ainda sem NF
 }
 
+// Mesma conta de valorFaturadoHoje/valorFaturadoTotal de montarDashboardLive (a base importada completa), sem classificar etapas, listas nem SLA.
+function valorFaturadoDaBase(p) {
+  const hojeStr = diaSP();
+  let valorFaturadoHoje = 0, valorFaturadoTotal = 0, pedidosComValor = 0;
+  const valoresPorNF = new Map((p.valoresPorNF || []).map(([k, v]) => [String(k), v]));
+  const faturamentoPorNF = new Map((p.faturamentoPorNF || []).map(([k, v]) => [String(k), v]));
+  for (const o of p.orders || []) {
+    if (!o.nf && !o.portalNfEm) continue;
+    const v = valoresPorNF.get(String(o.nf));
+    const valor = v ? (v.fatura ?? v.mercad) : null;
+    if (typeof valor === "number" && !isNaN(valor)) {
+      valorFaturadoTotal += valor; pedidosComValor++;
+      const emissao = faturamentoPorNF.get(String(o.nf));
+      if (emissao && diaSP(new Date(emissao)) === hojeStr) valorFaturadoHoje += valor;
+    }
+  }
+  return { valorFaturadoHoje: pedidosComValor > 0 ? valorFaturadoHoje : null, valorFaturadoTotal: pedidosComValor > 0 ? valorFaturadoTotal : null };
+}
 function montarDashboardLive(p, bipadosHoje, arm) {
   const agora = Date.now();
   const hojeStr = diaSP();
@@ -1231,7 +1380,7 @@ async function dashboardOrdersCarregar(arm) {
   // a base só muda no /api/save (que zera este cache); reler e reparsear o JSON grande a cada 5 s por poll enchia a memória (OOM no plano de 512 MB)
   if (c && Date.now() - c.at < SNAPSHOT_TTL_MS) return c.data;
   let novo;
-  try { novo = { at: Date.now(), data: await objLoad(DASH_ARMAZENS[dashArm(arm)].orders) }; }
+  try { novo = { at: Date.now(), data: await objLoadLeitura(DASH_ARMAZENS[dashArm(arm)].orders) }; } // objeto parseado compartilhado (só leitura)
   catch (e) { if (c) return c.data; throw e; }
   if (generation === dashboardOrdersGeneration[local]) { if (tb) dashboardOrdersCacheTb = novo; else dashboardOrdersCache = novo; }
   return novo.data;
@@ -1252,16 +1401,13 @@ async function calcularDashboardAoVivo(arm) {
   const portal = pi ? await pi.read(arm) : null;
   const base = portal ? pi.merge(importada, portal.snapshot) : importada;
   if (!base) return null;
-  const bipadosHoje = new Map();
+  let bipadosHoje = new Map();
   try {
     // "bipadosHoje" é o nome histórico, mas pra CLASSIFICAR a etapa certo, um
     // pedido bipado há dias/semanas continua contando como "já foi pra
     // expedição" — só as métricas de HOJE (concluidosHoje, porHoraExpedidos)
     // é que filtram por data depois, dentro de montarDashboardLive.
-    for (const dia of await saidaDiasCarregar()) {
-      const dSaida = await saidaCarregar(dia);
-      for (const e of dSaida.entries) if (!bipadosHoje.has(e.pedido)) bipadosHoje.set(e.pedido, e.registradoEm);
-    }
+    bipadosHoje = (await saidaIndices()).bipes; // compartilhado (só leitura) entre os dois armazéns e as telas
   } catch { /* segue sem cruzar, só com o que o SC9 já mostra */ }
   const dash = montarDashboardLive(base, bipadosHoje, arm);
   if (portal) {
@@ -1272,7 +1418,7 @@ async function calcularDashboardAoVivo(arm) {
       dash.portalHistorico = portal.snapshot.historico;
       dash.portalTransportadoras = portal.snapshot.transportadoras;
       // faturamento e produtos continuam pertencendo à base importada completa
-      const financeiro = importada ? montarDashboardLive(importada, bipadosHoje, arm) : null;
+      const financeiro = importada ? valorFaturadoDaBase(importada) : null; // só os dois valores: não monta o painel inteiro de novo
       dash.valorFaturadoHoje = financeiro ? financeiro.valorFaturadoHoje : null;
       dash.valorFaturadoTotal = financeiro ? financeiro.valorFaturadoTotal : null;
     }
@@ -1298,9 +1444,9 @@ async function indiceCarregar() {
   if (indiceCache && Date.now() - indiceCache.at < SNAPSHOT_TTL_MS) return indiceCache.data;
   const geracao = indiceGeneration, etag = indiceCache && indiceEtag;
   try {
-    const r = await objLoadCondicional(INDICE_OBJ, etag);
+    const r = await objLoadCondicional(INDICE_OBJ, etag, Boolean(indiceCache));
     if (geracao !== indiceGeneration) return indiceCache ? indiceCache.data : r.dado; // houve /api/save no meio: vale o índice novo
-    if (r.igual && indiceCache) indiceCache.at = Date.now(); else { indiceCache = { at: Date.now(), data: r.dado }; indiceEtag = r.etag || null; }
+    if (r.igual && indiceCache) { indiceCache.at = Date.now(); if (r.etag && !indiceEtag) indiceEtag = r.etag; } else { indiceCache = { at: Date.now(), data: r.dado }; indiceEtag = r.etag || null; }
   }
   catch (e) { if (indiceCache) return indiceCache.data; throw e; }
   return indiceCache.data;
@@ -1335,6 +1481,7 @@ const diaSP = (d = new Date()) => FORMATADOR_DIA_SP.format(d);
 const diaAnterior = (dia, n) => { const d = new Date(`${dia}T12:00:00-03:00`); d.setUTCDate(d.getUTCDate() - n); return diaSP(d); };
 const saidaObj = (dia) => `saida-pv-${dia}.json`;
 const saidaCache = new Map();
+let saidaVersao = 0; // muda a cada vez que o conteúdo de algum dia muda na memória (leitura, bipe, exclusão): invalida saidaIndices
 const saidaLendo = new Map(); // leituras do mesmo dia em andamento: quem chega junto espera a mesma, em vez de baixar de novo
 async function saidaCarregar(dia) {
   if (saidaCache.has(dia)) return saidaCache.get(dia);
@@ -1344,7 +1491,7 @@ async function saidaCarregar(dia) {
     if (saidaCache.has(dia)) return saidaCache.get(dia); // uma gravação terminou enquanto esta leitura esperava: vale a gravada
     const v = data && Array.isArray(data.entries) ? data : { dia, versao: 0, entries: [], removidos: [] };
     if (!Array.isArray(v.removidos)) v.removidos = [];
-    saidaCache.set(dia, v);
+    saidaCache.set(dia, v); saidaVersao++;
     return v;
   })().finally(() => saidaLendo.delete(dia));
   saidaLendo.set(dia, p);
@@ -1358,7 +1505,7 @@ const entradaPendente = (e) => e.semDadoSC9 || !(e.info && e.info.nf);
 async function saidaGravar(dia, novo) {
   novo.versao = (novo.versao || 0) + 1;
   await objSave(saidaObj(dia), novo);
-  saidaCache.set(dia, novo);
+  saidaCache.set(dia, novo); saidaVersao++;
   // O cache curto do monitor expira em até 15 s; não recalcular a cada bipe.
   // marca no ÍNDICE COMPARTILHADO (arquivo pequeno) se esse dia ainda tem
   // pendente — é essa marca que deixa a reconciliação pular um dia inteiro
@@ -1379,6 +1526,7 @@ async function saidaGravar(dia, novo) {
 }
 
 async function objDelete(name) {
+  objLeituraCache.delete(name); objUltimaGravacao.delete(name);
   if (SB_URL && SB_KEY) {
     objCacheSoltar(name); objGen.set(name, objGenDe(name) + 1);
     let res;
@@ -1430,6 +1578,30 @@ async function saidaDiasAdicionar(dia) {
   if (i.dias.includes(dia)) return;
   await saidaIdxSalvar({ ...i, dias: [...i.dias, dia].sort() });
 }
+// Dois mapas sobre TODOS os dias guardados, montados uma vez por versão do conteúdo (e não a cada consulta do painel / de cada tela):
+//   bipes   = pedido (como gravado) -> registradoEm do 1º registro achado (dias do mais antigo ao mais novo; no dia, o mais novo primeiro) — Monitor ao vivo
+//   primeiro = pedido normalizado -> MENOR registradoEm — pedidos fixados / atraso
+let saidaIndicesCache = null, saidaIndicesEmVoo = null;
+async function saidaIndices() {
+  const idx = await saidaIdxCarregar(), chave = saidaVersao + "|" + idx.dias.length;
+  if (saidaIndicesCache && saidaIndicesCache.chave === chave) return saidaIndicesCache;
+  if (saidaIndicesEmVoo && saidaIndicesEmVoo.chave === chave) return saidaIndicesEmVoo.p;
+  const p = (async () => {
+    const dias = idx.dias.slice(), dados = [];
+    for (const dia of dias) dados.push(await saidaCarregar(dia));
+    const bipes = new Map(), primeiro = new Map();
+    for (const d of dados) for (const e of d.entries) {
+      if (!bipes.has(e.pedido)) bipes.set(e.pedido, e.registradoEm);
+      const n = normalizarPedido(e && e.pedido);
+      if (n && e.registradoEm && (!primeiro.has(n) || e.registradoEm < primeiro.get(n))) primeiro.set(n, e.registradoEm);
+    }
+    const r = { chave: saidaVersao + "|" + dias.length, bipes, primeiro };
+    if (r.chave === chave) saidaIndicesCache = r; // houve bipe no meio: não guarda (a próxima consulta refaz)
+    return r;
+  })().finally(() => { if (saidaIndicesEmVoo && saidaIndicesEmVoo.chave === chave) saidaIndicesEmVoo = null; });
+  saidaIndicesEmVoo = { chave, p };
+  return p;
+}
 const diasRecentesPrimeiro = async (hoje) => [...new Set([hoje, ...[...(await saidaDiasCarregar())].sort().reverse()])];
 
 // exporta (e, se pedido, MARCA como exportado) — o que vai pro Excel é exatamente o que ficou marcado
@@ -1466,7 +1638,7 @@ async function saidaApagar(diasPedidos) {
     for (const dia of diasPedidos) {
       pedidos += (await saidaCarregar(dia)).entries.length;
       await objDelete(saidaObj(dia));
-      saidaCache.delete(dia);
+      saidaCache.delete(dia); saidaVersao++;
       invalidarMonitor("Cambuci"); invalidarMonitor("Tambore");
     }
     const restantes = idx.dias.filter((d) => !diasPedidos.includes(d));
@@ -2479,7 +2651,7 @@ async function handleApi(req, res, pathname) {
   if (pathname === "/api/save" && method === "POST") {
     if (!(await exigir(req, res, ["admin"]))) return;
     let payload;
-    try { payload = await readJsonBody(req); } catch (e) { return sendJson(res, 400, { error: e.message }); }
+    try { payload = await readJsonBody(req); liberarMemoria(); internarSnapshot(payload); liberarMemoria(); } catch (e) { return sendJson(res, 400, { error: e.message }); }
     if (!payload || !Array.isArray(payload.orders)) {
       return sendJson(res, 400, { error: "payload inválido — esperado { orders, items, itemNames, warehousesPresent, cutoff }" });
     }
@@ -2487,7 +2659,7 @@ async function handleApi(req, res, pathname) {
     try {
       const avisosSave = []; // o que não foi gravado entra na resposta (antes só ia para o log e a resposta dizia ok)
       const antesDoSave = await pesquisa().capturar(); // carga que estava salva (ponto de partida da comparação de bloqueios, só na 1ª vez)
-      const info = await saveSnapshot(payload);
+      const info = await saveSnapshot(payload); liberarMemoria();
       await pesquisa().aoSalvar(payload, antesDoSave); // hora de cada base e pedidos bloqueados da carga (cargas-meta.json); nunca derruba o salvamento
       produtosIdx.checadoEm = 0; // novo snapshot/saldo: a busca de produtos das vendedoras confere o índice na próxima consulta
       // guarda À PARTE só o saldo por lote: é tudo que o operador do controle recebe
@@ -2500,9 +2672,8 @@ async function handleApi(req, res, pathname) {
       try { // índice de pedidos (é o que o conferente consulta ao bipar)
         const idx = montarIndicePedidos(payload);
         indiceSave = idx;
-        await objSave(INDICE_OBJ, idx);
-        indicePor(idx);
-        saida = await saidaReconciliar(idx); // e revê os bipes já guardados com o SC9 novo
+        await objSave(INDICE_OBJ, idx); liberarMemoria();
+        indicePor(idx); saida = await saidaReconciliar(idx); // e revê os bipes já guardados com o SC9 novo
       } catch (e) { console.error("Erro ao montar índice / reconciliar a saída:", e); avisosSave.push("índice de pedidos não foi atualizado"); }
       try { // faturados por dia (pedidos com nota fiscal, no dia da emissão) saem da própria base: o histórico não depende mais de exportar
         const AH = require("./atraso-historico.js");
@@ -2665,36 +2836,44 @@ async function handleApi(req, res, pathname) {
   };
   // Versão enxuta para a página do histórico de atraso (cruza pela nota fiscal do pedido).
   const ocorrenciasParaPagina = async () => (await ocorrenciasLinhas()).map((l) => ({ nf: l.nf, pedido: l.pedido || "", dataOcorrencia: l.dataOcorrencia, tipo: l.tipo || "", detalhes: l.detalhes, responsavel: l.responsavel, solucao: l.solucao, dataSolucao: l.dataSolucao, id: l.id, atualizadoEm: l.atualizadoEm }));
+  // Onde cada pedido procurado aparece pela 1ª vez na Saída (guardado em atraso-saidas.json, que sobrevive à exportação/exclusão de dias antigos).
+  // Antes, CADA consulta (pedidos fixados: 1 por minuto por tela aberta) copiava o arquivo inteiro (até ~100 mil pedidos), varria todos os bipes de
+  // todos os dias e reparseava o arquivo (se passasse de 3 MB, baixava de novo do Supabase). Agora: cópia compartilhada do arquivo (objLoadLeitura),
+  // mapa pronto dos bipes (saidaIndices) e só os pedidos procurados são consultados; o arquivo só é regravado quando algo muda de verdade.
+  let atrasoSaidasPodadoEm = 0;
   async function saidasDosPedidos(meses) {
     const procurados = new Set();
     for (const m of Object.values(meses)) for (const r of Object.values(m.dias || {})) for (const it of r.itens || []) { const n = normalizarPedido(it[0]); if (n) procurados.add(n); }
     if (!procurados.size) return {};
     return comFila("atraso-saidas", async () => {
-      const diasSaida = await saidaDiasCarregar();
-      const dadosDia = new Map();
-      for (const dia of diasSaida) dadosDia.set(dia, await saidaCarregar(dia));
-      const calcular = (dado) => {
-        const guardado = Object.assign({}, (dado && dado.pedidos) || {});
-        let mudou = false;
-        for (const dia of diasSaida) {
-          const d = dadosDia.get(dia);
-          for (const e of d.entries) {
-            const n = normalizarPedido(e && e.pedido);
-            if (!n || !procurados.has(n) || !e.registradoEm) continue;
-            if (!guardado[n] || e.registradoEm < guardado[n]) { guardado[n] = e.registradoEm; mudou = true; }
-          }
+      const { primeiro } = await saidaIndices();
+      const limite = new Date(Date.now() - 120 * 24 * 3600 * 1000).toISOString();
+      // só poda o que ninguém está procurando: senão o pedido antigo era reincluído e podado de novo a cada consulta (e a saída sumia da resposta)
+      const analisar = (dado, podar) => {
+        const base = (dado && dado.pedidos) || {};
+        const novos = {}; let mudou = false;
+        for (const n of procurados) {
+          const c = primeiro.get(n), g = base[n];
+          if (c && (!g || c < g)) { novos[n] = c; mudou = true; }
         }
-        const limite = new Date(Date.now() - 120 * 24 * 3600 * 1000).toISOString();
-        // só poda o que ninguém está procurando: senão o pedido antigo era reincluído e podado de novo a cada consulta (e a saída sumia da resposta)
-        for (const k of Object.keys(guardado)) if (guardado[k] < limite && !procurados.has(k)) { delete guardado[k]; mudou = true; }
-        return { guardado, mudou };
+        let podados = [];
+        if (podar) { for (const k of Object.keys(base)) if (base[k] < limite && !procurados.has(k)) podados.push(k); if (podados.length) mudou = true; }
+        return { base, novos, podados, mudou };
       };
-      // consulta comum: lê da cópia; só quem vai GRAVAR confere com o armazenamento antes (não sobrescreve escrita feita fora do app)
-      let r = calcular(await objLoad("atraso-saidas.json"));
-      if (r.mudou) { r = calcular(await objLoadParaGravar("atraso-saidas.json")); if (r.mudou) await objSave("atraso-saidas.json", { pedidos: r.guardado }); }
-      const guardado = r.guardado;
+      // consulta comum: lê da cópia compartilhada; a poda (varre o arquivo todo) roda no máximo a cada 10 min; só quem vai GRAVAR confere com o armazenamento antes (não sobrescreve escrita feita fora do app)
+      const podar = Date.now() - atrasoSaidasPodadoEm > 10 * 60 * 1000;
+      let r = analisar(await objLoadLeitura("atraso-saidas.json"), podar);
+      if (podar) atrasoSaidasPodadoEm = Date.now();
+      let guardado = r.base;
+      if (r.mudou) {
+        const atual = await objLoadParaGravar("atraso-saidas.json");
+        const r2 = analisar(atual, true);
+        guardado = Object.assign({}, r2.base, r2.novos);
+        for (const k of r2.podados) delete guardado[k];
+        if (r2.mudou) await objSave("atraso-saidas.json", { pedidos: guardado });
+      }
       const saida = {};
-      for (const n of procurados) if (guardado[n]) saida[n] = guardado[n];
+      for (const n of procurados) { const c = primeiro.get(n), g = guardado[n]; const v = c && (!g || c < g) ? c : g; if (v) saida[n] = v; }
       return saida;
     });
   }
@@ -3558,7 +3737,7 @@ async function handleApi(req, res, pathname) {
         return sendJson(res, 200, { itens, saidas, agora: new Date().toISOString() });
       };
       if (method === "GET") {
-        const dado = await objLoad("pedidos-fixados.json", { fresh: true });
+        const dado = await objLoadLeitura("pedidos-fixados.json"); // cópia compartilhada (só leitura): normalizarLista monta objetos novos
         return responder(Fixados.normalizarLista(dado));
       }
       let corpo;

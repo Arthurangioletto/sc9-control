@@ -5,8 +5,9 @@ const zlib = require("zlib");
 const supa = require("./fake-supabase.cjs");
 const { snapshot } = require("./gerar-dados.cjs");
 
-async function subir(codigoDir, { env = {} } = {}) {
+async function subir(codigoDir, { env = {}, antes } = {}) {
   const fake = await supa.iniciar();
+  if (antes) await antes(fake); // semeia o armazenamento falso ANTES do servidor subir (ele carrega o índice dos dias na subida)
   const senha = "medir-" + Math.random().toString(36).slice(2);
   const filho = spawn(process.execPath, [path.join(__dirname, "rodar-servidor.cjs"), codigoDir], {
     env: { ...process.env, PORT: "0", APP_PASSWORD: senha, SESSION_SECRET: "x".repeat(40), NODE_ENV: "test", SUPABASE_URL: fake.url, SUPABASE_SERVICE_KEY: "chave-falsa", SUPABASE_BUCKET: "sc9-data", ...env },
