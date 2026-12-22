@@ -47,5 +47,5 @@ test('ponte usa os dados e callbacks reais e mantém os controles do modo TV',()
  const a=s.indexOf('React.createElement(window.SC9LiveOverview,'),b=s.indexOf(',React.createElement(Yi,',a);let props,refresh,tv,slide;
  vm.runInNewContext(s.slice(a,b),{React:{createElement:(_,p)=>{props=p;}},window:{SC9LiveOverview:'overview'},a:{savedAt:'base'},o:'erro',E:false,n:now,b:value=>refresh=value,d:value=>tv=value,p:value=>slide=value});
  assert.equal(props.data.savedAt,'base');props.onRefresh();assert.equal(refresh,true);props.onTV();assert.equal(tv,true);assert.equal(slide,0);
- assert(s.includes('Jo(()=>b(!1),6e3)'));assert(s.includes('B.key==="Escape"&&d(!1)'));assert(s.includes('React.createElement(rc,{d:a,slide:m'));assert(!s.includes('title:"Pedidos parados — prioridade"'));
+ assert(s.includes('Jo(()=>b(!1),3e4)'));assert(s.includes('B.key==="Escape"&&d(!1)'));assert(s.includes('React.createElement(rc,{d:a,slide:m'));assert(!s.includes('title:"Pedidos parados — prioridade"'));
 });

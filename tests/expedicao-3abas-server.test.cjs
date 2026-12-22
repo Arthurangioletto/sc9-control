@@ -599,6 +599,8 @@ test('bundle.js: só entraram os 3 perfis novos (cadastro, botões da lista e ab
     ["title:\"Operação em tempo real — Cambuci\"", "title:\"Operação em tempo real — \"+(a.armazem===\"Tambore\"?\"Tamboré\":\"Cambuci\")"],
     ["sub:\"Ranking por quantidade liberada no Cambuci, com base", "sub:\"Ranking por quantidade liberada no \"+(a.armazem===\"Tambore\"?\"Tamboré\":\"Cambuci\")+\", com base"],
     ["L=[\"Cambuci · o que precisa de ação agora\"", "L=[(t.armazem===\"Tambore\"?\"Tamboré\":\"Cambuci\")+\" · o que precisa de ação agora\""],
+    // Monitor ao vivo: consulta a cada 30 s (antes 6 s); a aba oculta já pausa (Jo) e o servidor calcula a base a cada 15 s
+    ["Jo(()=>b(!1),6e3)", "Jo(()=>b(!1),3e4)"],
   ];
   let original = atual;
   for (const [antes, depois] of trocas) {
