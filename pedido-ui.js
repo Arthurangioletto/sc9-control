@@ -171,7 +171,7 @@
       h('colgroup', null, h('col', { class: 'c-tq' }), h('col', { class: 'c-prod' }), h('col', { class: 'c-desc' }), h('col', { class: 'c-qtd' }), h('col', { class: 'c-lote' }), h('col', { class: 'c-end' })),
       h('thead', { role: 'rowgroup' },
         // só na impressão: repete em cada folha o número do pedido e o cliente
-        h('tr', { class: 'rom-th-ped', role: 'row', 'aria-hidden': 'true' }, h('th', { colspan: 6, role: 'columnheader' }, 'Pedido ' + (r.codigoBarras || r.pedido) + (r.cliente ? ' · ' + r.cliente : ''))),
+        h('tr', { class: 'rom-th-ped', role: 'row', 'aria-hidden': 'true' }, h('th', { colspan: 6, role: 'columnheader' }, 'Pedido ' + (r.codigoBarras || r.pedido) + (r.codCliente ? ' · Cód. ' + r.codCliente : '') + (r.cliente ? ' · ' + r.cliente : ''))),
         h('tr', { class: 'rom-th', role: 'row' }, cab('tq', h('span', { class: 'so-leitor' }, 'Separado')), cab('', 'Produto'), cab('', 'Descrição'), cab('q', 'Qtd'), cab('', 'Lote'), cab('e', 'Endereço'))),
       h('tbody', { role: 'rowgroup' }, r.itens.map((i) => {
         const feito = Boolean(marcados[i.chave]);
@@ -187,7 +187,7 @@
     const faltam = total - feitos;
     return h('article', { class: 'rom' },
       h('div', { class: 'rom-cab' }, h('div', { class: 'rom-id' }, h('div', { class: 'rom-titulo' }, 'Romaneio de separação'), h('div', { class: 'rom-num' }, h('small', null, 'PEDIDO'), r.codigoBarras || r.pedido),
-        h('div', { class: 'cli' }, h('div', { class: 'rot' }, 'Cliente'), h('div', { class: 'val' }, r.cliente || '—'))), barras),
+        h('div', { class: 'cli' }, h('div', { class: 'rot' }, 'Cliente'), h('div', { class: 'val' }, r.cliente || '—'), r.codCliente ? h('div', { class: 'cod-cli' }, 'Código do cliente: ', h('b', null, r.codCliente)) : null)), barras),
       r.fixado ? h('p', { class: 'rom-prio' }, '⚠ ' + (r.fixado.nota || 'Pedido priorizado')) : null,
       h('div', { class: 'rom-info' },
         h('div', null, h('div', { class: 'rot' }, 'Transportadora'), h('div', { class: 'val' }, h('span', { class: 'selo' + (r.retira ? ' retira' : '') }, r.transportadora || '—'))),
@@ -239,12 +239,12 @@
     const itens = r.itens || [];
     return h('section', { class: 'rl' },
       h('div', { class: 'rl-cab' },
-        h('div', { class: 'rl-dados' }, par('Pedido', r.codigoBarras || r.pedido, 'rl-ped'), par('Cliente', r.cliente), par('Centro de custo', r.armazem), par('Transportadora', r.transportadora, r.retira ? 'rl-retira' : ''), par('Liberado em', r.liberadoEm ? fmtHora(r.liberadoEm) : ''), r.fixado ? par('Prioridade', r.fixado.nota || 'Pedido priorizado', 'rl-prio') : null),
+        h('div', { class: 'rl-dados' }, par('Pedido', r.codigoBarras || r.pedido, 'rl-ped'), par('Cliente', r.cliente), r.codCliente ? par('Cód. cliente', r.codCliente) : null, par('Centro de custo', r.armazem), par('Transportadora', r.transportadora, r.retira ? 'rl-retira' : ''), par('Liberado em', r.liberadoEm ? fmtHora(r.liberadoEm) : ''), r.fixado ? par('Prioridade', r.fixado.nota || 'Pedido priorizado', 'rl-prio') : null),
         h('div', { class: 'rl-meio' }, h('div', { class: 'rl-titulo' }, 'Romaneio de Separação'), h('div', { class: 'rl-sub' }, itens.length + ' itens · ' + r.pecas + ' peças'), barras, h('div', { class: 'rl-imp' }, 'Impresso em ' + impressoEm))),
       h('table', { class: 'rl-tab' },
         h('colgroup', null, h('col', { class: 'rc-seq' }), h('col', { class: 'rc-item' }), h('col', { class: 'rc-nome' }), h('col', { class: 'rc-sub' }), h('col', { class: 'rc-lote' }), h('col', { class: 'rc-loc' }), h('col', { class: 'rc-qtd' }), h('col', { class: 'rc-ok' })),
         h('thead', null,
-          h('tr', { class: 'rl-rep' }, h('th', { colspan: 8 }, 'Pedido ' + (r.codigoBarras || r.pedido) + ' · ' + (r.cliente || '') + (r.retira ? ' · ' + r.transportadora : ''))),
+          h('tr', { class: 'rl-rep' }, h('th', { colspan: 8 }, 'Pedido ' + (r.codigoBarras || r.pedido) + (r.codCliente ? ' · Cód. ' + r.codCliente : '') + ' · ' + (r.cliente || '') + (r.retira ? ' · ' + r.transportadora : ''))),
           h('tr', null, ['Seq.', 'Item', 'Nome', 'Sub-Est.', 'Lote', 'Localização', 'Qtde.', 'OK'].map((t, k) => h('th', { class: k === 6 ? 'rl-q' : k === 7 ? 'rl-okh' : '' }, t)))),
         h('tbody', null, itens.map((i, k) => h('tr', { class: 'rl-item' },
           h('td', { class: 'rl-seq' }, String(k + 1).padStart(2, '0')), h('td', { class: 'rl-cod' }, i.produto), h('td', { class: 'rl-nome' }, i.descricao || 'sem descrição cadastrada'),

@@ -70,7 +70,7 @@ test('romaneio: 001234, 1234 e "PV 001234" são o mesmo pedido do Tamboré, com 
   const { cookie } = await entrar('Maria Silva', '10.1.1.1');
   const a = await S.call('/api/separacao/pedido?numero=001234', undefined, { cookie }), b = await S.call('/api/separacao/pedido?numero=1234', undefined, { cookie }), c = await S.call('/api/separacao/pedido?numero=' + encodeURIComponent('PV 001234'), undefined, { cookie });
   for (const x of [a, b, c]) assert.equal(x.status, 200, x.texto);
-  const r = a.data.romaneio; assert.equal(r.pedido, '1234'); assert.equal(r.codigoBarras, '001234'); assert.equal(r.cliente, 'DRA ANA SOUZA'); assert.equal(r.armazem, 'Tambore');
+  const r = a.data.romaneio; assert.equal(r.pedido, '1234'); assert.equal(r.codigoBarras, '001234'); assert.equal(r.cliente, 'DRA ANA SOUZA'); assert.equal(r.codCliente, '001', 'código do cliente vem do SC9'); assert.equal(r.armazem, 'Tambore');
   assert.deepEqual(r.itens.map((i) => [i.produto, i.descricao, i.qt, i.lote]).sort(), [['OSS100', 'IMPLANTE CONICO 4.0 X 10', 3, 'T1'], ['OSS300', 'ANALOGO DE IMPLANTE', 4, '']].sort());
   assert.deepEqual(b.data.romaneio.itens, r.itens); assert.equal(r.execucao, null); assert.equal(typeof r.transportadora, 'string'); assert.ok(!JSON.stringify(r).includes('JOSE'), 'não leva nome de separador do SC9 sem pedido');
   const sc9 = (await S.call('/api/separacao/pedido?numero=400009', undefined, { cookie })).data.romaneio; assert.equal(sc9.separadorSC9, 'JOSE SEPARADOR');

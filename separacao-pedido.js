@@ -121,7 +121,7 @@ function criar(d) {
     const e = (ex.pedidos && ex.pedidos[num]) || null;
     let fixado = null; try { fixado = d.fixadoDoPedido ? await d.fixadoDoPedido(num) : null; } catch { fixado = null; }
     return {
-      pedido: num, codigoBarras: String(num).padStart(6, '0'), cliente: info.cliente || '', armazem: info.armazem || '', transportadora: info.transportadora || '', retira: /^retira/i.test(semAcento(info.transportadora || '')),
+      pedido: num, codigoBarras: String(num).padStart(6, '0'), cliente: info.cliente || '', codCliente: String(info.codCliente || '').slice(0, 20), armazem: info.armazem || '', transportadora: info.transportadora || '', retira: /^retira/i.test(semAcento(info.transportadora || '')),
       liberadoEm: info.liberadoEm || null, linhas: info.linhas || itens.length, pecas: info.pecas || itens.reduce((s, i) => s + i.qt, 0), nf: info.nf || '', separadorSC9: info.separador || '', conferidoSC9: Boolean(info.conferente || info.fimConferencia),
       fixado: fixado ? { nota: String(fixado.nota || '').slice(0, 160) } : null,
       enderecosEm: (end && end.atualizadoEm) || null, itens,

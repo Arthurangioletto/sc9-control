@@ -371,3 +371,5 @@ body.ped { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, san
 .rom-total td { font-weight: 700; border-top: 2px solid #1b2a41; padding-top: 6px; } .rom-total td.qtd b { font-size: inherit; }
 .rl-total td { font-weight: 700; border-top: 2px solid #000; text-align: right; } .rl-total td:first-child { text-align: right; }
 @media print { .rom-total td { font-size: 10pt; padding: 1mm 2mm; } .rl-total td { font-size: 9.5pt !important; padding: 1mm 1.2mm !important; } .rl-total .rl-qtd b { font-size: 12pt !important; } .rom-total, .rl-total { break-inside: avoid; } }
+
+.cod-cli { font-size: 15px; margin-top: 2px; } @media print { .cod-cli { font-size: 10pt; } }
