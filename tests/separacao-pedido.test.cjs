@@ -299,3 +299,16 @@ test('falha na leitura dos bloqueios impede a emissão de romaneios', async () =
     fs.writeFileSync(arquivo, backup);
   }
 });
+
+test('consulta por lista: junta repetidos (uma linha por item), acha no SC9 mesmo já separado, aponta os não achados', async () => {
+  const sep = (await entrar('Joao Lista', '10.9.9.8')).cookie;
+  assert.equal((await S.call('/api/separacao/consulta', { pedidos: ['400001'] }, { cookie: sep })).status, 403, 'separador não consulta');
+  assert.equal((await S.call('/api/separacao/consulta', { pedidos: [] }, { cookie: S.admin })).status, 400);
+  const r = await S.call('/api/separacao/consulta', { pedidos: ['400001', '400001', '001234', '400001', '1234', '400009', '999999', 'abc'] }, { cookie: S.admin });
+  assert.equal(r.status, 200); const D = r.data;
+  assert.equal(D.linhas, 8); assert.equal(D.distintos, 4, '400001, 1234, 400009 e 999999'); assert.equal(D.repetidos, 3);
+  assert.deepEqual(D.pedidos.map((x) => x.pedido), ['400001', '1234', '400009'], 'na ordem em que apareceram, sem duplicar');
+  assert.deepEqual(D.naoAchados, ['999999']); assert.equal(D.invalidos.length, 1);
+  assert.ok(['separado', 'conferido', 'faturado'].includes(D.pedidos.find((x) => x.pedido === '400009').sc9), 'pedido já separado no SC9 também aparece');
+  assert.equal(D.pedidos.find((x) => x.pedido === '1234').codigoBarras, '001234');
+});

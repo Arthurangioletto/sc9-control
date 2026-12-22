@@ -59,12 +59,13 @@
 
   function desenhar() {
     if (est.tela === 'lote') return desenharLote();
+    if (est.tela === 'lista') return desenharLista();
     const campo = h('input', { class: 'ped-campo', id: 'numero', type: 'text', inputmode: 'numeric', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', maxlength: 24, placeholder: 'Número do pedido', 'aria-label': 'Número do pedido', value: est.numero });
     campo.addEventListener('keydown', (e) => { if (e.key === 'Enter') buscar(campo.value); });
     const cartaoBusca = h('div', { class: 'ped-cartao ped-busca-cartao' },
       h('div', { class: 'ped-busca' }, campo, h('button', { class: 'ped-btn', disabled: est.buscando, onclick: () => buscar(campo.value) }, est.buscando ? 'Buscando…' : 'Buscar')),
       h('div', { class: 'ped-dica' }, 'Digite ou bipe o número do pedido. Pedidos do Tamboré podem ter zeros na frente (ex.: 001234).'),
-      est.sessao && est.sessao.gestor ? h('div', { class: 'ped-lote-atalho' }, h('button', { class: 'ped-btn sec', onclick: () => abrirLote() }, '🖨 Imprimir vários romaneios de uma vez')) : null,
+      est.sessao && est.sessao.gestor ? h('div', { class: 'ped-lote-atalho' }, h('button', { class: 'ped-btn sec', onclick: () => abrirLote() }, '🖨 Imprimir vários romaneios de uma vez'), ' ', h('button', { class: 'ped-btn sec', onclick: () => abrirLista() }, '📋 Imprimir por lista de pedidos')) : null,
       est.erro ? h('div', { class: 'ped-erro', role: 'alert' }, est.erro) : null, est.aviso ? h('div', { class: 'ped-aviso' }, est.aviso) : null);
     const pag = h('div', { class: 'ped-pag' }, cartaoBusca, est.rom ? romaneio(est.rom) : null, est.sessao && est.sessao.gestor ? blocoBloqueios() : null, est.sessao && est.sessao.gestor ? blocoRelatorio() : null, est.sessao && est.sessao.gestor ? blocoCobertura() : null, est.sessao && est.sessao.admin ? painelAdmin() : null);
     raiz.replaceChildren(dentroDoControle ? h('span') : topo(), pag);
@@ -200,7 +201,7 @@
     botao.disabled = true;
     try {
       const r = await api('/api/separacao/pedido?numero=' + encodeURIComponent(pedido));
-      if (est.buscando || est.tela === 'lote' || est.rom?.pedido !== pedido) return;
+      if (est.buscando || est.tela === 'lote' || est.tela === 'lista' || est.rom?.pedido !== pedido) return;
       if (!r.ok || r.dados.romaneio?.pedido !== pedido) {
         const mensagem = r.erro || 'Não foi possível verificar a impressão deste pedido.';
         if (r.status === 423) { est.rom = null; est.erro = mensagem; desenhar(); }
@@ -240,6 +241,49 @@
           h('tr', { class: 'rl-ass' }, h('td', { colspan: 8 }, h('div', { class: 'rl-ass-linhas' }, h('div', null, 'Separador'), h('div', null, 'Conferente'), h('div', null, 'Data / hora')))))));
   }
 
+  /* ---------- imprimir por lista de números de pedido (cola do SC9: um número por linha, com repetição por item) ---------- */
+  function abrirLista() { est.tela = 'lista'; est.erro = ''; est.lista = est.lista || { texto: '', dados: null, sel: new Set(), ordem: 'lista', pular: false, carregando: false, imprimindo: false, erro: '', ignorados: 0 }; desenhar(); }
+  const numerosDoTexto = (txt) => { const todos = String(txt || '').split(/[\s,;]+/).filter(Boolean), nums = todos.filter((t) => /^\d{1,12}$/.test(t)); return { nums, ignorados: todos.length - nums.length }; };
+  async function conferirLista() {
+    const L = est.lista, { nums, ignorados } = numerosDoTexto(L.texto);
+    if (!nums.length) { L.erro = 'Cole ao menos um número de pedido.'; return desenhar(); }
+    L.carregando = true; L.erro = ''; L.ignorados = ignorados; desenhar();
+    const r = await api('/api/separacao/consulta', { corpo: { pedidos: nums } });
+    L.carregando = false;
+    if (!r.ok) { L.erro = r.erro; L.dados = null; return desenhar(); }
+    L.dados = r.dados; L.sel = new Set(r.dados.pedidos.filter((p) => !p.bloqueado).map((p) => p.pedido)); desenhar();
+  }
+  const visiveisLista = () => { const L = est.lista, ps = ((L.dados && L.dados.pedidos) || []).filter((p) => !(L.pular && p.impresso)); return L.ordem === 'numero' ? ps.slice().sort((a, b) => numDoPedido(a) - numDoPedido(b)) : ps; };
+  function desenharLista() {
+    const L = est.lista, vis = visiveisLista(), D = L.dados, imprimiveis = vis.filter((p) => !p.bloqueado), nSel = imprimiveis.filter((p) => L.sel.has(p.pedido)).length, todos = imprimiveis.length > 0 && imprimiveis.every((p) => L.sel.has(p.pedido));
+    const area = h('textarea', { class: 'ped-campo lista-area', rows: 8, placeholder: 'Cole aqui os números dos pedidos, um por linha.\nPode repetir o mesmo número (um por item): cada pedido sai uma vez só.', 'aria-label': 'Números dos pedidos' });
+    area.value = L.texto; area.addEventListener('input', () => { L.texto = area.value; });
+    const marca = (p) => [p.bloqueado ? 'BLOQUEADO' : '', p.sc9 === 'faturado' ? 'Faturado no SC9' : p.sc9 === 'conferido' ? 'Conferido no SC9' : p.sc9 === 'separado' ? 'Separado no SC9' : '', p.impresso ? 'Já impresso ' + fmtHora(p.impresso.em) + (p.impresso.por ? ' · ' + p.impresso.por : '') : ''].filter(Boolean).join(' · ');
+    const linhas = vis.map((p, k) => h('tr', { class: (L.sel.has(p.pedido) ? 'sel ' : '') + (p.bloqueado ? 'bloq' : '') },
+      h('td', null, h('input', { type: 'checkbox', class: 'tique-peq', disabled: p.bloqueado, checked: L.sel.has(p.pedido) && !p.bloqueado, 'aria-label': 'Selecionar o pedido ' + p.codigoBarras, onchange: (e) => { if (e.target.checked) L.sel.add(p.pedido); else L.sel.delete(p.pedido); desenhar(); } })),
+      h('td', { class: 'n' }, String(k + 1)), h('td', { class: 'n' }, p.codigoBarras), h('td', null, p.cliente || '—'), h('td', null, p.transportadora || '—'), h('td', null, p.armazem || '—'), h('td', null, p.liberadoEm ? fmtHora(p.liberadoEm) : '—'),
+      h('td', { class: 'n' }, p.linhas + ' / ' + p.pecas), h('td', null, marca(p))));
+    const resumo = D ? h('div', { class: 'lista-resumo' },
+      h('p', null, h('strong', null, D.linhas + ' linha(s) lidas → ' + D.distintos + ' pedido(s) diferentes'), D.repetidos ? ' (' + D.repetidos + ' repetida(s) ignoradas, não saem em duplicado)' : '', '. ', h('strong', null, D.pedidos.length + ' achado(s)'), D.naoAchados.length ? ', ' + D.naoAchados.length + ' não achado(s) no SC9.' : '.'),
+      L.ignorados ? h('p', { class: 'ped-dica' }, L.ignorados + ' item(ns) do texto não eram número de pedido e foram ignorados.') : null,
+      D.naoAchados.length ? h('p', { class: 'ped-erro' }, 'Não achados: ' + D.naoAchados.join(', ')) : null) : null;
+    const corpo = h('div', { class: 'ped-cartao' },
+      h('div', { class: 'lote-topo' }, h('button', { class: 'ped-btn sec', onclick: () => { est.tela = ''; desenhar(); } }, '← Voltar'), h('h2', null, 'Imprimir por lista de pedidos'), h('span', { class: 'esp' }),
+        h('button', { class: 'ped-btn verde', disabled: !nSel || L.imprimindo, onclick: () => imprimirPedidos(L, 'lista', vis.filter((p) => L.sel.has(p.pedido) && !p.bloqueado).map((p) => p.pedido)) }, L.imprimindo ? 'Preparando…' : '🖨 Imprimir ' + (nSel || '') + ' pedido(s)')),
+      h('p', { class: 'ped-dica' }, 'Cole só os números dos pedidos (como estão no SC9: um por linha, mesmo repetidos por item). O sistema junta os repetidos, procura cada pedido e deixa você imprimir todos de uma vez, na ordem escolhida.'),
+      area,
+      h('div', { class: 'lote-filtros' }, h('button', { class: 'ped-btn', disabled: L.carregando, onclick: () => { L.texto = area.value; conferirLista(); } }, L.carregando ? 'Conferindo…' : 'Conferir lista'),
+        h('button', { class: 'ped-btn sec', onclick: () => { L.texto = ''; L.dados = null; L.sel = new Set(); L.erro = ''; desenhar(); } }, 'Limpar')),
+      L.erro ? h('div', { class: 'ped-erro', role: 'alert' }, L.erro) : null, resumo,
+      D ? h('div', { class: 'lote-ordem' }, h('div', { class: 'lote-ordem-linha' }, h('strong', null, 'Ordem de impressão: '),
+          (() => { const e = h('select', { class: 'ped-campo ped-sel', 'aria-label': 'Ordem' }, [['lista', 'Na ordem em que colei'], ['numero', 'Sequencial pelo número do pedido']].map((o) => h('option', { value: o[0] }, o[1]))); e.value = L.ordem; e.addEventListener('change', () => { L.ordem = e.value; desenhar(); }); return e; })(),
+          h('label', { class: 'lote-chk' }, h('input', { type: 'checkbox', checked: L.pular, onchange: (e) => { L.pular = e.target.checked; desenhar(); } }), ' não incluir os que já foram impressos'))) : null,
+      D && vis.length ? h('div', { class: 'lote-tab-rolagem' }, h('table', { class: 'lote-tab' }, h('thead', null, h('tr', null,
+        h('th', null, h('input', { type: 'checkbox', class: 'tique-peq', checked: todos, disabled: !imprimiveis.length, 'aria-label': 'Selecionar todos', onchange: (e) => { for (const p of imprimiveis) { if (e.target.checked) L.sel.add(p.pedido); else L.sel.delete(p.pedido); } desenhar(); } })),
+        ['Ordem', 'Pedido', 'Cliente', 'Transportadora', 'Armazém', 'Liberado em', 'Itens / peças', 'Situação'].map((t) => h('th', null, t)))), h('tbody', null, linhas))) : null,
+      D && !vis.length ? h('p', { class: 'ped-dica' }, 'Nenhum pedido para mostrar.') : null);
+    raiz.replaceChildren(dentroDoControle ? h('span') : topo(), h('div', { class: 'ped-pag' }, corpo));
+  }
   async function abrirLote() { est.tela = 'lote'; est.erro = ''; est.lote = est.lote || { dados: null, sel: new Set(), dias: 3, arm: '', tr: '', iniciados: false, ordem: 'numero', tOrdem: [], carregando: false, imprimindo: false, erro: '' }; desenhar(); carregarLote(); }
   async function carregarLote() {
     const L = est.lote; L.carregando = true; L.erro = ''; desenhar();
@@ -263,6 +307,10 @@
   async function imprimirLote(todos) {
     const L = est.lote, vis = visiveisLote(); if (todos) for (const p of vis) if (!p.impresso) L.sel.add(p.pedido); // "imprimir todos" só pega os que ainda não foram impressos
     const nums = vis.filter((p) => (todos ? !p.impresso : true) && L.sel.has(p.pedido)).map((p) => p.pedido); if (!nums.length) return;
+    return imprimirPedidos(L, 'lote', nums);
+  }
+  /* Gera e imprime os romaneios dos pedidos em nums (na ordem dada). Usada pela tela de lote e pela de lista; L é o estado da tela. */
+  async function imprimirPedidos(L, tela, nums) {
     L.imprimindo = true; L.erro = ''; desenhar();
     const achados = new Map(), bloqueados = new Set(); let faltou = 0;
     for (let i = 0; i < nums.length; i += 100) { // pedaços de 100 para não pesar; a ordem escolhida é mantida
@@ -271,12 +319,12 @@
       for (const n of r.dados.bloqueados || []) bloqueados.add(String(n));
       for (const x of r.dados.romaneios) achados.set(x.pedido, x); faltou += r.dados.naoAchados || 0;
     }
-    if (est.tela !== 'lote' || est.lote !== L) { L.imprimindo = false; return; }
+    if (est.tela !== tela || est[tela] !== L) { L.imprimindo = false; return; }
     const situacao = achados.size
       ? await api('/api/separacao/lote/confirmar-impressao', { corpo: { pedidos: [...achados.keys()] } })
       : { ok: true, dados: { autorizados: [], bloqueados: [] } };
     L.imprimindo = false;
-    if (est.tela !== 'lote' || est.lote !== L) return;
+    if (est.tela !== tela || est[tela] !== L) return;
     if (!situacao.ok || !Array.isArray(situacao.dados.autorizados) || !Array.isArray(situacao.dados.bloqueados)) {
       L.erro = situacao.erro || 'Não foi possível verificar os bloqueios antes de imprimir.';
       return desenhar();

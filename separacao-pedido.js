@@ -292,6 +292,35 @@ function criar(d) {
           await d.comFila(OBJ_IMP, async () => { const dado = (await d.objLoadParaGravar(OBJ_IMP)) || {}, ped = dado.pedidos || {}; for (const n of nums) delete ped[n]; await d.objSave(OBJ_IMP, { pedidos: ped }); });
           return d.sendJson(res, 200, { ok: true, desmarcados: nums.length });
         }
+        /* Consulta por lista: o gestor cola só números de pedido (um por linha, repetidos por causa dos itens) e o sistema acha cada pedido distinto na base do SC9, sem filtrar por separação/NF. */
+        if (pathname === '/api/separacao/consulta' && method === 'POST') {
+          if (!q.gestor) return erro(403, 'Só para quem tem acesso à Saída ou à Distribuição no Control.');
+          if (d.limite('sep-consulta|' + q.id + '|' + ip, 30, 600e3)) return erro(429, 'Muitas consultas seguidas. Espere um pouco.');
+          const c = await d.readJsonBody(req), bruto = Array.isArray(c && c.pedidos) ? c.pedidos : [];
+          if (!bruto.length) return erro(400, 'Cole ao menos um número de pedido.');
+          if (bruto.length > 20000) return erro(400, 'Lista grande demais (máximo 20000 linhas).');
+          const vistos = new Set(), nums = [], invalidos = new Set(); let repetidos = 0;
+          for (const x of bruto) {
+            const n = d.normalizarPedido(x);
+            if (!n) { invalidos.add(String(x).slice(0, 20)); continue; }
+            if (vistos.has(n)) { repetidos++; continue; }
+            vistos.add(n); nums.push(n);
+          }
+          if (nums.length > MAX_LOTE_LISTA) return erro(400, 'Máximo de ' + MAX_LOTE_LISTA + ' pedidos diferentes por lista.');
+          const indice = await d.indiceCarregar().catch(() => null), ex = (await d.objLoad(OBJ_EXEC).catch(() => null)) || {}, imp = ((await d.objLoad(OBJ_IMP, { fresh: true }).catch(() => null)) || {}).pedidos || {};
+          const bloqueios = await bloqueiosImpressao.ler().catch(() => null);
+          if (!bloqueios) return semConsulta();
+          const achados = [], naoAchados = [];
+          for (const num of nums) {
+            const i = d.infoDoPedido(indice, num);
+            if (!i) { naoAchados.push(num); continue; }
+            const e = ex.pedidos && ex.pedidos[num];
+            achados.push({ pedido: num, codigoBarras: String(num).padStart(6, '0'), cliente: i.cliente || '', armazem: i.armazem || '', transportadora: i.transportadora || '', liberadoEm: i.liberadoEm || '', linhas: i.linhas || (i.itens || []).length, pecas: i.pecas || 0,
+              sc9: i.nf ? 'faturado' : (i.conferente || i.fimConferencia) ? 'conferido' : i.separador ? 'separado' : '', emSeparacao: Boolean(e && e.iniciadoEm && !e.concluidoEm), separadoNaAba: Boolean(e && e.concluidoEm),
+              bloqueado: bloqueios.has(num), impresso: imp[num] ? { em: imp[num].em, por: imp[num].por } : null });
+          }
+          return d.sendJson(res, 200, { ok: true, linhas: bruto.length, distintos: nums.length, repetidos, invalidos: [...invalidos].slice(0, 20), pedidos: achados, naoAchados });
+        }
         /* Cobertura: quantos itens dos pedidos carregados do SC9 têm endereço na base subida pelo ADM (e quais lotes/produtos faltam). */
         if (pathname === '/api/separacao/cobertura' && method === 'GET') {
           if (!q.gestor) return erro(403, 'Só para quem tem acesso à Saída ou à Distribuição no Control.');
