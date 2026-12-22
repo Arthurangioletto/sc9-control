@@ -181,6 +181,7 @@
           h('td', { class: 'qtd', role: 'cell' }, h('b', null, String(i.qt))), h('td', { class: 'lote', role: 'cell' }, i.lote ? 'Lote ' + i.lote : ''),
           h('td', { class: 'end' + (i.endereco ? '' : ' vazio'), role: 'cell' }, i.endereco || (r.enderecosEm ? 'lote sem endereço' : '')));
       }),
+        h('tr', { class: 'rom-total', role: 'row' }, h('td', { colspan: 3, role: 'cell' }, 'Total: ' + r.itens.length + (r.itens.length === 1 ? ' item' : ' itens')), h('td', { class: 'qtd', role: 'cell' }, h('b', null, String(Number(r.itens.reduce((t, i) => t + (Number(i.qt) || 0), 0).toFixed(3))))), h('td', { colspan: 2, role: 'cell' }, 'peças')),
         // só na impressão: linhas para assinar, dentro da tabela para o último item não ficar numa folha e a assinatura em outra
         h('tr', { class: 'rom-ass-linha', role: 'row', 'aria-hidden': 'true' }, h('td', { colspan: 6, role: 'cell' }, h('div', { class: 'rom-ass-imp' }, h('div', null, 'Separador'), h('div', null, 'Conferente'), h('div', null, 'Data / hora'))))));
     const faltam = total - feitos;
@@ -250,6 +251,7 @@
           h('td', { class: 'rl-sub' }, casaArm(r.armazem)), h('td', { class: 'rl-lote' }, i.lote || ''),
           h('td', { class: 'rl-loc' + (i.endereco ? '' : ' vazio') }, i.endereco ? i.endereco.split(' · ').map((e) => h('span', { class: 'end-chip lote' }, e)) : ''),
           h('td', { class: 'rl-qtd' }, h('b', null, qtBR(i.qt)), h('span', null, ' UN')), h('td', { class: 'rl-ok' }, h('span', { class: 'caixa' })))),
+          h('tr', { class: 'rl-total' }, h('td', { colspan: 6 }, 'Total: ' + r.itens.length + (r.itens.length === 1 ? ' item' : ' itens')), h('td', { class: 'rl-qtd' }, h('b', null, qtBR(r.itens.reduce((t, i) => t + (Number(i.qt) || 0), 0))), h('span', null, ' UN')), h('td')),
           h('tr', { class: 'rl-ass' }, h('td', { colspan: 8 }, h('div', { class: 'rl-ass-linhas' }, h('div', null, 'Separador'), h('div', null, 'Conferente'), h('div', null, 'Data / hora')))))));
   }
 

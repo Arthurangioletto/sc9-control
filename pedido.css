@@ -340,3 +340,34 @@ body.ped { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, san
 .ped-sel { max-width: 100%; }
 @media print { .item .lote, .rl-item .rl-lote { word-break: normal !important; overflow-wrap: normal !important; white-space: nowrap !important; } }
 .item .end.vazio { color: #6b778a; }
+
+/* Impressão ainda mais compacta (2ª redução, ~15%) */
+@media print {
+  .rom-num { font-size: 24pt; } .rom-cab .cli .val { font-size: 11.5pt; } .rom-info .val { font-size: 10pt; } .selo, .selo.retira, .selo.arm { font-size: 10pt; } .rom-prio { font-size: 10pt; }
+  .rom-th th { font-size: 7.5pt; padding: 1mm 2mm; } .item td { padding: .8mm 2mm; }
+  .item .tique, .item .tique:disabled, .item .tique:checked { width: 5.5mm; height: 5.5mm; }
+  .item .prod { font-size: 10pt; } .item .desc { font-size: 8.5pt; } .item .lote { font-size: 7.5pt; }
+  .item .qtd b { font-size: 14pt; min-width: 11mm; } .item .end, .item .end.vazio::after { font-size: 10pt; }
+
+  .rl-par { font-size: 8.5pt !important; } .rl-ped .rl-val { font-size: 15pt !important; } .rl-titulo { font-size: 11.5pt !important; } .rl-sub { font-size: 8pt !important; } .rl-barras svg { width: 64mm !important; }
+  .rl-tab th { font-size: 7.5pt !important; padding: .8mm 1.2mm !important; }
+  .rl-item td { padding: .7mm 1.2mm !important; font-size: 8.5pt !important; }
+  .rl-item .rl-cod { font-size: 9.5pt !important; } .rl-item .rl-nome { font-size: 8.5pt !important; }
+  .rl-item .rl-loc { font-size: 9.5pt !important; } .rl-item .rl-qtd b { font-size: 14pt !important; } .rl-item .rl-qtd span { font-size: 7pt !important; }
+  .caixa { width: 5.5mm !important; height: 5.5mm !important; }
+}
+
+/* Impressão: na linha do item, texto como no romaneio do SC9 (peso normal, quantidade menor) */
+@media print {
+  .rl-item .rl-nome { font-weight: 400 !important; font-size: 8.5pt !important; } .rl-item .rl-cod { font-size: 9pt !important; font-weight: 700; }
+  .rl-item .rl-qtd b { font-size: 11.5pt !important; } .rl-item .rl-loc { font-size: 9pt !important; font-weight: 600; }
+  .rl-item td { padding: .6mm 1.2mm !important; }
+  .rl-ped .rl-val { font-size: 14pt !important; } .rl-titulo { font-size: 11pt !important; }
+  .item .prod { font-size: 9.5pt; } .item .desc { font-size: 8.5pt; font-weight: 400; } .item .qtd b { font-size: 12pt; } .item .end, .item .end.vazio::after { font-size: 9.5pt; }
+  .rom-num { font-size: 22pt; }
+}
+
+/* total no fim do romaneio */
+.rom-total td { font-weight: 700; border-top: 2px solid #1b2a41; padding-top: 6px; } .rom-total td.qtd b { font-size: inherit; }
+.rl-total td { font-weight: 700; border-top: 2px solid #000; text-align: right; } .rl-total td:first-child { text-align: right; }
+@media print { .rom-total td { font-size: 10pt; padding: 1mm 2mm; } .rl-total td { font-size: 9.5pt !important; padding: 1mm 1.2mm !important; } .rl-total .rl-qtd b { font-size: 12pt !important; } .rom-total, .rl-total { break-inside: avoid; } }
