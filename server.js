@@ -5892,10 +5892,10 @@ function cabecalhosDeSeguranca(req, res) {
 }
 
 // diagnóstico de memória: se a memória passar de 330 MB, registra (a cada 10 s) quais rotas estavam em andamento — sem dado de usuário
-const memEmVoo = new Set();
+const memEmVoo = new Set(), memRecentes = [];
 setInterval(() => {
   const m = process.memoryUsage();
-  if (m.rss > 330 * 1048576) console.warn(`[mem] rss=${Math.round(m.rss / 1048576)}MB heap=${Math.round(m.heapUsed / 1048576)}MB emVoo=${[...memEmVoo].slice(0, 8).join(",") || "-"}`);
+  if (m.rss > 330 * 1048576) console.warn(`[mem] rss=${Math.round(m.rss / 1048576)}MB heap=${Math.round(m.heapUsed / 1048576)}MB ext=${Math.round(m.external / 1048576)}MB buf=${Math.round(m.arrayBuffers / 1048576)}MB emVoo=${[...memEmVoo].slice(0, 8).join(",") || "-"} recentes=${memRecentes.join(" | ")}`);
 }, 10000).unref();
 const server = http.createServer((req, res) => {
   cabecalhosDeSeguranca(req, res);
@@ -5906,7 +5906,7 @@ const server = http.createServer((req, res) => {
     res.writeHead(400); res.end("URL inválida"); return;
   }
   if (url.pathname.startsWith("/api/") || url.pathname === "/auth/callback") {
-    memEmVoo.add(url.pathname); res.on("close", () => memEmVoo.delete(url.pathname));
+    memEmVoo.add(url.pathname); const t0 = Date.now(); res.on("close", () => { memEmVoo.delete(url.pathname); memRecentes.push(`${req.method} ${url.pathname} ${res.statusCode} ${Date.now() - t0}ms`); if (memRecentes.length > 14) memRecentes.shift(); });
     handleApi(req, res, url.pathname === "/auth/callback" ? "/api/entrega-online/callback" : url.pathname).catch((e) => {
       console.error("Erro inesperado:", e);
       sendJson(res, 500, { error: "erro interno" });
