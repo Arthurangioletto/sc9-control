@@ -21,9 +21,10 @@ const semAcento = (s) => String(s == null ? '' : s).normalize('NFD').replace(/[�
 const limparNome = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
 const NOME_OK = /^[\p{L}][\p{L} .'-]{1,39}$/u;
 const idDoNome = (nome) => semAcento(nome).replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
-const codigoProduto = (v) => { const s = String(v == null ? '' : v).trim().toUpperCase(); return /^\d+$/.test(s) ? String(Number(s)) : s; };
+const semZeros = (s) => s.replace(/^0+(?=\d)/, ''); /* tira zeros à esquerda sem passar por Number (que arredonda acima de 15 dígitos) */
+const codigoProduto = (v) => { const s = String(v == null ? '' : v).trim().toUpperCase(); return /^\d+$/.test(s) ? semZeros(s) : s; };
 /* Lote do SC9 / da planilha: só dígitos perde os zeros e o ".0" que o Excel põe ("0168702", "168702.0" = 168702). */
-const codigoLote = (v) => { let s = String(v == null ? '' : v).trim().toUpperCase().replace(/\.0+$/, ''); if (/^\d+$/.test(s)) s = String(Number(s)); return s.length > 30 ? '' : s; };
+const codigoLote = (v) => { let s = String(v == null ? '' : v).trim().toUpperCase().replace(/\.0+$/, ''); if (/^\d+$/.test(s)) s = semZeros(s); return s.length > 30 ? '' : s; };
 const chaveItem = (i) => String(i.produto) + '|' + String(i.lote || '');
 const iso = () => new Date().toISOString();
 
@@ -80,8 +81,9 @@ function criar(d) {
   const lerCfg = async () => { const c = await d.objLoad(OBJ_CFG, { fresh: true }).catch(() => null); return { ligado: !(c && c.ligado === false) }; };
   async function estadoAcesso() { // lido no máximo a cada 10 s: revogar um nome ou desligar o acesso vale quase na hora
     if (cache.cfg && Date.now() - cache.at < 10000) return cache;
-    const [cfg, lg] = await Promise.all([lerCfg(), d.objLoad(OBJ_LOGINS, { fresh: true }).catch(() => null)]);
-    cache.cfg = cfg; cache.logins = Array.isArray(lg && lg.logins) ? lg.logins : []; cache.at = Date.now();
+    let falhou = false;
+    const [cfg, lg] = await Promise.all([lerCfg(), d.objLoad(OBJ_LOGINS, { fresh: true }).catch(() => { falhou = true; return null; })]);
+    cache.cfg = cfg; cache.logins = Array.isArray(lg && lg.logins) ? lg.logins : []; cache.at = falhou ? Date.now() - 9000 : Date.now(); // leitura falhou: tenta de novo em ~1 s, em vez de dar 401 a todos por 10 s
     return cache;
   }
   const invalidar = () => { cache.at = 0; };
@@ -158,7 +160,7 @@ function criar(d) {
         for (const pedido of chaves.slice(0, chaves.length - MAX_IMPRESSOS)) delete pedidos[pedido];
       }
       await d.objSave(OBJ_IMP, { pedidos });
-    }).catch(() => {});
+    }).catch((e) => { console.error('[separacao] não consegui gravar os impressos:', e && e.message); });
   }
 
   const api = {
@@ -188,7 +190,7 @@ function criar(d) {
         if (pathname === '/api/separacao/entrar' && method === 'POST') {
           const est = await estadoAcesso();
           if (!est.cfg.ligado) return erro(403, 'O acesso de separação está desligado. Fale com o administrador.');
-          if (d.limite('sep-entrar|' + ip, 10, 3600e3)) return erro(429, 'Muitos logins novos deste aparelho. Tente de novo mais tarde.');
+          if (d.limite('sep-entrar|' + ip, 10, 3600e3) || d.limite('sep-entrar-global', 150, 3600e3)) return erro(429, 'Muitos logins novos deste aparelho. Tente de novo mais tarde.'); // o teto global vale mesmo se alguém variar o IP
           const corpo = await d.readJsonBody(req), nome = limparNome(corpo && corpo.nome);
           if (!NOME_OK.test(nome)) return erro(400, 'Escreva seu nome (só letras, de 2 a 40 caracteres).');
           const id = idDoNome(nome); if (!id) return erro(400, 'Escreva seu nome (só letras, de 2 a 40 caracteres).');
@@ -196,7 +198,7 @@ function criar(d) {
             const dado = (await d.objLoadParaGravar(OBJ_LOGINS)) || {}; let logins = Array.isArray(dado.logins) ? dado.logins : [];
             let lg = logins.find((x) => x.id === id);
             if (lg && lg.ativo === false) return { bloqueado: true };
-            if (!lg) { lg = { id, nome, criadoEm: iso(), ativo: true }; logins.push(lg); if (logins.length > MAX_LOGINS) logins = logins.sort((a, b) => Date.parse(b.ultimoAcesso || b.criadoEm) - Date.parse(a.ultimoAcesso || a.criadoEm)).slice(0, MAX_LOGINS); }
+            if (!lg) { lg = { id, nome, criadoEm: iso(), ativo: true }; logins.push(lg); if (logins.length > MAX_LOGINS) logins = logins/* nomes bloqueados nunca saem da lista (senão voltariam a entrar) */.sort((a, b) => ((b.ativo === false) - (a.ativo === false)) || (Date.parse(b.ultimoAcesso || b.criadoEm) - Date.parse(a.ultimoAcesso || a.criadoEm))).slice(0, MAX_LOGINS); }
             lg.ultimoAcesso = iso(); await d.objSave(OBJ_LOGINS, { logins }); return { lg };
           });
           invalidar();
@@ -234,7 +236,7 @@ function criar(d) {
           if (!q.admin) return erro(403, 'Só o administrador.');
           if (method === 'GET') {
             const est = await estadoAcesso(); const end = await d.objLoad(OBJ_END).catch(() => null); const ex = (await d.objLoad(OBJ_EXEC).catch(() => null)) || {};
-            const hoje = d.diaSP(); const execHoje = Object.values(ex.pedidos || {}).filter((x) => String(x.iniciadoEm || '').slice(0, 10) >= hoje || String(x.concluidoEm || '').slice(0, 10) === hoje).length;
+            const hoje = d.diaSP(); const diaBR = (t) => { const v = Date.parse(t || ''); return v ? d.diaSP(new Date(v)) : ''; }; const execHoje = Object.values(ex.pedidos || {}).filter((x) => diaBR(x.iniciadoEm) >= hoje || diaBR(x.concluidoEm) === hoje).length;
             return d.sendJson(res, 200, { ligado: est.cfg.ligado, logins: est.logins.map((x) => ({ id: x.id, nome: x.nome, criadoEm: x.criadoEm, ultimoAcesso: x.ultimoAcesso || '', ativo: x.ativo !== false })), enderecos: { produtos: Object.keys((end && end.mapa) || {}).filter((k) => !k.startsWith('L:')).length, lotes: Object.keys((end && end.mapa) || {}).filter((k) => k.startsWith('L:')).length, atualizadoEm: (end && end.atualizadoEm) || null }, pedidosHoje: execHoje });
           }
           if (method === 'POST') {
@@ -253,6 +255,7 @@ function criar(d) {
           if (!linhas.length || linhas.length > 20000) return erro(400, 'Envie entre 1 e 20.000 linhas por vez.');
           const r = await d.comFila(OBJ_END, async () => {
             const atual = (await d.objLoadParaGravar(OBJ_END)) || {};
+            if (c.modo !== 'somar' && atual.mapa && Object.keys(atual.mapa).length) await d.objSave('separacao-enderecos.bak.json', atual).catch((e) => console.error('[separacao] backup dos endereços falhou:', e && e.message)); // cópia antes de trocar/apagar
             const base = c.modo === 'somar' ? atual.mapa : c.modo === 'trocar_armazem' ? semArmazem(atual.mapa, c.local) : {};
             const m = montarMapaEnderecos(linhas, base);
             const total = Object.values(m.mapa).reduce((s, l) => s + l.length, 0);
@@ -353,7 +356,9 @@ function criar(d) {
           if (!q.gestor) return erro(403, 'Só para quem tem acesso à Saída ou à Distribuição no Control.');
           if (d.limite('sep-rel|' + q.id + '|' + ip, 20, 600e3)) return erro(429, 'Muitas consultas seguidas. Espere um pouco.');
           const hoje = d.diaSP(), DIA = /^\d{4}-\d{2}-\d{2}$/;
-          const ate = DIA.test(u.searchParams.get('ate') || '') ? u.searchParams.get('ate') : hoje;
+          const dataOk = (x) => { if (!DIA.test(x || '')) return false; const t = new Date(x + 'T12:00:00Z'); return !Number.isNaN(t.getTime()) && t.toISOString().slice(0, 10) === x; };
+          if ((u.searchParams.get('ate') && !dataOk(u.searchParams.get('ate'))) || (u.searchParams.get('de') && !dataOk(u.searchParams.get('de')))) return erro(400, 'Data inválida. Use o formato AAAA-MM-DD.');
+          const ate = dataOk(u.searchParams.get('ate')) ? u.searchParams.get('ate') : hoje;
           let de = u.searchParams.get('de'); if (!DIA.test(de || '')) { const t = new Date(hoje + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() - ((t.getUTCDay() + 6) % 7)); de = t.toISOString().slice(0, 10); } /* padrão: segunda-feira desta semana */
           if (de > ate) return erro(400, 'A data inicial é depois da final.');
           const dias = []; for (let t = new Date(de + 'T12:00:00Z'); t.toISOString().slice(0, 10) <= ate && dias.length < 63; t.setUTCDate(t.getUTCDate() + 1)) dias.push(t.toISOString().slice(0, 10));
@@ -418,7 +423,7 @@ function criar(d) {
           if (!lista) return semConsulta();
           if (lista.has(num)) return bloqueado(num, lista.get(num), q);
           if (!r) {
-            if (!q.admin && d.limite('sep-falta|' + ip, 12, 600e3)) return erro(429, 'Muitos números sem pedido. Espere alguns minutos e confira o número.');
+            if (!q.admin && (d.limite('sep-falta|' + ip, 12, 600e3) || d.limite('sep-falta-global', 400, 600e3))) return erro(429, 'Muitos números sem pedido. Espere alguns minutos e confira o número.');
             return erro(404, 'Não achei o pedido ' + num + ' na base. Confira o número ou espere a próxima atualização do SC9.');
           }
           console.log('[separacao] consulta login=' + String(q.id).slice(0, 20) + ' pedido=' + num);
@@ -430,8 +435,8 @@ function criar(d) {
           const c = await d.readJsonBody(req), num = d.normalizarPedido(c && c.pedido);
           if (!num) return erro(400, 'pedido inválido');
           if (d.limite('sep-acao|' + q.id + '|' + ip, 400, 600e3)) return erro(429, 'Muitas ações seguidas. Espere um pouco.');
-          const rom = await montarRomaneio(num, q); if (!rom) return erro(404, 'Pedido não encontrado na base.');
-          const chaves = new Set(rom.itens.map((i) => i.chave));
+          const infoAcao = d.infoDoPedido(await d.indiceCarregar().catch(() => null), num); if (!infoAcao) return erro(404, 'Pedido não encontrado na base.');
+          const chaves = new Set((infoAcao.itens || []).map(chaveItem)); // só as chaves dos itens: não precisa remontar o romaneio (endereços etc.) a cada tique
           if (pathname === '/api/separacao/iniciar') {
             const nome = limparNome((c && c.nome) || q.nome);
             if (!NOME_OK.test(nome)) return erro(400, 'Escreva o nome de quem está separando.');
@@ -474,7 +479,8 @@ function criar(d) {
         }
         return erro(404, 'rota não encontrada');
       } catch (e) {
-        if (e && /corpo|JSON|payload|limite/i.test(String(e.message))) return d.sendJson(res, 400, { error: 'requisição inválida' });
+        if (e && /^(corpo da requisi|JSON inv|n[aã]o consegui descomprimir|envio interrompido)/i.test(String(e.message))) return d.sendJson(res, 400, { error: 'requisição inválida' });
+        console.error('[separacao] erro:', pathname, e && e.message);
         return d.sendJson(res, 500, d.erroPublico(e, 'erro interno'));
       }
     }
