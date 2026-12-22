@@ -5665,6 +5665,12 @@ function cabecalhosDeSeguranca(req, res) {
   else { res.setHeader("Content-Security-Policy", CSP_BASE); res.setHeader("Content-Security-Policy-Report-Only", CSP_COMPLETA); }
 }
 
+// diagnóstico de memória: se a memória passar de 330 MB, registra (a cada 10 s) quais rotas estavam em andamento — sem dado de usuário
+const memEmVoo = new Set();
+setInterval(() => {
+  const m = process.memoryUsage();
+  if (m.rss > 330 * 1048576) console.warn(`[mem] rss=${Math.round(m.rss / 1048576)}MB heap=${Math.round(m.heapUsed / 1048576)}MB emVoo=${[...memEmVoo].slice(0, 8).join(",") || "-"}`);
+}, 10000).unref();
 const server = http.createServer((req, res) => {
   cabecalhosDeSeguranca(req, res);
   let url;
@@ -5674,6 +5680,7 @@ const server = http.createServer((req, res) => {
     res.writeHead(400); res.end("URL inválida"); return;
   }
   if (url.pathname.startsWith("/api/") || url.pathname === "/auth/callback") {
+    memEmVoo.add(url.pathname); res.on("close", () => memEmVoo.delete(url.pathname));
     handleApi(req, res, url.pathname === "/auth/callback" ? "/api/entrega-online/callback" : url.pathname).catch((e) => {
       console.error("Erro inesperado:", e);
       sendJson(res, 500, { error: "erro interno" });
