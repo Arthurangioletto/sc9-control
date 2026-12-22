@@ -1,0 +1,9 @@
+{
+  "name": "sc9-coletor-portal",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Coletor local do painel do estoque: lê o portal com a sessão do usuário e envia ao SC9 (/api/portal/ingest). Não roda no Render.",
+  "scripts": { "collector": "node collector.js" },
+  "engines": { "node": ">=22.13.0" },
+  "dependencies": { "playwright-core": "^1.63.0", "api-anything": "0.7.0" }
+}

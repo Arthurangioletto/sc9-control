@@ -1,0 +1,5 @@
+node_modules/
+.portal-profile/
+.collector-config.json
+.api-anything/
+test-results/
