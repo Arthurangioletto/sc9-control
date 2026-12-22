@@ -737,6 +737,11 @@ const INDICE_OBJ = "pedidos-indice.json";
 const DASHBOARD_OBJ = "dashboard-live.json";      // cache leve, recalculado sob demanda — não é mais a fonte de verdade
 const DASHBOARD_ORDERS_OBJ = "dashboard-orders.json"; // só os pedidos do Cambuci (fonte de verdade pro dashboard)
 const DASHBOARD_HIST_OBJ = "dashboard-historico.json"; // {dias: {"AAAA-MM-DD": {pedidosHoje, pecasHoje, atualizacoes}}}
+const DASHBOARD_ORDERS_TAMBORE_OBJ = "dashboard-orders-tambore.json"; // idem, só do Tamboré (Monitor ao vivo separado)
+const DASHBOARD_HIST_TAMBORE_OBJ = "dashboard-historico-tambore.json";
+const DASH_ARMAZENS = { Cambuci: { orders: DASHBOARD_ORDERS_OBJ, hist: DASHBOARD_HIST_OBJ }, Tambore: { orders: DASHBOARD_ORDERS_TAMBORE_OBJ, hist: DASHBOARD_HIST_TAMBORE_OBJ } };
+const dashArm = (a) => (a === "Tambore" ? "Tambore" : "Cambuci");
+const armSemAcento = (a) => String(a || "").normalize("NFD").replace(/[\u0300-\u036f]/g, ""); // "Tamboré" e "Tambore" são o mesmo armazém
 const META_FATURAMENTO_OBJ = "meta-faturamento.json"; // {valor, mes: "AAAA-MM", atualizadoEm, atualizadoPor}
 // Alteração do TIPO 2 — na separação, ANTES da conferência (não existe NF
 // ainda, não precisa de pedido de complemento, é só troca de lote/item). Fica
@@ -875,9 +880,9 @@ async function valorGeralCarregar() {
   try { return await objLoad(VALOR_GERAL_OBJ); } catch { return null; }
 }
 
-async function dashboardHistCarregar() {
+async function dashboardHistCarregar(arm) {
   // quem lê aqui logo GRAVA: se a leitura falhar o erro sobe (antes virava {} e os 14 dias de tendência eram regravados só com hoje)
-  const d = await objLoadParaGravar(DASHBOARD_HIST_OBJ);
+  const d = await objLoadParaGravar(DASH_ARMAZENS[dashArm(arm)].hist);
   return d && d.dias ? d.dias : {};
 }
 // Atualiza os NÚMEROS do dia (pedidosHoje/pecasHoje/pecasExpedidasHoje) com o
@@ -885,8 +890,8 @@ async function dashboardHistCarregar() {
 // que a produtividade do dia fica sempre atual sem depender de subir o SC9 de
 // novo. NÃO mexe no contador de sincronizações (isso é outra coisa, ver
 // dashboardRegistrarSincronizacao).
-async function dashboardHistAtualizar(dash) {
-  const dias = await dashboardHistCarregar();
+async function dashboardHistAtualizar(dash, arm) {
+  const dias = await dashboardHistCarregar(arm);
   const hoje = diaSP();
   const antes = dias[hoje], atualizacoes = (antes && antes.atualizacoes) || 0;
   dias[hoje] = { pedidosHoje: dash.pedidosHoje, pecasHoje: dash.pecasHoje, pecasExpedidasHoje: dash.pecasExpedidasHoje, atualizacoes, ultimaEm: dash.atualizadoEm };
@@ -897,17 +902,17 @@ async function dashboardHistAtualizar(dash) {
   // (a cada 4-6 s, por tela aberta) regravava o arquivo inteiro só para atualizar a hora
   const igual = antes && antes.pedidosHoje === dash.pedidosHoje && antes.pecasHoje === dash.pecasHoje && antes.pecasExpedidasHoje === dash.pecasExpedidasHoje;
   if (igual && !podou && antes.ultimaEm && Date.parse(dash.atualizadoEm) - Date.parse(antes.ultimaEm) < 5 * 60 * 1000) { dias[hoje] = antes; return dias; }
-  await objSave(DASHBOARD_HIST_OBJ, { dias });
+  await objSave(DASH_ARMAZENS[dashArm(arm)].hist, { dias });
   return dias;
 }
 // Essa sim conta "quantas vezes sincronizamos o SC9 hoje" — chamada só no
 // /api/save, nunca no recálculo automático do dashboard.
-async function dashboardRegistrarSincronizacao() {
-  const dias = await dashboardHistCarregar();
+async function dashboardRegistrarSincronizacao(arm) {
+  const dias = await dashboardHistCarregar(arm);
   const hoje = diaSP();
   const atual = dias[hoje] || { pedidosHoje: 0, pecasHoje: 0, pecasExpedidasHoje: 0 };
   dias[hoje] = { ...atual, atualizacoes: (atual.atualizacoes || 0) + 1 };
-  await objSave(DASHBOARD_HIST_OBJ, { dias });
+  await objSave(DASH_ARMAZENS[dashArm(arm)].hist, { dias });
 }
 const TRANSP_NOMES = { "2": "Brasil", "4": "Retira 01", "5": "Retira 02", "6": "Retira 03", "7": "Retira 04", "10057": "Emergência", "10023": "São Paulo", "10085": "TCS" };
 // Nome da transportadora (código, nome solto ou "RETIRA 2" -> "Retira 02"): a regra e a ordem ficam em transportadoras.js (carregado só quando alguém usa, como o Exp);
@@ -1017,7 +1022,7 @@ function classificarEtapa(o, bipadoEm) {
   return "aguardando_faturamento"; // bipado, ainda sem NF
 }
 
-function montarDashboardLive(p, bipadosHoje) {
+function montarDashboardLive(p, bipadosHoje, arm) {
   const agora = Date.now();
   const hojeStr = diaSP();
   const porTransp = {}, porHora = {}, porHoraPecas = {}, porHoraLiberados = {}, porHoraExpedidos = {};
@@ -1042,11 +1047,11 @@ function montarDashboardLive(p, bipadosHoje) {
   const listaAtrasados = [];
   const slaSepEstourado = [], slaConfEstourado = [], slaExpEstourado = [], slaFatEstourado = [];
   const turnoDe = (h) => (h < 6 ? "noite" : h < 14 ? "manha" : h < 22 ? "tarde" : "noite");
-  const ordersCambuci = p.orders || []; // já vem só com Cambuci (filtrado na hora de salvar)
+  const ordersCambuci = p.orders || []; // já vem só com o armazém pedido (filtrado na hora de salvar)
   const novoTransp = () => ({ total: 0, liberadosHoje: 0, aSeparar: 0, emSeparacaoOuConferencia: 0, aguardandoFaturamento: 0, aguardandoColeta: 0, expedidoHoje: 0, atrasados: 0, pecasPendentes: 0, pecasExpedidas: 0, etapas: {} });
   for (const o of ordersCambuci) {
     totalPedidos++;
-    const bipe = bipadosHoje ? bipadosHoje.get(o.pedido) : null;
+    const bipe = bipadosHoje ? (bipadosHoje.get(o.pedido) || bipadosHoje.get(String(o.pedido).replace(/^0+(?=\d)/, "")) || null) : null;
     const etapa = classificarEtapa(o, bipe);
     const cod = sc5.get(String(o.pedido));
     const tr = Transportadoras.nome(cod || o.transportadora) || "Sem transportadora definida";
@@ -1140,7 +1145,7 @@ function montarDashboardLive(p, bipadosHoje) {
     .map(([nome, v]) => ({ nome, ...v, pendentes: v.total - (v.etapas.expedido || 0) }))
     .sort((a, b) => b.atrasados - a.atrasados || b.pendentes - a.pendentes);
   return {
-    savedAt: p.savedAt, atualizadoEm: new Date().toISOString(), armazem: "Cambuci", topItens: p.topItens || [],
+    savedAt: p.savedAt, atualizadoEm: new Date().toISOString(), armazem: dashArm(arm), topItens: p.topItens || [],
     totalPedidos, emProcesso, liberadosHoje, pendenciasAntigas, concluidosHoje,
     porEtapa, etapaOrdem: ETAPA_ORDEM, etapaLabel: ETAPA_LABEL,
     semNf, atrasados, pecasHoje, pedidosHoje, pecasExpedidasHoje,
@@ -1159,22 +1164,28 @@ function montarDashboardLive(p, bipadosHoje) {
 }
 function r1(ms) { return Math.round(ms / 3600000 * 10) / 10; }
 
-let dashboardCache = null;
-let dashboardOrdersCache = null;
-async function dashboardOrdersCarregar() {
-  if (dashboardOrdersCache && Date.now() - dashboardOrdersCache.at < 5000) return dashboardOrdersCache.data;
-  try { dashboardOrdersCache = { at: Date.now(), data: await objLoad(DASHBOARD_ORDERS_OBJ) }; }
-  catch (e) { if (dashboardOrdersCache) return dashboardOrdersCache.data; throw e; }
-  return dashboardOrdersCache.data;
+let dashboardCache = null, dashboardCacheTb = null; // Cambuci / Tamboré (cada armazém tem o seu)
+let dashboardOrdersCache = null, dashboardOrdersCacheTb = null;
+async function dashboardOrdersCarregar(arm) {
+  const tb = dashArm(arm) === "Tambore";
+  const c = tb ? dashboardOrdersCacheTb : dashboardOrdersCache;
+  if (c && Date.now() - c.at < 5000) return c.data;
+  let novo;
+  try { novo = { at: Date.now(), data: await objLoad(DASH_ARMAZENS[dashArm(arm)].orders) }; }
+  catch (e) { if (c) return c.data; throw e; }
+  if (tb) dashboardOrdersCacheTb = novo; else dashboardOrdersCache = novo;
+  return novo.data;
 }
 // Monta o dashboard NA HORA, cruzando o último SC9 salvo com os bipes de HOJE
 // (lidos ao vivo — não um retrato do momento do save). Cacheado por poucos
 // segundos só pra não bater no storage a cada poll de cada usuário; qualquer
 // bipe novo aparece pra todo mundo em, no máximo, esses poucos segundos —
 // sem precisar subir um SC9 de novo.
-async function dashboardAoVivo() {
-  if (dashboardCache && Date.now() - dashboardCache.at < 4000) return dashboardCache.data;
-  const base = await dashboardOrdersCarregar();
+async function dashboardAoVivo(armIn) {
+  const arm = dashArm(armIn), tb = arm === "Tambore";
+  const cacheAtual = tb ? dashboardCacheTb : dashboardCache;
+  if (cacheAtual && Date.now() - cacheAtual.at < 4000) return cacheAtual.data;
+  const base = await dashboardOrdersCarregar(arm);
   if (!base) return null;
   const bipadosHoje = new Map();
   try {
@@ -1187,9 +1198,9 @@ async function dashboardAoVivo() {
       for (const e of dSaida.entries) if (!bipadosHoje.has(e.pedido)) bipadosHoje.set(e.pedido, e.registradoEm);
     }
   } catch { /* segue sem cruzar, só com o que o SC9 já mostra */ }
-  const dash = montarDashboardLive(base, bipadosHoje);
+  const dash = montarDashboardLive(base, bipadosHoje, arm);
   try {
-    const dias = await dashboardHistAtualizar(dash);
+    const dias = await dashboardHistAtualizar(dash, arm);
     dash.historico = dias;
     dash.ontem = dias[diaAnterior(diaSP(), 1)] || null;
     // mesma coisa, mas em lista ordenada por data — pronta pra virar gráfico
@@ -1197,7 +1208,7 @@ async function dashboardAoVivo() {
     dash.tendenciaDiaria = Object.entries(dias).sort(([a], [b]) => a.localeCompare(b))
       .map(([dia, v]) => ({ dia, pedidos: v.pedidosHoje || 0, pecas: v.pecasHoje || 0 }));
   } catch (e) { console.error("Erro ao atualizar o histórico do dashboard:", e); dash.historico = {}; dash.ontem = null; dash.tendenciaDiaria = []; }
-  dashboardCache = { at: Date.now(), data: dash };
+  if (tb) dashboardCacheTb = { at: Date.now(), data: dash }; else dashboardCache = { at: Date.now(), data: dash };
   return dash;
 }
 let indiceCache = null, indiceEtag = null;
@@ -2411,8 +2422,9 @@ async function handleApi(req, res, pathname) {
         // da própria empresa, não venda de verdade — mesma regra já usada nos
         // consolidados em Excel. Fica de fora de todo o dashboard/TV.
         const ehTransferenciaInterna = (nome) => /IMPLACIL/i.test(String(nome || ""));
+        const gravarDashArmazem = async (arm) => {
         const pedidosExcluidos = new Set(
-          (payload.orders || []).filter((o) => o.armazem === "Cambuci" && ehTransferenciaInterna(o.nome)).map((o) => String(o.pedido))
+          (payload.orders || []).filter((o) => armSemAcento(o.armazem) === arm && ehTransferenciaInterna(o.nome)).map((o) => String(o.pedido))
         );
         // pedido já expedido (status "Enviado") e liberado há mais de 7 dias
         // nunca mais muda e não aparece em NADA do dashboard ao vivo (nem
@@ -2424,14 +2436,14 @@ async function handleApi(req, res, pathname) {
         const corteAntigo = Date.now() - SETE_DIAS_MS;
         const relevante = (o) => o.status !== "Enviado" || !o.dt || new Date(o.dt).getTime() >= corteAntigo;
         const ordersCambuci = (payload.orders || [])
-          .filter((o) => o.armazem === "Cambuci" && !ehTransferenciaInterna(o.nome) && relevante(o))
+          .filter((o) => armSemAcento(o.armazem) === arm && !ehTransferenciaInterna(o.nome) && relevante(o))
           .map((o) => ({ pedido: o.pedido, dt: o.dt, dtLiberacaoHora: o.dtLiberacaoHora, pickStart: o.pickStart, pickEnd: o.pickEnd, confEnd: o.confEnd, nf: o.nf, status: o.status, qt: (typeof o.qt === "number" && !isNaN(o.qt) && o.qt > 0) ? o.qt : 0, transportadora: o.transportadora, nome: o.nome }));
         // top itens do Cambuci por quantidade liberada — só o suficiente pro
         // ranking (top 10, guarda uma folga além do top 5 mostrado na tela),
         // não a lista de itens inteira (isso pesaria o payload à toa).
         const qtdPorProduto = new Map();
         for (const it of payload.items || []) {
-          if (it.armazem !== "Cambuci" || pedidosExcluidos.has(String(it.pedido))) continue;
+          if (armSemAcento(it.armazem) !== arm || pedidosExcluidos.has(String(it.pedido))) continue;
           qtdPorProduto.set(it.produto, (qtdPorProduto.get(it.produto) || 0) + Math.max(0, Number(it.qt) || 0));
         }
         const nomesItem = new Map((payload.itemNames || []).map(([k, v]) => [String(k), String(v)]));
@@ -2443,10 +2455,15 @@ async function handleApi(req, res, pathname) {
         const nfsRelevantes = new Set(ordersCambuci.filter((o) => o.nf).map((o) => String(o.nf)));
         const valoresPorNFSlim = (payload.valores || []).filter(([k]) => nfsRelevantes.has(String(k)));
         const faturamentoPorNFSlim = (payload.faturamento || []).filter(([k]) => nfsRelevantes.has(String(k)));
-        await objSave(DASHBOARD_ORDERS_OBJ, { savedAt: payload.savedAt, sc5PorPedido: payload.sc5PorPedido || [], orders: ordersCambuci, topItens, valoresPorNF: valoresPorNFSlim, faturamentoPorNF: faturamentoPorNFSlim });
-        dashboardOrdersCache = null; // força reler na próxima consulta
-        dashboardCache = null; // força recalcular o dashboard já com a base nova
-        await dashboardRegistrarSincronizacao();
+        await objSave(DASH_ARMAZENS[arm].orders, { savedAt: payload.savedAt, sc5PorPedido: payload.sc5PorPedido || [], orders: ordersCambuci, topItens, valoresPorNF: valoresPorNFSlim, faturamentoPorNF: faturamentoPorNFSlim });
+        if (arm === "Tambore") { dashboardOrdersCacheTb = null; dashboardCacheTb = null; } else { dashboardOrdersCache = null; dashboardCache = null; } // força reler/recalcular com a base nova
+        await dashboardRegistrarSincronizacao(arm);
+      };
+        await gravarDashArmazem("Cambuci");
+        try {
+          // Monitor ao vivo do Tamboré: mesma base, só com os pedidos do Tamboré (separada da do Cambuci, que não muda)
+          await gravarDashArmazem("Tambore");
+        } catch (e) { console.error("Erro ao salvar a base do dashboard do Tamboré:", e); avisosSave.push("base do monitor do Tamboré não foi gravada"); }
       } catch (e) { console.error("Erro ao salvar a base do dashboard:", e); avisosSave.push("base do dashboard não foi gravada"); }
       try {
         // Valor faturado GERAL do mês — TODOS os armazéns juntos (Cambuci,
@@ -5514,8 +5531,9 @@ async function handleApi(req, res, pathname) {
   if (pathname === "/api/dashboard" && method === "GET") {
     if (!(await exigir(req, res, ["admin", "operador"], "geral"))) return;
     try {
-      const d = await dashboardAoVivo();
-      const base = d || { totalPedidos: 0, emProcesso: 0, liberadosHoje: 0, pendenciasAntigas: 0, concluidosHoje: 0, valorFaturadoHoje: null, valorFaturadoTotal: null, armazem: "Cambuci", topItens: [], porEtapa: {}, etapaOrdem: ETAPA_ORDEM, etapaLabel: ETAPA_LABEL, porTransp: [], porHora: {}, porHoraPecas: {}, porHoraLiberados: {}, porHoraExpedidos: {}, porTurno: {}, rankingEtapas: [], sla: null, historico: {}, tendenciaDiaria: [], ontem: null, savedAt: null };
+      const armDash = dashArm(new URL(req.url, "http://x").searchParams.get("armazem"));
+      const d = await dashboardAoVivo(armDash);
+      const base = d || { totalPedidos: 0, emProcesso: 0, liberadosHoje: 0, pendenciasAntigas: 0, concluidosHoje: 0, valorFaturadoHoje: null, valorFaturadoTotal: null, armazem: armDash, topItens: [], porEtapa: {}, etapaOrdem: ETAPA_ORDEM, etapaLabel: ETAPA_LABEL, porTransp: [], porHora: {}, porHoraPecas: {}, porHoraLiberados: {}, porHoraExpedidos: {}, porTurno: {}, rankingEtapas: [], sla: null, historico: {}, tendenciaDiaria: [], ontem: null, savedAt: null };
       // meta mensal de faturamento — geral, somando todos os armazéns (não é
       // por armazém). Só vale pro mês corrente; se o mês virou, a meta antiga
       // não se aplica mais (fica null até alguém definir a do mês novo).
