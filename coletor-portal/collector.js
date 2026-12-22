@@ -13,30 +13,30 @@ async function deliver(url, token, body, send = fetch) {
   if (!r.ok) throw Error('SC9 recusou o envio (HTTP ' + r.status + ')');
   return r.json();
 }
-async function cycle({ source, request, url, token, send = fetch }) {
+const LOCAIS = [{ nome: 'Cambuci', filial: '01', armazem: '01' }, { nome: 'Tambore', filial: '03', armazem: '01' }];
+async function cycle({ request, url, token, send = fetch, local = LOCAIS[0] }) {
   let response, payload;
-  let minWaitMs = 100000;
-  if (source) {
-    try {
-      const result = await source.read();
-      payload = require('./api-anything-source').resultPayload(result);
-      if (Number.isFinite(result?.retryAfterMs) && result.retryAfterMs > 0) minWaitMs = Math.max(minWaitMs, result.retryAfterMs);
-    } catch { payload = { type: 'error', code: 'source_unavailable' }; }
-  } else try {
-    response = await request.get(PORTAL + '/api/estoque/painel', { maxRedirects: 0, timeout: 20000 });
+  const codigoLocal = local.filial + '/' + local.armazem;
+  try {
+    response = await request.get(PORTAL + '/api/estoque/painel?filial=' + local.filial + '&armazem=' + local.armazem, { maxRedirects: 0, timeout: 20000 });
     const status = response.status();
-    if (status === 401 || (status >= 300 && status < 400)) payload = { type: 'error', code: 'session_expired' };
-    else if (status === 403) payload = { type: 'error', code: 'access_denied' };
-    else if (!response.ok()) payload = { type: 'error', code: 'source_unavailable' };
+    if (status === 401 || (status >= 300 && status < 400)) payload = { type: 'error', code: 'session_expired', local: codigoLocal };
+    else if (status === 403) payload = { type: 'error', code: 'access_denied', local: codigoLocal };
+    else if (status === 429) payload = { type: 'error', code: 'source_rate_limited', local: codigoLocal };
+    else if (!response.ok()) payload = { type: 'error', code: 'source_unavailable', local: codigoLocal };
     else {
-      try { const data = await response.json(); normalize(data); payload = { type: 'snapshot', data }; }
-      catch { payload = { type: 'error', code: 'invalid_payload' }; }
+      try {
+        const data = await response.json();
+        // o portal devolve outro local (com aviso) quando o pedido não existe: não envia como se fosse este
+        normalize(data, Date.now(), local.nome);
+        payload = { type: 'snapshot', data };
+      } catch { payload = { type: 'error', code: 'invalid_payload', local: codigoLocal }; }
     }
-  } catch { payload = { type: 'error', code: 'source_unavailable' }; }
+  } catch { payload = { type: 'error', code: 'source_unavailable', local: codigoLocal }; }
   finally { if (response?.dispose) await response.dispose().catch(() => {}); }
   // Falha no destino não deve ser confundida com falha de autenticação da fonte.
   await deliver(url, token, payload, send);
-  return payload.type === 'snapshot' ? { state: 'sent', pedidos: payload.data.pedidos.length, lidoEm: payload.data.lidoEm, minWaitMs } : { state: payload.code, minWaitMs };
+  return payload.type === 'snapshot' ? { state: 'sent', local: local.nome, pedidos: payload.data.pedidos.length, lidoEm: payload.data.lidoEm, minWaitMs: 100000 } : { state: payload.code, local: local.nome, minWaitMs: payload.code === 'source_rate_limited' ? 300000 : 100000 };
 }
 function pause(context, milliseconds) {
   return new Promise(resolve => {
@@ -55,20 +55,25 @@ async function recoverSession(page, state, recovery, now = Date.now()) {
   catch { /* Retomar no próximo ciclo, sem encerrar por timeout. */ }
   return true;
 }
-async function run(context, page, url, token, seconds, source) {
+async function run(context, page, url, token, seconds) {
   let stopped = false;
   context.on('close', () => { stopped = true; });
   process.once('SIGINT', async () => { stopped = true; await context.close(); });
   const recovery = { lastAttempt: -Infinity };
+  const messages = { session_expired: 'Sessão expirada: aguardando login ou retorno do SSO.', access_denied: 'Acesso negado pelo portal.', source_unavailable: 'Portal indisponível; nova tentativa automática.', source_rate_limited: 'Limite de consultas do portal: aguardando mais tempo.', invalid_payload: 'Resposta do portal fora do formato esperado.' };
   while (!stopped) {
     let waitMs = seconds * 1000;
     try {
       if (page.url() === 'about:blank') await page.goto(PORTAL + '/estoque/tv', { timeout: 20000 });
-      const result = await cycle({ source, request: context.request, url, token });
-      waitMs = Math.max(waitMs, result.minWaitMs);
-      await recoverSession(page, result.state, recovery);
-      const messages = { session_expired: 'Sessão expirada: aguardando login ou retorno do SSO.', access_denied: 'Acesso negado pelo portal.', source_unavailable: 'Portal indisponível; nova tentativa automática.', source_rate_limited: 'Limite de consultas: aguardando o prazo do portal.', source_blocked: 'Portal bloqueou a consulta. Verifique a janela do coletor.', invalid_payload: 'Resposta incompatível ou local diferente de 01/01.' };
-      console.log(new Date().toLocaleString('pt-BR'), result.state === 'sent' ? result.pedidos + ' pedidos enviados' : messages[result.state]);
+      for (const local of LOCAIS) {
+        if (stopped) break;
+        const result = await cycle({ request: context.request, url, token, local });
+        waitMs = Math.max(waitMs, result.minWaitMs);
+        await recoverSession(page, result.state, recovery);
+        console.log(new Date().toLocaleString('pt-BR'), result.local + ': ' + (result.state === 'sent' ? result.pedidos + ' pedidos enviados' : messages[result.state] || result.state));
+        if (result.state !== 'sent' && result.state !== 'invalid_payload') break; // sessão/portal com problema: não insiste nos outros locais
+        await pause(context, 3000); // pequeno intervalo entre os dois locais
+      }
     } catch { console.error('Coleta ou envio indisponível; nova tentativa no próximo ciclo.'); }
     if (!stopped) await pause(context, waitMs);
   }
@@ -84,12 +89,9 @@ async function main() {
   const { chromium } = require('playwright-core');
   const context = await chromium.launchPersistentContext(profile, { channel: 'chrome', headless: false });
   const page = context.pages()[0] || await context.newPage();
-  let source;
-  try { source = await require('./api-anything-source').createSource({ request: context.request }); }
-  catch (e) { await context.close(); throw e; }
   console.log('Faça login na janela do coletor. Ela precisa permanecer aberta. Ctrl+C encerra.');
-  try { await run(context, page, url, token, seconds, source); }
-  finally { await source.close(); await context.close().catch(() => {}); }
+  try { await run(context, page, url, token, seconds); }
+  finally { await context.close().catch(() => {}); }
 }
 if (require.main === module) main().catch(e => { console.error(e.message); process.exitCode = 1; });
-module.exports = { destination, deliver, cycle, pause, recoverSession };
+module.exports = { destination, deliver, cycle, pause, recoverSession, LOCAIS };
