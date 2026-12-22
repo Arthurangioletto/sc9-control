@@ -227,7 +227,7 @@ function objCachePor(name, texto, etag) {
 }
 const objCacheLimpar = () => { objCache.clear(); objCacheBytes = 0; objLeituraCache.clear(); }; // só para testes
 // Objetos que já têm cópia PARSEADA própria em memória (um dia da Saída): não guardam também o texto em objCache.
-const objSemTexto = (name) => name.startsWith("saida-pv-");
+const objSemTexto = (name) => name.startsWith("saida-pv-") || name.startsWith("recebimento-exp-") || /^erros-separacao-\d{4}-/.test(name); // dias da Saída, do Recebimento e da Conferência de erros: cada módulo guarda o dia já parseado; o texto repetido aqui dobrava a memória
 // Baixa do Supabase e devolve { texto } (cópia compartilhável) ou { dado } (objeto grande, já lido, sem cópia). Sempre com cacheNonce
 // (ignora o cache de borda do Supabase, como o "fresh" fazia) e, se já temos a versão antiga, com If-None-Match: 304 = nada a baixar.
 async function objBaixar(name, antigo) {
@@ -1461,9 +1461,6 @@ async function calcularDashboardAoVivo(arm) {
     dash.portalIntegration = portal.status;
     if (portal.snapshot) {
       dash.atualizadoEm = portal.snapshot.lidoEm;
-      dash.portalTempos = portal.snapshot.tempos;
-      dash.portalHistorico = portal.snapshot.historico;
-      dash.portalTransportadoras = portal.snapshot.transportadoras;
       // faturamento e produtos continuam pertencendo à base importada completa
       const financeiro = importada ? valorFaturadoDaBase(importada) : null; // só os dois valores: não monta o painel inteiro de novo
       dash.valorFaturadoHoje = financeiro ? financeiro.valorFaturadoHoje : null;
@@ -1524,7 +1521,8 @@ function normalizarPedido(x) {
 // reaproveitar) — com milhares de pedidos processados por salvamento, isso
 // sozinho já somava segundos e contribuía pros 502 (tempo esgotado no Render).
 const FORMATADOR_DIA_SP = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo" });
-const diaSP = (d = new Date()) => FORMATADOR_DIA_SP.format(d);
+let diaSPAgora = { seg: 0, v: "" }; // chamado milhares de vezes por minuto sem argumento (hoje): o formatador Intl custa; vale 1 s
+const diaSP = (d) => { if (d !== undefined) return FORMATADOR_DIA_SP.format(d); const seg = Math.floor(Date.now() / 1000); if (diaSPAgora.seg !== seg) diaSPAgora = { seg, v: FORMATADOR_DIA_SP.format(new Date()) }; return diaSPAgora.v; };
 const diaAnterior = (dia, n) => { const d = new Date(`${dia}T12:00:00-03:00`); d.setUTCDate(d.getUTCDate() - n); return diaSP(d); };
 const saidaObj = (dia) => `saida-pv-${dia}.json`;
 const saidaCache = new Map();

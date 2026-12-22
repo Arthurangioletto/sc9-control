@@ -36,14 +36,13 @@ function normalize(data, now = Date.now(), local = 'Cambuci') {
     const expedido = iso(m.expedido);
     // Não adivinhar o significado do número da etapa: usar os marcos explícitos.
     const etapa = expedido ? 'expedido' : nfEm ? 'aguardando_coleta' : confEnd ? 'aguardando_expedicao' : iso(m.fimSep) || iso(m.iniConf) ? 'a_conferir' : iso(m.iniSep) ? 'em_separacao' : 'a_separar';
-    return { pedido, nome: text(p.cliente), cliente: text(p.codCliente), transportadora: text(p.transportadora), armazem: local, filial: alvo.filial, itens: p.itens, qt: p.unidades, volumes: Number.isFinite(p.volumes) ? p.volumes : null,
+    // Só o que o Monitor usa (montarDashboardLive). Ficaram de fora, por não serem lidos por ninguém: volumes, parcial, conferenciaAproximada, etapa original, minutos úteis e filial (constante do local).
+    return { pedido, nome: text(p.cliente), cliente: text(p.codCliente), transportadora: text(p.transportadora), armazem: local, itens: p.itens, qt: p.unidades,
       dt, dtLiberacaoHora: dt, pickStart: iso(m.iniSep), pickEnd: iso(m.fimSep), confEnd, portalNfEm: nfEm, portalExpedidoEm: expedido,
-      portalEtapa: etapa, portal: true, portalEtapaOriginal: p.etapa, conferenciaAproximada: p.conferenciaAproximada === true, parcial: p.parcial === true,
-      status: expedido ? 'Enviado' : 'Em aberto', nf: '', portalMinutosUteis: Number.isFinite(p.minutosUteis) ? p.minutosUteis : null };
+      portalEtapa: etapa, portal: true, status: expedido ? 'Enviado' : 'Em aberto', nf: '' };
   });
-  return { lidoEm: new Date(read).toISOString(), recebidoEm: new Date(now).toISOString(), desatualizado: data.desatualizado === true, filial: alvo.filial, armazem: alvo.armazem, fonte: text(data.fonte), orders,
-    transportadoras: data.transportadoras.map(t => ({ cod: text(t.cod), nome: text(t.nome), abertos: t.abertos, prontos: t.prontos, expedidosHoje: t.expedidosHoje })),
-    tempos: Array.isArray(data.tempos) ? data.tempos : [], historico: Array.isArray(data.historico) ? data.historico : [] };
+  // transportadoras (resumo), tempos e historico do coletor não são guardados: o Monitor/front não os lê, e eram repassados sem limite de tamanho
+  return { lidoEm: new Date(read).toISOString(), recebidoEm: new Date(now).toISOString(), desatualizado: data.desatualizado === true, filial: alvo.filial, armazem: alvo.armazem, fonte: text(data.fonte), orders };
 }
 function authorized(req, token) {
   if (!token || token.length < 32) return false;
@@ -54,6 +53,7 @@ function authorized(req, token) {
 }
 function createIntegration({ load, save, token, staleMs = 300000, now = Date.now }) {
   const queues = {};
+  const ultimaLeitura = {}; // local -> lidoEm da última leitura aceita (evita reler e parsear o envelope inteiro só para comparar a data)
   const serial = (local, fn) => { const q = queues[local] || Promise.resolve(); const run = q.then(fn, fn); queues[local] = run.catch(() => {}); return run; };
   async function receive(body) {
     // erro do coletor: "local" = "filial/armazém" (sem ele vale para o Cambuci, como nas versões antigas do coletor)
@@ -70,9 +70,10 @@ function createIntegration({ load, save, token, staleMs = 300000, now = Date.now
         return { ok: true, preserved: true, local };
       }
       const next = normalize(body?.data, now(), local);
-      const prev = (await load(obj))?.snapshot;
-      if (prev && Date.parse(next.lidoEm) < Date.parse(prev.lidoEm)) throw Error('Leitura anterior à última recebida');
+      const prevLido = ultimaLeitura[local] || (await load(obj))?.snapshot?.lidoEm;
+      if (prevLido && Date.parse(next.lidoEm) < Date.parse(prevLido)) throw Error('Leitura anterior à última recebida');
       await save(obj, { snapshot: next, status: { code: null, tentativaEm: next.recebidoEm } });
+      ultimaLeitura[local] = next.lidoEm;
       return { ok: true, local, pedidos: next.orders.length, lidoEm: next.lidoEm };
     });
   }
@@ -85,10 +86,19 @@ function createIntegration({ load, save, token, staleMs = 300000, now = Date.now
     const stale = !snapshot || snapshot.desatualizado || now() - Date.parse(snapshot.lidoEm) > staleMs || !!error?.code;
     return { snapshot: configured ? snapshot : null, status: { configured, connected: configured && !!snapshot, stale, code: error?.code || null, lidoEm: snapshot?.lidoEm || null, recebidoEm: snapshot?.recebidoEm || null, filial: alvo.filial, armazem: alvo.armazem, pedidos: snapshot?.orders.length || 0 } };
   }
+  // O Monitor refaz o merge a cada cálculo (15 s por armazém): reaproveita o resultado enquanto a base importada e a leitura do portal forem os mesmos objetos (ambos são cópias compartilhadas)
+  const mergeMemo = new WeakMap();
+  const sem0 = x => String(x).replace(/^0+/, '');
   function merge(base, snapshot) {
     if (!snapshot) return base;
-    const prev = new Map((base?.orders || []).map(o => [String(o.pedido).replace(/^0+/, ''), o]));
-    return { ...(base || {}), savedAt: snapshot.lidoEm, sc5PorPedido: [], orders: snapshot.orders.map(o => ({ ...prev.get(o.pedido), ...o, status: o.portalExpedidoEm ? 'Enviado' : prev.get(o.pedido)?.status === 'Atrasado' ? 'Atrasado' : o.status, nf: o.portalNfEm ? prev.get(o.pedido)?.nf || '' : '' })) };
+    const memo = mergeMemo.get(snapshot);
+    if (memo && memo.base === (base || null)) return memo.out;
+    const prev = new Map(); for (const o of base?.orders || []) prev.set(sem0(o.pedido), o);
+    const orders = new Array(snapshot.orders.length);
+    for (let i = 0; i < orders.length; i++) { const o = snapshot.orders[i], b = prev.get(o.pedido); orders[i] = b ? { ...b, ...o, status: o.portalExpedidoEm ? 'Enviado' : b.status === 'Atrasado' ? 'Atrasado' : o.status, nf: o.portalNfEm ? b.nf || '' : '' } : { ...o, status: o.portalExpedidoEm ? 'Enviado' : o.status, nf: '' }; }
+    const out = { ...(base || {}), savedAt: snapshot.lidoEm, sc5PorPedido: [], orders };
+    mergeMemo.set(snapshot, { base: base || null, out });
+    return out;
   }
   return { receive, read, merge, authorized: req => authorized(req, token) };
 }

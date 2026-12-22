@@ -71,7 +71,7 @@ function semear(fake) {
   guardar("whatsapp-bot-config.json", { v: 1, versao: 1, autoCadastro: false, vendedoras: [{ id: "v1", nome: "Vendedora Teste", telefone: fone, ativo: true, criadoEm: new Date().toISOString() }], alteracoes: [] });
 }
 
-const lat = new Map(); // "METODO rota" -> [ms]
+const status = new Map(); const lat = new Map(); // "METODO rota" -> [ms]
 function req(amb, metodo, url, { corpo, cookie, cab = {}, etag } = {}) {
   return new Promise((ok) => {
     const u = new URL(amb.base + url), t0 = Date.now();
@@ -79,7 +79,7 @@ function req(amb, metodo, url, { corpo, cookie, cab = {}, etag } = {}) {
     let body; if (corpo !== undefined) { body = JSON.stringify(corpo); h["Content-Type"] = "application/json"; h["X-Sc9-App"] = "1"; h["Content-Length"] = Buffer.byteLength(body); }
     const r = http.request({ host: u.hostname, port: u.port, path: u.pathname + u.search, method: metodo, headers: h }, (res) => {
       const ps = []; res.on("data", (c) => ps.push(c));
-      res.on("end", () => { const ms = Date.now() - t0, k = metodo + " " + u.pathname; if (!lat.has(k)) lat.set(k, []); lat.get(k).push(ms); let dados = null; try { const b = Buffer.concat(ps); dados = JSON.parse((res.headers["content-encoding"] === "gzip" ? zlib.gunzipSync(b) : b).toString("utf8")); } catch {} ok({ status: res.statusCode, dados, etag: res.headers.etag, ms }); });
+      res.on("end", () => { const ms = Date.now() - t0, k = metodo + " " + u.pathname; status.set(res.statusCode, (status.get(res.statusCode) || 0) + 1); if (!lat.has(k)) lat.set(k, []); lat.get(k).push(ms); let dados = null; try { const b = Buffer.concat(ps); dados = JSON.parse((res.headers["content-encoding"] === "gzip" ? zlib.gunzipSync(b) : b).toString("utf8")); } catch {} ok({ status: res.statusCode, dados, etag: res.headers.etag, ms }); });
     });
     r.setTimeout(60000, () => { r.destroy(); ok({ status: 0, dados: null }); }); r.on("error", () => ok({ status: 0, dados: null }));
     if (body) r.write(body); r.end();
@@ -102,6 +102,9 @@ const pct = (a, p) => { const s = a.slice().sort((x, y) => x - y); return s.leng
     await dormir(500); for (const [k, v] of a.fake.objetos) guardados.set(k, v); await a.parar(); }
   // ---- 2) PARTIDA A FRIO (como depois de um reinício do Render): servidor novo, dados já no armazenamento, todos os clientes chegando juntos ----
   const amb = await subir(codigoAbs, { env, antes: (fake) => { for (const [k, v] of guardados) fake.guardar(k, v); } });
+  if (process.env.CPU_QUOTA) { // limita a CPU do servidor como no Render free (~0,1-0,15 vCPU): cgroup v1, cfs_quota_us/cfs_period_us=100000 (ex.: CPU_QUOTA=15000 = 0,15 vCPU)
+    try { fs.mkdirSync("/sys/fs/cgroup/cpu/sc9lim", { recursive: true }); fs.writeFileSync("/sys/fs/cgroup/cpu/sc9lim/cpu.cfs_period_us", "100000"); fs.writeFileSync("/sys/fs/cgroup/cpu/sc9lim/cpu.cfs_quota_us", process.env.CPU_QUOTA); fs.writeFileSync("/sys/fs/cgroup/cpu/sc9lim/cgroup.procs", String(amb.filho.pid)); console.log("CPU do servidor limitada a", Number(process.env.CPU_QUOTA) / 100000, "vCPU"); } catch (e) { console.log("sem cgroup:", e.message); }
+  }
   const res = { codigo: codigoAbs, segundos: SEG, clientes: CLIENTES, acel: ACEL, ttlMs: Number(TTL), fases: {} };
   const fase = async (nome, extra) => { const m = await medir(amb); res.fases[nome] = { ...m, rssAtualMB: Math.round(lerRss(amb.filho.pid) / 1048576), ...(extra || {}) }; console.log(nome.padEnd(30), JSON.stringify(res.fases[nome])); };
   try {
@@ -112,7 +115,7 @@ const pct = (a, p) => { const s = a.slice().sort((x, y) => x - y); return s.leng
     lat.clear();
     const fim = Date.now() + SEG * 1000, per = (s) => (s * 1000) / ACEL;
     const loop = async (periodoMs, fn, desloc = 0) => { await dormir(desloc); while (Date.now() < fim) { const t = Date.now(); await fn().catch(() => {}); await dormir(Math.min(periodoMs - (Date.now() - t), fim - Date.now())); } };
-    const rssAmostras = []; const amostrador = setInterval(() => rssAmostras.push(lerRss(amb.filho.pid)), 100);
+    const rssAmostras = []; const amostrador = setInterval(() => rssAmostras.push(lerRss(amb.filho.pid)), 100); const linhaTempo = []; const lt = setInterval(() => linhaTempo.push(Math.round(lerRss(amb.filho.pid) / 1048576)), 5000);
     const ing = { n: 0 }, tarefas = [];
     // 2 telas de administrador + operadores (20 clientes no total)
         const tarefa = (i) => { const ck = i < 3 ? amb.cookie : ops[i], et = {}; const g = (u, o = {}) => req(amb, "GET", u, { cookie: ck, etag: et[u], cab: { "X-Forwarded-For": "10.0.0." + (i + 1) }, ...o }).then((r) => { if (r.etag) et[u] = r.etag; return r; });
@@ -133,11 +136,12 @@ const pct = (a, p) => { const s = a.slice().sort((x, y) => x - y); return s.leng
     tarefas.push(loop(per(100), () => portal(), 3000));                                    // coletor do portal (100 s por local)
     let k = 0; tarefas.push(loop(per(20), () => req(amb, "POST", "/api/saida/bipar", { corpo: { pedido: String(100000 + 17 * (k++ % 900)) }, cookie: amb.cookie }), 1500)); // bipes na Saída
     let m = 0; tarefas.push(loop(per(45), () => req(amb, "POST", "/api/whatsapp/ingest", { corpo: { id: "m" + Date.now() + "-" + (m++), telefone: fone, texto: "bom dia, como está o pedido " + String(100000 + (m * 13) % 5000) + "? conseguiu?", tipo: "text" }, cab: { "X-Ingest-Token": INGEST } }), 2000)); // vendedora pelo conector
-    await Promise.all(tarefas); clearInterval(amostrador);
+    await Promise.all(tarefas); clearInterval(amostrador); clearInterval(lt); console.log("RSS a cada 5 s (MB):", linhaTempo.join(" "));
     await fase("1 uso misto " + SEG + " s", { rssPicoMB: Math.round(Math.max(...rssAmostras) / 1048576), rssMedianoMB: Math.round(pct(rssAmostras, 0.5) / 1048576) });
     const rotas = {}; for (const [k2, a] of lat) rotas[k2] = { n: a.length, p50: pct(a, 0.5), p95: pct(a, 0.95), max: Math.max(...a) };
     if (process.env.PERFIL === "1") { await new Promise((ok) => { let buf = ""; const f = (d) => { buf += d; const m = buf.match(/PERFIL (\[.*\])\n/); if (m) { amb.filho.stdout.off("data", f); res.perfil = JSON.parse(m[1]); console.log("PERFIL (vivo após gc):\n  " + res.perfil.join("\n  ")); ok(); } }; amb.filho.stdout.on("data", f); amb.filho.kill("SIGWINCH"); setTimeout(ok, 8000); }); }
-    res.rotas = rotas; res.erroServidor = amb.log().split("\n").filter((l) => /Erro|Error|rror:/.test(l)).slice(0, 8);
+    if (process.env.SMAPS === "1") { const tx = fs.readFileSync(`/proc/${amb.filho.pid}/smaps`, "utf8").split("\n"); const por = new Map(); let nome = ""; for (const l of tx) { if (/^[0-9a-f]+-[0-9a-f]+ /.test(l)) { const p = l.trim().split(/\s+/); nome = p[5] || "(anon)"; } else if (l.startsWith("Rss:")) { por.set(nome, (por.get(nome) || 0) + Number(l.split(/\s+/)[1])); } } console.log("SMAPS MB:", [...por.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, v]) => k.split("/").pop() + "=" + Math.round(v / 1024)).join(" | ")); }
+    res.rotas = rotas; res.status = Object.fromEntries(status); console.log("status HTTP:", JSON.stringify(res.status)); res.erroServidor = amb.log().split("\n").filter((l) => /Erro|Error|rror:/.test(l)).slice(0, 8);
     const ordem = Object.entries(rotas).sort((a, b) => b[1].p95 - a[1].p95).slice(0, 14);
     for (const [k2, v] of ordem) console.log(k2.padEnd(38), "n=" + String(v.n).padStart(4), "p50=" + String(v.p50).padStart(5), "p95=" + String(v.p95).padStart(5), "max=" + String(v.max).padStart(5));
     res.logMem = amb.log().split("\n").filter((l) => /\[mem/.test(l)); for (const l of res.logMem.filter((x) => /mem-perfil/.test(x)).concat(res.logMem.filter((x) => !/mem-perfil/.test(x)).slice(0, 1))) console.log(l.slice(0, 1800)); res.logMem = res.logMem.slice(0, 6);

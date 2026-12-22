@@ -301,7 +301,7 @@ module.exports = function criar(d) {
     try {
       if (pathname === '/api/erros/eu' && method === 'GET') {
         const a = await exigirPapel(req, res, ['registrar', 'config']); if (!a) return true;
-        await garantirJanela().catch(() => {});
+        if (a.p.registrar) await carregarDia(hojeSP()).catch(() => {}); // só precisa do dia de hoje (contador do conferente); a janela de 31 dias é carregada por quem consulta/registra pedido
         const cfg = a.p.config ? await config() : null;
         return jsonComEtag(req, res, { usuario: a.s.usuario, nome: a.s.nome, papeis: a.p, hoje: a.p.registrar ? contadoresHoje(a.s.usuario) : null, tipos: C.TIPOS, limites: { obs: C.LIMITES.obs, errosPorLinha: C.LIMITES.errosPorLinha, errosPorPedido: C.LIMITES.errosPorPedido, justificativaMin: C.LIMITES.justificativaMin }, config: a.p.config ? { metaPedidos: cfg.metaPedidos, metaLinhas: cfg.metaLinhas, metaPecasPorMil: cfg.metaPecasPorMil, amostraMinima: cfg.amostraMinima } : null });
       }
