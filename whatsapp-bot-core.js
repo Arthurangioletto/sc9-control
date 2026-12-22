@@ -69,6 +69,7 @@ function numeroDoPedido(x) {
 const RE_FIM_PEDIDO = /(?:\bpedidos?|\bped\.?|\bpdd|\bpd)\W{0,3}(?:(?:n[ºo°.]*|n[úu]mero|nro|num)\W{0,3})?$/i;
 const RE_FIM_OUTRO = /(?:(?:\bnota(?:\s+fiscal)?|\bnfe?|\bnf-e|\bcnpj|\bcpf|\bcep|\btel(?:efone)?|\bcel(?:ular)?|\bfone|\bwhats(?:app)?|\bzap|\bvalor|r\$|\btotal|\bboleto|\bprotocolo|\bchamado|\brastreio|\bcontrato|\bcarga)\W{0,3}(?:(?:n[ºo°.]*|n[úu]mero|nro|num)\W{0,3})?|(?:\blote|\bc[óo]d(?:igo)?|\bsku|\bref(?:er[êe]ncia)?|\bproduto|\bitem|\bpe[çc]a|\bmaterial|\bmodelo|\bimplante|\bkit)\W{0,3}(?:(?:n[º°]\.?|n\.|no\.|n[úu]mero|nro|num)\W{0,3})?)$/i; // 'no' sem ponto é a preposição (\"item no 400003\"), não 'nº'
 const RE_SO_LIGACAO = /^(?:[\s,;&/+.:]|\be\b|\bou\b|\bo\b|\bos\b|\bdo\b|\bdos\b|\bpedidos?\b|\bped\b|\bn[ºo°]?\b|\bnúmero\b|\bnumero\b)+$/i;
+const RE_PRODUTO_QTD = /^\s*[-–x×]\s*\d{1,4}\s*(?:un\b|und\b|unid|pe[çc]as?|pcs?\b|caixas?)/i; // "34619 - 1 unidade": código de produto e quantidade, não pedido
 const RE_UNIDADE_DEPOIS = /^\s*(?:reais|real|r\$|%|kg|un\b|und\b|unid|pe[çc]as?|caixas?|m[²2]|metros?|litros?|dias?\b|horas?\b|h\b|min\b)/i;
 
 // Devolve { pedidos: [até 5, sem repetir], excedeu: true se havia mais de 5, ignorados: quantidade de números que não pareciam pedido }.
@@ -92,7 +93,7 @@ function extrairPedidos(bruto) {
     const naLista = Boolean(anterior) && anterior.forte && RE_SO_LIGACAO.test(entre) && entre.length > 0;
     let forte = rotuloPedido || naLista, aceito = false;
     const zeroEsq = /^0/.test(digitos) && digitos.length >= 5 && digitos.length <= 8; // formato do Protheus, preenchido com zeros à esquerda (ex.: Tamboré "001234"): no Excel/SC9 o zero não existe, mas escrito assim só pode ser pedido
-    if (norm.length < 4 || norm.length > 10 || formatoAlheio || rotuloOutro || RE_UNIDADE_DEPOIS.test(depois)) aceito = false;
+    if (norm.length < 4 || norm.length > 10 || formatoAlheio || rotuloOutro || RE_UNIDADE_DEPOIS.test(depois) || (!rotuloPedido && RE_PRODUTO_QTD.test(depois))) aceito = false;
     else if (forte) aceito = true;
     else aceito = (norm.length >= 5 && norm.length <= 8) || zeroEsq; // sem a palavra "pedido": só números com cara de pedido (5 a 8 dígitos)
     if (!aceito) { if (parece4) ignorados++; anterior = null; continue; }
@@ -105,12 +106,12 @@ function extrairPedidos(bruto) {
 
 /* Detectores: o texto é normalizado ANTES (sem acento, minúsculo), porque o \b do JavaScript não trata "á", "ê", "ã" como letra ("Olá", "cadê", "e aí", "urgência"). */
 const sa = (t) => String(t == null ? '' : t).slice(0, 1000).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
-const RE_SAUDACAO = /(?<![a-z])(?:oi+e?|ola|bom dia|boa tarde|boa noite|e ai|eai|opa|tudo bem|tudo certo|hello|hey|salve)(?![a-z])/;
+const RE_SAUDACAO = /(?<![a-z])(?:oi+e*|ola+|bom di+a+|boa tard+e+|boa noit+e+|e ai|eai|opa|tudo bem|tudo certo|hello|hey|salve)(?![a-z])/;
 const RE_AGRADECE = /(?<![a-z])(?:obrigad[oa]s?|obrigadaa+|brigad[oa]|obg|valeu|vlw|agradec\w*|perfeito|otimo|show|beleza|blz|combinado|fechado)(?![a-z])/;
 // "Tudo bem, e você?" / "estou bem": é a resposta ao cumprimento do bot, não um novo cumprimento. "Oi, tudo bem?" (pergunta, ou começa com saudação) continua sendo cumprimento.
 const RE_BEM = /(?<![a-z])(?:tudo (?:bem|certo|otimo|ok|tranquilo|joia|sim)|(?:estou|to|tou|vou) bem|bem(?: obrigad[oa])?(?:,| e (?:voce|vc))|gracas a deus|na paz|de boa)(?![a-z])/;
 const RE_E_VOCE = /(?<![a-z])e (?:voce|vc|c|contigo|com voce)(?![a-z])/;
-const RE_ABRE = /(?<![a-z])(?:oi+e?|ola|bom dia|boa tarde|boa noite|e ai|eai|opa|hello|hey|salve)(?![a-z])/;
+const RE_ABRE = /(?<![a-z])(?:oi+e*|ola+|bom di+a+|boa tard+e+|boa noit+e+|e ai|eai|opa|hello|hey|salve)(?![a-z])/;
 const RE_CIENTE = /^(?:ok+|okay|certo|entendi|ta bom|ta|blz|beleza|sim|isso|tudo certo|tchau|flw|falou|tmj|de nada|disponha|ate mais|ate logo|bom trabalho|boa semana|bom fim de semana|k{3,}|(?:ha|he|rs){2,}|[\p{Extended_Pictographic}\u200d\ufe0f\s]+)[\s.!]*$/u;
 // Resposta à pergunta "É sobre o pedido X?": só vale quando o bot acabou de perguntar (o servidor guarda a pergunta pendente).
 const PALAVRAS_SIM = new Set(['sim', 'ss', 's', 'isso', 'esse', 'essa', 'mesmo', 'mesma', 'e', 'eh', 'ai', 'uhum', 'aham', 'positivo', 'correto', 'exato', 'confirmo', 'confirmado', 'certo', 'claro', 'pode', 'ser', 'com', 'certeza', 'ok', 'ta', '\u{1F44D}']);
@@ -135,10 +136,10 @@ const RE_INT = {
   retirada: /(?<![a-z])(?:(?:mandar|manda|mande|enviar|envia|envie|pode|vai|quer|querem|prefere|preferem|ser|sair) (?:\w+ )?(?:pelo|por|via) correio|(?:vai|vem|vao|quer|querem|pode|ira|iram) (?:retirar|buscar|pegar)|(?:sera|vai ser|vai ficar) (?:uma )?retirad[oa]|retirada(?![a-z])(?! ?0\d)|retirar(?![a-z])(?! (?:mais )?(?:um|uma|\d+)? ?(?:item|itens|produto|peca|implante))|cliente (?:retira|busca|pega)(?![a-z])|(?:ele|ela|eles|elas|dr|dra|doutor|doutora|paciente|clinica|motoboy|motoqueiro) (?:retira|busca|pega)(?![a-z])|(?<![a-z])(?:motoboy|motoqueiro|uber|loggi|lalamove|99 ?entrega)(?![a-z])|(?<![a-z])retira(?![a-z0-9])(?! ?0\d)(?! (?:o|a|esse|essa|este|esta|isso|aquele|aquela) (?:pedido|pv|ped))|retira ?0?1(?![0-9]))/,
   emergencia: /(?<!\b(?:nao|sem) (?:e |eh |ha |tem |precisa ser |precisa de )?)(?<![a-z])(?:emergenc\w*|carenc\w*)(?![a-z])/,
   carencia: /(?<!\b(?:nao|sem) (?:e |eh |ha |tem |precisa ser |precisa de )?)(?<![a-z])carenc\w*(?![a-z])/, // junto com 'emergencia' (mesmo atendimento); só serve para escrever CARÊNCIA na mensagem fixada
-  estoque: /(?<![a-z])(?:abastec\w*|repor(?![a-z])|reposicao|transfer(?:e|ir|encia|encias)(?![a-z])(?![^.?!]*(?<![a-z])(?:pix|pagamento|bancaria|ted|boleto))|estoque|saldo|tem \d+ (?:pecas?|un\w*)|(?:preciso|precisamos|queria|quero|vou precisar) de \d+ (?:pecas?|un\w*|pcs?|caixas?|cx|do|da|dos|das)|quantas pecas)(?![a-z])|(?<![a-z\d])[a-z]{2,4}-?\d{2,}[\w.\/-]*\s+x?\d{1,4}(?![a-z\d])/,
+  estoque: /(?<![a-z])(?:abastec\w*|repor(?![a-z])|reposicao|transfer(?:e|ir|encia|encias)(?![a-z])(?![^.?!]*(?<![a-z])(?:pix|pagamento|bancaria|ted|boleto))|estoque|saldo|tem \d+ (?:pecas?|un\w*)|(?:preciso|precisamos|queria|quero|vou precisar) de \d+ (?:pecas?|un\w*|pcs?|caixas?|cx|do|da|dos|das)|quantas pecas)(?![a-z])|(?<![a-z\d])[a-z]{2,4}-?\d{2,}[\w.\/-]*\s+x?\d{1,4}(?![a-z\d])|(?<![a-z\d])\d{3,6}\s*[-x]\s*\d{1,4}\s*(?:un\b|und\b|unid\w*|pecas?|pcs?\b)/,
   substituto: /(?<![a-z])(?:pedido anterior|veio (?:errado|trocado|faltando|incompleto)|foi errado|esta errado|errou|refaz\w*|substitu\w*|faltou \w+|faltando)(?![a-z])/,
   documento: /(?<![a-z])(?:nota fiscal|danfe|nf-?e?|boleto|segunda via|comprovante|xml)(?![a-z])/,
-  humano: /(?<![a-z])(?:falar com (?:alguem|a equipe|voce|uma pessoa|atendente)|atendente|me liga|ligar|ligacao|telefone)(?![a-z])/,
+  humano: /(?<![a-z])(?:falar com (?:alguem|a equipe|voce|uma pessoa|atendente)|atendente|me liga|ligar|ligacao)(?![a-z])|(?<![a-z\[])telefone(?![a-z\]])/,
   itens: /(?<![a-z])(?:incluir|inclui|inclua|adicionar|adiciona|adicione|acrescentar|acrescenta|acrescente|tirar|tira|tire|retirar|remover|remove|remova|colocar|coloca|bota|botar) (?:mais )?(?:um|uma|\d+)?\s*(?:item|itens|produto|peca|implante)(?![a-z])|(?<![a-z])(?:mudar|alterar|trocar) (?:a )?(?:quantidade|produto|item)(?![a-z])/
 };
 const INTENCOES = Object.freeze(Object.keys(RE_INT));
@@ -155,14 +156,22 @@ function saudacaoDoDia(agora) {
   const h = Number(new Date(agora || Date.now()).toLocaleTimeString('en-GB', { timeZone: FUSO, hour: '2-digit', hour12: false }).slice(0, 2));
   return h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite';
 }
-const saudacaoDaMensagem = (t, agora) => (RE_SAUDACAO.test(sa(t)) ? saudacaoDoDia(agora) : '');
+// Devolve o mesmo cumprimento que ela usou ("boa tarde" -> "Boa tarde"); se ela só disse "oi", usa o horário de Brasília.
+const saudacaoDaMensagem = (t, agora) => {
+  const s = sa(t);
+  if (!RE_SAUDACAO.test(s)) return '';
+  if (/(?<![a-z])bom di+a+(?![a-z])/.test(s)) return 'Bom dia';
+  if (/(?<![a-z])boa tard+e+(?![a-z])/.test(s)) return 'Boa tarde';
+  if (/(?<![a-z])boa noit+e+(?![a-z])/.test(s)) return 'Boa noite';
+  return saudacaoDoDia(agora);
+};
 // 'ciente' (ok, certo, joinha) não recebe resposta; agradecimento e saudação só valem se ela não estiver pedindo nada junto ("ok pode cancelar" é pedido).
 function tipoSemPedido(t) {
-  const s = sa(t).trim();
+  const s = sa(t).trim(), palavras = (s.match(/[a-z0-9]+/g) || []).length; // pontuação solta ('!', '?') não conta como palavra
   if (RE_CIENTE.test(s)) return 'ciente';
   if (RE_BEM.test(s) && !detectarIntencoes(t).length && (RE_E_VOCE.test(s) || (!/\?/.test(s) && !RE_ABRE.test(s)))) return 'bem';
-  if (RE_AGRADECE.test(s) && !RE_PEDE.test(s) && !detectarIntencoes(t).length) return 'agradecimento';
-  if (RE_SAUDACAO.test(s) && !detectarIntencoes(t).length && s.split(/\s+/).length <= 5) return 'saudacao'; // "bom dia, o cliente reclamou da peça" não é só um oi: vai para a equipe
+  if (RE_AGRADECE.test(s) && palavras <= (/(?<![a-z])(?:obrigad|brigad|obg|agradec|valeu|vlw)/.test(s) ? 10 : 5) && !RE_PEDE.test(s) && !detectarIntencoes(t).length) return 'agradecimento'; // mensagem longa com "blz"/"obrigado" no meio é conversa: vai para a equipe
+  if (RE_SAUDACAO.test(s) && !detectarIntencoes(t).length && palavras <= 5) return 'saudacao'; // "bom dia, o cliente reclamou da peça" não é só um oi: vai para a equipe
   return 'sem_pedido';
 }
 
