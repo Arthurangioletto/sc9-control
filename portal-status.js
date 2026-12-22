@@ -11,10 +11,14 @@
       if (!r.ok) throw Error('status indisponível');
       const s = await r.json();
       if (!s.configured) { banner.style.display = 'none'; return; }
-      if (!s.connected) { show(s.code === 'session_expired' ? 'Portal: faça login na janela do coletor para iniciar.' : 'Portal do estoque: aguardando a primeira coleta. Dados importados continuam disponíveis.', true); return; }
-      s.stale = s.stale || Date.now() - Date.parse(s.lidoEm) > 300000;
-      const when = new Date(s.lidoEm).toLocaleString('pt-BR');
-      show('Portal · Filial 01 / Armazém 01 · ' + (s.stale ? 'Dados desatualizados' : 'Coleta ativa') + ' · Leitura: ' + when + (s.code === 'session_expired' ? ' · Faça login novamente no coletor.' : '') + ' · Atualização automática do dashboard; demais abas mantêm as importações.', s.stale);
+      const locais = [['Cambuci', s], ['Tamboré', s.tambore || { connected: false }]];
+      const partes = locais.map(([nome, v]) => {
+        if (!v.connected) return nome + ': aguardando a primeira coleta';
+        const velha = v.stale || Date.now() - Date.parse(v.lidoEm) > 300000;
+        return nome + ': ' + (velha ? 'dados desatualizados' : 'coleta ativa') + ' (' + new Date(v.lidoEm).toLocaleTimeString('pt-BR') + ')' + (v.code === 'session_expired' ? ' · faça login de novo no coletor' : '');
+      });
+      const algumaVelha = locais.some(([, v]) => !v.connected || v.stale || Date.now() - Date.parse(v.lidoEm) > 300000);
+      show('Portal · ' + partes.join(' · ') + ' · Atualização automática do Monitor; demais abas mantêm as importações.', algumaVelha);
     } catch { if (banner.style.display !== 'none') show('Sem conexão com o SC9. Não foi possível verificar a atualização do portal.', true); }
   }
   refresh(); setInterval(refresh, 30000);

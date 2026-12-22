@@ -1202,8 +1202,8 @@ async function dashboardAoVivo(armIn) {
   if (cacheAtual && Date.now() - cacheAtual.at < 4000) return cacheAtual.data;
   const importada = await dashboardOrdersCarregar(arm);
   // Cambuci: se o coletor do portal estiver ativo, a leitura do portal alimenta o Monitor (o resto do SC9 continua da base importada)
-  const pi = tb ? null : portalIntegration();
-  const portal = pi ? await pi.read() : null;
+  const pi = portalIntegration(); // Cambuci (01/01) e Tamboré (03/01): cada um com a sua leitura do portal
+  const portal = pi ? await pi.read(arm) : null;
   const base = portal ? pi.merge(importada, portal.snapshot) : importada;
   if (!base) return null;
   const bipadosHoje = new Map();
@@ -2092,7 +2092,7 @@ async function handleApi(req, res, pathname) {
       const body = await readJsonBody(req);
       if (!body) return sendJson(res, 400, { error: "JSON inválido" });
       const result = await pi.receive(body);
-      dashboardCache = null;
+      if (result && result.local === "Tambore") dashboardCacheTb = null; else dashboardCache = null;
       return sendJson(res, 200, result);
     } catch (error) { console.error("Falha ao receber coleta do portal:", error.message); return sendJson(res, 400, { error: "Painel inválido, local incorreto ou leitura fora de ordem" }); }
   }
@@ -2100,7 +2100,9 @@ async function handleApi(req, res, pathname) {
     const sess = await exigir(req, res, ["admin", "operador"], "geral"); if (!sess) return;
     res.setHeader("Cache-Control", "no-store");
     const pi = portalIntegration();
-    return sendJson(res, 200, pi ? (await pi.read()).status : { configured: false, connected: false, stale: true });
+    if (!pi) return sendJson(res, 200, { configured: false, connected: false, stale: true });
+    const [cb, tb] = [await pi.read("Cambuci"), await pi.read("Tambore")];
+    return sendJson(res, 200, { ...cb.status, tambore: tb.status }); // campos do topo = Cambuci (como antes)
   }
 
   if (pathname === "/api/entrega-online" && method === "GET") {

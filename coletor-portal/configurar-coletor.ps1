@@ -18,7 +18,7 @@ if ($DependenciesArchive) {
   & npm.cmd install --ignore-scripts
   if ($LASTEXITCODE -ne 0) { throw 'Não foi possível acessar o npm. Use -DependenciesArchive com o pacote validado no GitHub Actions.' }
 }
-& node -e "Promise.all([import('api-anything'),import('playwright-core')]).catch(()=>process.exit(1))"
+& node -e "import('playwright-core').catch(()=>process.exit(1))"
 if ($LASTEXITCODE -ne 0) { throw 'As dependências não ficaram disponíveis.' }
 function New-Secret {
   $bytes = New-Object byte[] 32
