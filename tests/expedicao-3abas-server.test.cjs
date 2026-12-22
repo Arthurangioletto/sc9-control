@@ -593,6 +593,12 @@ test('bundle.js: só entraram os 3 perfis novos (cadastro, botões da lista e ab
     // Fixados recebe todos os pedidos da base (o "Corte" de ontem escondia o pedido liberado hoje: aparecia "Não está na base carregada")
     ["Z=N,ae=(0,g.useMemo)(", "Z=N,sc9Nfx=(0,g.useMemo)(()=>{if(!p)return[];let c=as(Ie,Ce,p.entregaCounts);return c.map(w=>w.dayKey&&r&&w.dayKey>r&&w.status===\"Atrasado\"?{...w,status:\"Pendente\"}:w)},[Ie,Ce,p,r]),ae=(0,g.useMemo)("],
     ["window.SC9PedidosFixados.Painel,{orders:Z,onOpenOrder:mt}", "window.SC9PedidosFixados.Painel,{orders:sc9Nfx,onOpenOrder:mt}"],
+    // Monitor ao vivo com chave Cambuci/Tamboré (cada armazém consulta o seu)
+    ["function Zi({isAdmin:t}){", "function Zi({isAdmin:t}){let[ZA,ZB]=(0,g.useState)(\"Cambuci\");return React.createElement(\"div\",{className:\"flex flex-col gap-3\"},React.createElement(\"div\",{role:\"tablist\",\"aria-label\":\"Armazém do Monitor ao vivo\",className:\"flex gap-2\"},[[\"Cambuci\",\"Cambuci\"],[\"Tambore\",\"Tamboré\"]].map(([ZC,ZD])=>React.createElement(\"button\",{key:ZC,type:\"button\",role:\"tab\",\"aria-selected\":ZA===ZC,onClick:()=>ZB(ZC),className:\"rounded-lg px-4 py-1.5 text-sm font-semibold\",style:{background:ZA===ZC?e.accent:e.panel2,color:ZA===ZC?\"#FFF\":e.mute,border:`1px solid ${ZA===ZC?e.accent:e.border}`}},ZD))),React.createElement(ZiBase,{key:ZA,isAdmin:t,armazem:ZA}))}function ZiBase({isAdmin:t,armazem:ZA}){"],
+    ["let B=await fetch(\"/api/dashboard\",{cache:\"no-store\"})", "let B=await fetch(\"/api/dashboard\"+(ZA===\"Tambore\"?\"?armazem=Tambore\":\"\"),{cache:\"no-store\"})"],
+    ["title:\"Operação em tempo real — Cambuci\"", "title:\"Operação em tempo real — \"+(a.armazem===\"Tambore\"?\"Tamboré\":\"Cambuci\")"],
+    ["sub:\"Ranking por quantidade liberada no Cambuci, com base", "sub:\"Ranking por quantidade liberada no \"+(a.armazem===\"Tambore\"?\"Tamboré\":\"Cambuci\")+\", com base"],
+    ["L=[\"Cambuci · o que precisa de ação agora\"", "L=[(t.armazem===\"Tambore\"?\"Tamboré\":\"Cambuci\")+\" · o que precisa de ação agora\""],
   ];
   let original = atual;
   for (const [antes, depois] of trocas) {
