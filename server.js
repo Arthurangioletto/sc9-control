@@ -1184,7 +1184,8 @@ let dashboardOrdersCache = null, dashboardOrdersCacheTb = null;
 async function dashboardOrdersCarregar(arm) {
   const tb = dashArm(arm) === "Tambore";
   const c = tb ? dashboardOrdersCacheTb : dashboardOrdersCache;
-  if (c && Date.now() - c.at < 5000) return c.data;
+  // a base só muda no /api/save (que zera este cache); reler e reparsear o JSON grande a cada 5 s por poll enchia a memória (OOM no plano de 512 MB)
+  if (c && Date.now() - c.at < SNAPSHOT_TTL_MS) return c.data;
   let novo;
   try { novo = { at: Date.now(), data: await objLoad(DASH_ARMAZENS[dashArm(arm)].orders) }; }
   catch (e) { if (c) return c.data; throw e; }
