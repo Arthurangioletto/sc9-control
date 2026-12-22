@@ -5944,10 +5944,10 @@ setInterval(() => {
   const m = process.memoryUsage();
   if (m.rss > 330 * 1048576) console.warn(`[mem] rss=${Math.round(m.rss / 1048576)}MB heap=${Math.round(m.heapUsed / 1048576)}MB ext=${Math.round(m.external / 1048576)}MB buf=${Math.round(m.arrayBuffers / 1048576)}MB emVoo=${[...memEmVoo].slice(0, 8).join(",") || "-"} recentes=${memRecentes.join(" | ")}`);
 }, 10000).unref();
-// Rotas de consulta "pesadas" (cada uma parseia/monta/comprime dezenas de KB a MB): no máximo VAGAS_PESADAS ao mesmo tempo; as outras esperam (até 20 s).
+// Rotas de consulta "pesadas" (cada uma parseia/monta/comprime dezenas de KB a MB): no máximo VAGAS_PESADAS ao mesmo tempo; as outras esperam (até 45 s).
 // Depois de um reinício todas as telas recarregam ~14 chamadas juntas; com ~0,1 vCPU, rodar todas ao mesmo tempo só acumula buffers/objetos vivos (RSS) e deixa TODAS lentas.
 const ROTAS_PESADAS = new Set(["/api/despacho/finalizados", "/api/erros/eu", "/api/indicador-i09", "/api/controle", "/api/usuarios", "/api/entrega-online", "/api/load", "/api/pedidos-fixados", "/api/portal/status"]);
-const VAGAS_PESADAS = Math.max(1, Number(process.env.VAGAS_PESADAS) || 2), FILA_PESADAS_MAX = 80, ESPERA_PESADAS_MS = 20000;
+const VAGAS_PESADAS = Math.max(1, Number(process.env.VAGAS_PESADAS) || 2), FILA_PESADAS_MAX = 80, ESPERA_PESADAS_MS = 45000;
 const vagasPesadas = { ativas: 0, fila: [] };
 function vagaPesada(res) {
   return new Promise((ok) => {
