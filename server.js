@@ -62,6 +62,7 @@ function sharepointDelivery() {
 let portalIntegrationMod; // criado só quando alguém usa (como a entrega online); sem o módulo no disco, a integração fica desligada
 function portalIntegration() {
   if (portalIntegrationMod !== undefined) return portalIntegrationMod;
+  if (process.env.PORTAL_DESLIGADO === "1") { portalIntegrationMod = null; return null; } // chave de emergência: desliga a integração sem apagar o token
   try {
     portalIntegrationMod = require("./portal-integration").createIntegration({ load: (k) => objLoadLeitura(k), save: (k, v) => objSave(k, v), token: process.env.PORTAL_INGEST_TOKEN || "" });
   } catch (e) { portalIntegrationMod = null; }
