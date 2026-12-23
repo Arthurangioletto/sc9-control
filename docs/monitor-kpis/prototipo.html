@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Protótipo · Faixa de resultados do Monitor ao vivo · SC9 Control</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" />
+<style>
+/* tokens do app (navigation.css) */
+:root{--sc9-bg:#F3F5FA;--sc9-panel:#FFFFFF;--sc9-panel2:#F1F3F9;--sc9-border:#D3DAEA;--sc9-border-soft:#E5E9F3;--sc9-ink:#14233d;--sc9-muted:#4F587A;--sc9-dim:#5c6788;--sc9-accent:#123b7a}
+*{box-sizing:border-box}body{margin:0;background:#f3f6fb;color:#14233d;font-family:Manrope,system-ui,sans-serif;font-size:14px}
+.demo{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 14px;background:#14233d;color:#fff;font-size:12px;position:sticky;top:0;z-index:5}
+.demo b{margin-right:4px}.demo button{font:inherit;color:#fff;background:#2b3c5e;border:1px solid #4a5d86;border-radius:8px;padding:5px 10px;cursor:pointer}.demo button[aria-pressed=true]{background:#123b7a;border-color:#7fa6e8}
+.pag{max-width:1180px;margin:0 auto;padding:18px 16px 40px}
+.card{background:#fff;border:1px solid #dde4ef;border-radius:14px;padding:18px 22px;margin-bottom:14px}.card h1{margin:0;font-size:26px}.card p{margin:6px 0 0;color:#64718a;font-size:13px}
+.tabs{display:flex;gap:8px;margin-bottom:12px}.tabs button{font:inherit;font-weight:600;font-size:14px;border-radius:8px;padding:6px 16px;border:1px solid #dde4ef;background:#f3f6fb;color:#526079;cursor:pointer}.tabs button[aria-pressed=true]{background:#123b7a;color:#fff;border-color:#123b7a}
+.fake-op{height:150px;border:1px dashed #c8d2e4;border-radius:14px;margin-top:14px;display:grid;place-items:center;color:#8a95ad;font-size:13px}
+.tvbox{background:#f3f6fb;padding:24px 28px;min-height:420px}.tvbox.escuro{background:radial-gradient(ellipse at top,#10142a 0%,#070916 60%)}
+.tvhead{display:flex;justify-content:space-between;border-bottom:1px solid #dde4ef;padding-bottom:16px;margin-bottom:20px}.tvhead h2{margin:0;font-size:36px;letter-spacing:-.02em}.tvbox.escuro .tvhead h2{color:#f5f7ff}.tvbox.escuro .tvhead{border-color:#232a52}
+</style>
+</head>
+<body>
+<div class="demo" role="toolbar" aria-label="Cenários do protótipo">
+  <b>Cenário:</b>
+  <button data-c="normal">Normal (portal ao vivo)</button><button data-c="carregando">Carregando</button><button data-c="vazio">Vazio (sem base)</button><button data-c="erro">Erro sem dados</button>
+  <button data-c="falha">Falha com dado antigo</button><button data-c="desatualizado">Portal desatualizado</button><button data-c="tambore">Tamboré (base importada)</button><button data-c="madrugada">Início do dia (zeros)</button><button data-c="semontem">Sem dado de ontem</button><button data-c="tv">Modo TV claro</button><button data-c="tvescuro">Modo TV escuro</button>
+</div>
+<div class="pag">
+  <div class="card"><h1>Monitor ao vivo</h1><p>Filas, pendências e tempos de espera da operação.</p></div>
+  <div class="tabs" id="abas" role="tablist"><button role="tab" data-a="Cambuci">Cambuci</button><button role="tab" data-a="Tambore">Tamboré</button></div>
+  <div id="alvo"></div>
+  <div class="fake-op">… restante do Monitor (Operação, Prioridades, Etapas, Transportadoras…) …</div>
+</div>
+<script>window.__SC9_KPIS_MANUAL = true;</script>
+<script src="../../monitor-kpis.js"></script>
+<script>
+const K = window.SC9MonitorKpis, SP = "America/Sao_Paulo";
+const agora = Date.parse("2026-12-22T18:42:00Z"); // 15h42 em SP (fixo: o protótipo é sempre o mesmo)
+const arr = (f) => Array.from({ length: 24 }, (_, h) => Math.max(0, Math.round(f(h))));
+const curva = (pico, mult) => (h) => (h < 6 || h > 20 ? 0 : mult * pico * Math.exp(-Math.pow((h - 10.5) / 3.2, 2)) + mult * pico * 0.7 * Math.exp(-Math.pow((h - 15) / 2.2, 2)));
+const mod = (o = {}) => {
+  const hoje = (m) => arr((h) => (h <= 15 ? curva(130, m)(h) * (h === 15 ? 0.7 : 1) : 0)), ont = (m) => arr(curva(124, m));
+  const sum = (a, n) => a.slice(0, n).reduce((x, y) => x + y, 0);
+  const sH = hoje(1), cH = hoje(0.9), eH = hoje(0.7), sO = ont(1), cO = ont(0.88), eO = ont(0.76);
+  const ate = (a) => sum(a, 15) + Math.round(a[15] * 0.7);
+  const ped = (p) => Math.round(p / 27);
+  const base = {
+    armazem: "Cambuci", savedAt: "2026-12-22T17:10:00Z", atualizadoEm: new Date(agora - 14000).toISOString(),
+    sla: { separarHoras: 4, conferirHoras: 2, expedicaoHoras: 1, faturarHoras: 3, separarEstourado: 12, conferirEstourado: 4, expedicaoEstourado: 9, faturarEstourado: 0 }, atrasados: 0,
+    porTransp: [
+      { nome: "Brasil", pendentes: 118, aSeparar: 14, emSeparacaoOuConferencia: 30, aguardandoFaturamento: 52, aguardandoColeta: 22, expedidoHoje: 61, atrasados: 4, pecasPendentes: 3410 },
+      { nome: "Retira 02", pendentes: 74, aSeparar: 9, emSeparacaoOuConferencia: 18, aguardandoFaturamento: 31, aguardandoColeta: 16, expedidoHoje: 38, atrasados: 0, pecasPendentes: 2102 },
+      { nome: "São Paulo", pendentes: 57, aSeparar: 8, emSeparacaoOuConferencia: 10, aguardandoFaturamento: 25, aguardandoColeta: 14, expedidoHoje: 29, atrasados: 1, pecasPendentes: 1630 },
+      { nome: "TCS", pendentes: 41, aSeparar: 5, emSeparacaoOuConferencia: 8, aguardandoFaturamento: 20, aguardandoColeta: 8, expedidoHoje: 27, atrasados: 0, pecasPendentes: 1190 },
+      { nome: "Retira 01", pendentes: 22, aSeparar: 2, emSeparacaoOuConferencia: 5, aguardandoFaturamento: 10, aguardandoColeta: 5, expedidoHoje: 30, atrasados: 0, pecasPendentes: 640 },
+    ],
+    rankingEtapas: [{ etapa: "aguardando_expedicao", label: "Conferido, aguardando ir p/ expedição", medioMs: 95 * 60000, pedidos: 96 }, { etapa: "a_separar", label: "A separar", medioMs: 3.1 * 3600000, pedidos: 79 }, { etapa: "a_conferir", label: "A conferir", medioMs: 48 * 60000, pedidos: 52 }],
+    portalIntegration: { configured: true, connected: true, stale: false, lidoEm: new Date(agora - 14000).toISOString() },
+    kpis: {
+      dia: "2026-12-22", ontemDia: "2026-12-21", agora, horaAtual: 15,
+      ontemFonte: { separadas: "pedidos", conferidas: "pedidos", expedidas: "pedidos" },
+      separadas: { pecas: sum(sH, 24), pedidos: ped(sum(sH, 24)), ontemAteAgora: { pecas: ate(sO), pedidos: ped(ate(sO)) }, ontemTotal: { pecas: sum(sO, 24), pedidos: ped(sum(sO, 24)) } },
+      conferidas: { pecas: sum(cH, 24), pedidos: ped(sum(cH, 24)), ontemAteAgora: { pecas: ate(cO), pedidos: ped(ate(cO)) }, ontemTotal: { pecas: sum(cO, 24), pedidos: ped(sum(cO, 24)) } },
+      expedidas: { pecas: sum(eH, 24), pedidos: ped(sum(eH, 24)), ontemAteAgora: { pecas: ate(eO), pedidos: ped(ate(eO)) }, ontemTotal: { pecas: sum(eO, 24), pedidos: ped(sum(eO, 24)) } },
+      porHora: { separadas: sH, conferidas: cH, expedidas: eH }, porHoraPedidos: { separadas: sH.map(ped), conferidas: cH.map(ped), expedidas: eH.map(ped) }, ontemPorHora: { separadas: sO, conferidas: cO, expedidas: eO },
+      funil: { liberadas: 412, aSeparar: 38, emSeparacao: 41, aConferir: 52, aguardandoExpedicao: 96, expedidas: 185, pecas: { liberadas: 11480, aSeparar: 1010, emSeparacao: 1180, aConferir: 1530, aguardandoExpedicao: 2690, expedidas: 5070 } },
+    },
+  };
+  return Object.assign(base, o);
+};
+const zeros = () => arr(() => 0);
+const C = {
+  normal: () => ({ dados: mod() }),
+  carregando: () => ({ dados: null }),
+  vazio: () => ({ dados: { armazem: "Cambuci", savedAt: null, kpis: null } }),
+  erro: () => ({ dados: null, erro: "Sem conexão com o servidor." }),
+  falha: () => ({ dados: mod(), erro: "Servidor respondeu 502." }),
+  desatualizado: () => ({ dados: mod({ portalIntegration: { configured: true, connected: true, stale: true, lidoEm: new Date(agora - 23 * 60000).toISOString() } }) }),
+  tambore: () => { const d = mod({ armazem: "Tambore", portalIntegration: { configured: true, connected: false, stale: true } }); d.kpis.expedidas = { pecas: 0, pedidos: 0, ontemAteAgora: null, ontemTotal: null }; d.kpis.porHora.expedidas = zeros(); d.kpis.ontemFonte.expedidas = null; return { dados: d, arm: "Tambore" }; },
+  madrugada: () => { const d = mod(); const k = d.kpis; k.horaAtual = 6; k.agora = Date.parse("2026-12-22T09:20:00Z"); for (const n of ["separadas", "conferidas", "expedidas"]) { k[n].pecas = 0; k[n].pedidos = 0; k[n].ontemAteAgora = { pecas: 0, pedidos: 0 }; k.porHora[n] = zeros(); } k.funil = { liberadas: 64, aSeparar: 64, emSeparacao: 0, aConferir: 0, aguardandoExpedicao: 0, expedidas: 0, pecas: { liberadas: 1900, aSeparar: 1900, emSeparacao: 0, aConferir: 0, aguardandoExpedicao: 0, expedidas: 0 } }; d.sla = { separarEstourado: 0, conferirEstourado: 0, expedicaoEstourado: 0, faturarEstourado: 0 }; return { dados: d, agora: k.agora }; },
+  semontem: () => { const d = mod(); for (const n of ["separadas", "conferidas", "expedidas"]) { d.kpis[n].ontemAteAgora = null; d.kpis[n].ontemTotal = null; d.kpis.ontemFonte[n] = null; d.kpis.ontemPorHora[n] = zeros(); } return { dados: d }; },
+  tv: () => ({ dados: mod(), tv: true }), tvescuro: () => ({ dados: mod(), tv: true, escuro: true }),
+};
+const alvo = document.getElementById("alvo");
+const st = document.createElement("style"); st.textContent = K.CSS; document.head.appendChild(st);
+function ir(nome, arm) {
+  const c = C[nome]() , est = { dados: c.dados, erro: c.erro || "", agora: c.agora || agora, abertas: { logistica: true, analise: true } };
+  if (arm || c.arm) { const a = arm || c.arm; if (est.dados && nome !== "tambore") est.dados.armazem = a; document.querySelectorAll("#abas button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.a === a))); } else document.querySelectorAll("#abas button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.a === "Cambuci")));
+  if (c.tv) alvo.innerHTML = '<div class="tvbox' + (c.escuro ? " escuro" : "") + '"><div class="tvhead"><h2>OPERAÇÃO EM TEMPO REAL</h2><div style="font:700 30px monospace;' + (c.escuro ? "color:#f5f7ff" : "") + '">15:42</div></div>' + K.renderTV(est, !!c.escuro) + "</div>";
+  else alvo.innerHTML = K.render(est);
+  document.querySelectorAll(".demo button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.c === nome)));
+  history.replaceState(null, "", "?c=" + nome);
+}
+document.querySelectorAll(".demo button").forEach((b) => b.addEventListener("click", () => ir(b.dataset.c)));
+document.querySelectorAll("#abas button").forEach((b) => b.addEventListener("click", () => ir(b.dataset.a === "Tambore" ? "tambore" : "normal")));
+ir(new URLSearchParams(location.search).get("c") || "normal");
+</script>
+</body>
+</html>

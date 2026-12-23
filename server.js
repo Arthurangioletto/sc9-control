@@ -24,7 +24,7 @@ const COOKIE_NAME = "sc9_auth";
 const PUBLIC_DIR = __dirname; // tudo solto na raiz do projeto agora — sem pasta "public"
 // só estes dois arquivos podem ser servidos por HTTP — evita expor server.js/storage.js
 // (que não têm segredo nenhum dentro, mas não custa não servir código-fonte à toa)
-const SERVABLE = new Set(["portal-status.js", "delivery-live.js", "index.html", "bundle.js", "navigation.js", "navigation.css", "lot-filters.js", "lot-records.js", "expiry-panel.js", "operation-overview.js", "operation-flow.js", "operation-shipping.js", "operation-handoff.js", "operation-transfers.js", "inventory-presentation.js", "operation-live.js", "operation-productivity.js", "separador-dia.js", "inventory-integrity.js", "stock-position.js", "stock-import.js", "entradas-tdc.js", "entradas-tdc-ui.js", "entradas-tdc-relatorio.js"]);
+const SERVABLE = new Set(["portal-status.js", "monitor-kpis.js", "delivery-live.js", "index.html", "bundle.js", "navigation.js", "navigation.css", "lot-filters.js", "lot-records.js", "expiry-panel.js", "operation-overview.js", "operation-flow.js", "operation-shipping.js", "operation-handoff.js", "operation-transfers.js", "inventory-presentation.js", "operation-live.js", "operation-productivity.js", "separador-dia.js", "inventory-integrity.js", "stock-position.js", "stock-import.js", "entradas-tdc.js", "entradas-tdc-ui.js", "entradas-tdc-relatorio.js"]);
 // ---- Armazenamento AUTOSSUFICIENTE (não depende do storage.js) ----
 // Arquivos próprios, separados do snapshot do SC9, pra atualizar o SC9 todo dia
 // nunca apagar nada disso:
@@ -923,6 +923,7 @@ const DASHBOARD_HIST_TAMBORE_OBJ = "dashboard-historico-tambore.json";
 const DASH_ARMAZENS = { Cambuci: { orders: DASHBOARD_ORDERS_OBJ, hist: DASHBOARD_HIST_OBJ }, Tambore: { orders: DASHBOARD_ORDERS_TAMBORE_OBJ, hist: DASHBOARD_HIST_TAMBORE_OBJ } };
 // lidos o tempo todo pelo Monitor ao vivo / pedidos fixados e só consultados (nunca alterados por quem lê): ver objLoadLeitura
 for (const n of [DASHBOARD_ORDERS_OBJ, DASHBOARD_ORDERS_TAMBORE_OBJ, "atraso-saidas.json", "pedidos-fixados.json", "portal-estoque.json", "portal-estoque-tambore.json"]) objLeituraNomes.add(n);
+const MonitorKpis = () => require("./monitor-kpis-core.js");
 const dashArm = (a) => (a === "Tambore" ? "Tambore" : "Cambuci");
 const armSemAcento = (a) => String(a || "").normalize("NFD").replace(/[\u0300-\u036f]/g, ""); // "Tamboré" e "Tambore" são o mesmo armazém
 const META_FATURAMENTO_OBJ = "meta-faturamento.json"; // {valor, mes: "AAAA-MM", atualizadoEm, atualizadoPor}
@@ -1078,12 +1079,16 @@ async function dashboardHistAtualizar(dash, arm) {
     const hoje = diaSP();
     const antes = dias[hoje], atualizacoes = (antes && antes.atualizacoes) || 0;
     dias[hoje] = { pedidosHoje: dash.pedidosHoje, pecasHoje: dash.pecasHoje, pecasExpedidasHoje: dash.pecasExpedidasHoje, atualizacoes, ultimaEm: dash.atualizadoEm };
+    // acumulado por hora (peças e pedidos de separadas/conferidas/expedidas): só hoje e ontem guardam (~0,5 KB cada); é o que permite "ontem até a mesma hora" mesmo quando a leitura do portal já não traz os pedidos de ontem
+    if (dash._kpiAc) dias[hoje].k = MonitorKpis().paraHistorico(dash._kpiAc);
     const chaves = Object.keys(dias).sort();
-    const podou = chaves.length > 14;
+    let podou = chaves.length > 14;
     for (const k of chaves.slice(0, Math.max(0, chaves.length - 14))) delete dias[k];
+    const ontemK = diaAnterior(hoje, 1);
+    for (const k of Object.keys(dias)) if (dias[k].k && k !== hoje && k !== ontemK) { const { k: _descartado, ...resto } = dias[k]; dias[k] = resto; podou = true; } // não mexe no objeto compartilhado em memória: troca por cópia sem o "k"
     // só grava quando algum número do dia mudou (ou a cada 5 min, para "ultimaEm" não ficar velha): antes cada consulta ao painel
     // (a cada 4-6 s, por tela aberta) regravava o arquivo inteiro só para atualizar a hora
-    const igual = antes && antes.pedidosHoje === dash.pedidosHoje && antes.pecasHoje === dash.pecasHoje && antes.pecasExpedidasHoje === dash.pecasExpedidasHoje;
+    const igual = antes && antes.k && antes.pedidosHoje === dash.pedidosHoje && antes.pecasHoje === dash.pecasHoje && antes.pecasExpedidasHoje === dash.pecasExpedidasHoje;
     if (igual && !podou && antes.ultimaEm && Date.parse(dash.atualizadoEm) - Date.parse(antes.ultimaEm) < 5 * 60 * 1000) { dias[hoje] = antes; return { dias, gravar: false }; }
     return { dias, gravar: true };
   };
@@ -1236,6 +1241,8 @@ function valorFaturadoDaBase(p) {
 function montarDashboardLive(p, bipadosHoje, arm) {
   const agora = Date.now();
   const hojeStr = diaSP();
+  // KPIs de topo (Separadas/Conferidas/Expedidas, funil, ritmo por hora): acumulados NESTE mesmo laço, em horário de SP (ver monitor-kpis-core.js)
+  const MK = require("./monitor-kpis-core.js"), kpiAc = MK.criar(hojeStr, agora);
   const porTransp = {}, porHora = {}, porHoraPecas = {}, porHoraLiberados = {}, porHoraExpedidos = {};
   const porTurno = { manha: { pedidos: 0, pecas: 0 }, tarde: { pedidos: 0, pecas: 0 }, noite: { pedidos: 0, pecas: 0 } };
   const porEtapa = {}; for (const e of ETAPA_ORDEM) porEtapa[e] = 0;
@@ -1273,6 +1280,14 @@ function montarDashboardLive(p, bipadosHoje, arm) {
     if (naoExpedido) { emProcesso++; if (!ehDeHoje) pendenciasAntigas++; }
     if (ehDeHoje) liberadosHoje++;
     porEtapa[etapa]++;
+    {
+      const qtK = o.qt || 0;
+      if (o.pickEnd) MK.marcar(kpiAc, MK.SEPARADAS, o.pickEnd, qtK);
+      if (o.confEnd) MK.marcar(kpiAc, MK.CONFERIDAS, o.confEnd, qtK);
+      let expMs = NaN;
+      if (etapa === "expedido" && bipe) { expMs = typeof bipe === "number" ? bipe : Date.parse(bipe); MK.marcar(kpiAc, MK.EXPEDIDAS, expMs, qtK); }
+      MK.funil(kpiAc, etapa, qtK, expMs >= kpiAc.iniHoje && expMs < kpiAc.fimHoje);
+    }
     if (o.dtLiberacaoHora) { const hl = new Date(o.dtLiberacaoHora); if (diaSP(hl) === hojeStr) porHoraLiberados[hl.getHours()] = (porHoraLiberados[hl.getHours()] || 0) + 1; }
     if (etapa === "expedido" && bipe) { const he = new Date(bipe); if (diaSP(he) === hojeStr) { porHoraExpedidos[he.getHours()] = (porHoraExpedidos[he.getHours()] || 0) + 1; concluidosHoje++; } }
     if (etapa === "a_separar" && o.dtLiberacaoHora) {
@@ -1355,12 +1370,13 @@ function montarDashboardLive(p, bipadosHoje, arm) {
   const transpOrdenado = Object.entries(porTransp)
     .map(([nome, v]) => ({ nome, ...v, pendentes: v.total - (v.etapas.expedido || 0) }))
     .sort((a, b) => b.atrasados - a.atrasados || b.pendentes - a.pendentes);
-  return {
+  const dashLive = {
     savedAt: p.savedAt, atualizadoEm: new Date().toISOString(), armazem: dashArm(arm), topItens: p.topItens || [],
     totalPedidos, emProcesso, liberadosHoje, pendenciasAntigas, concluidosHoje,
     porEtapa, etapaOrdem: ETAPA_ORDEM, etapaLabel: ETAPA_LABEL,
     semNf, atrasados, pecasHoje, pedidosHoje, pecasExpedidasHoje,
     valorFaturadoHoje: pedidosComValor > 0 ? valorFaturadoHoje : null, valorFaturadoTotal: pedidosComValor > 0 ? valorFaturadoTotal : null,
+    kpis: MK.resultado(kpiAc, null),
     porTransp: transpOrdenado, porHora, porHoraPecas, porHoraLiberados, porHoraExpedidos, porTurno,
     maiorEsperaSeparar: maiorEspera(paradosSeparar), maiorEsperaConferir: maiorEspera(paradosConferir),
     maiorEsperaExpedicao: maiorEspera(paradosExpedicao), maiorEsperaFaturamento: maiorEspera(paradosFaturamento),
@@ -1372,6 +1388,8 @@ function montarDashboardLive(p, bipadosHoje, arm) {
       listaAtrasados: ordenaPior(listaAtrasados),
     },
   };
+  Object.defineProperty(dashLive, "_kpiAc", { value: kpiAc, enumerable: false }); // acumulador: não vai no JSON; calcularDashboardAoVivo completa o "ontem" com o histórico
+  return dashLive;
 }
 function r1(ms) { return Math.round(ms / 3600000 * 10) / 10; }
 
@@ -1470,14 +1488,23 @@ async function calcularDashboardAoVivo(arm) {
   try {
     // leitura do portal desatualizada não mexe no histórico do dia
     const dias = portal && portal.snapshot && portal.status.stale ? await dashboardHistCarregar(arm) : await dashboardHistAtualizar(dash, arm);
-    dash.historico = dias;
-    dash.ontem = dias[diaAnterior(diaSP(), 1)] || null;
+    const ontemReg = dias[diaAnterior(diaSP(), 1)] || null;
+    if (dash._kpiAc) dash.kpis = MonitorKpis().resultado(dash._kpiAc, ontemReg); // "ontem até a mesma hora": pedidos x acumulado por hora gravado ontem
+    dash.historico = semAcumuladoPorHora(dias); // o por-hora já vai em kpis; não repetir no histórico enviado ao navegador
+    dash.ontem = ontemReg ? semAcumuladoPorHora({ x: ontemReg }).x : null;
     // mesma coisa, mas em lista ordenada por data — pronta pra virar gráfico
     // de tendência diária, sem o front precisar reordenar chave de objeto.
     dash.tendenciaDiaria = Object.entries(dias).sort(([a], [b]) => a.localeCompare(b))
       .map(([dia, v]) => ({ dia, pedidos: v.pedidosHoje || 0, pecas: v.pecasHoje || 0 }));
   } catch (e) { console.error("Erro ao atualizar o histórico do dashboard:", e); dash.historico = {}; dash.ontem = null; dash.tendenciaDiaria = []; }
   return dash;
+}
+// cópia rasa do histórico sem o campo "k" (acumulado por hora); sem nenhum "k" devolve o próprio objeto (sem alocar)
+function semAcumuladoPorHora(dias) {
+  let temK = false; for (const v of Object.values(dias)) if (v && v.k) { temK = true; break; }
+  if (!temK) return dias;
+  const out = {}; for (const [d, v] of Object.entries(dias)) { if (v && v.k) { const { k: _k, ...resto } = v; out[d] = resto; } else out[d] = v; }
+  return out;
 }
 let indiceCache = null, indiceEtag = null;
 // índice de pedidos (quem bipa consulta a cada bipe): o /api/save já o deixa pronto na memória; só é conferido de novo a cada 5 min (condicional)
@@ -5862,7 +5889,7 @@ async function handleApi(req, res, pathname) {
     try {
       const armDash = dashArm(new URL(req.url, "http://x").searchParams.get("armazem"));
       const d = await dashboardAoVivo(armDash);
-      const base = d ? { ...d } : { totalPedidos: 0, emProcesso: 0, liberadosHoje: 0, pendenciasAntigas: 0, concluidosHoje: 0, valorFaturadoHoje: null, valorFaturadoTotal: null, armazem: armDash, topItens: [], porEtapa: {}, etapaOrdem: ETAPA_ORDEM, etapaLabel: ETAPA_LABEL, porTransp: [], porHora: {}, porHoraPecas: {}, porHoraLiberados: {}, porHoraExpedidos: {}, porTurno: {}, rankingEtapas: [], sla: null, historico: {}, tendenciaDiaria: [], ontem: null, savedAt: null };
+      const base = d ? { ...d } : { totalPedidos: 0, emProcesso: 0, liberadosHoje: 0, pendenciasAntigas: 0, concluidosHoje: 0, valorFaturadoHoje: null, valorFaturadoTotal: null, kpis: null, armazem: armDash, topItens: [], porEtapa: {}, etapaOrdem: ETAPA_ORDEM, etapaLabel: ETAPA_LABEL, porTransp: [], porHora: {}, porHoraPecas: {}, porHoraLiberados: {}, porHoraExpedidos: {}, porTurno: {}, rankingEtapas: [], sla: null, historico: {}, tendenciaDiaria: [], ontem: null, savedAt: null };
       // meta mensal de faturamento — geral, somando todos os armazéns (não é
       // por armazém). Só vale pro mês corrente; se o mês virou, a meta antiga
       // não se aplica mais (fica null até alguém definir a do mês novo).
